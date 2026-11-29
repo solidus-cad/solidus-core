@@ -70,6 +70,21 @@ describe("trimSketch", () => {
     const arc = t.geometry.find((g) => g.type === "arc")!;
     expect(arc).toBeTruthy();
   });
+
+  it("unlinks a trimmed projected arc from its edge (the kernel would restore the whole edge)", () => {
+    const s = cross();
+    const ref = { kind: "edge", p: [0, 20, 0], d: [1, 0, 0], size: 40, name: "e(x)" } as unknown as NonNullable<SkGeometry["projected"]>;
+    s.geometry.push(
+      { id: "o", type: "point", x: 0, y: 0 },
+      { id: "as", type: "point", x: 20, y: 0.01 },
+      { id: "ae", type: "point", x: -20, y: 0.01 },
+      { id: "arc", type: "arc", c: "o", start: "as", end: "ae", projected: ref },
+    );
+    const t = trimSketch(s, "arc", { x: 14.14, y: 14.14 }, newId)!;
+    const arc = t.geometry.find((g) => g.id === "arc")!;
+    expect(arc.projected).toBeUndefined();
+    expect(t.geometry.some((g) => g.type !== "point" && g.projected)).toBe(false);
+  });
 });
 
 describe("filletCorner", () => {

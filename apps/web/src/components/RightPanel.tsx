@@ -10,6 +10,12 @@ import { contributions, docKind, docKinds } from "../host.ts";
 import { TipsPane } from "./TipsPane.tsx";
 import { panels } from "./PanelToggle.tsx";
 
+const actIcon = (body: string) =>
+  `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">${body}</svg>`;
+/** Insert into the active assembly; open the document. */
+const INSERT_ICON = actIcon('<path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="M12 8v8M8 12h8"/>');
+const OPEN_ICON = actIcon('<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>');
+
 const icon = (body: string) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">${body}</svg>`;
 
@@ -156,10 +162,10 @@ export function RightPanel() {
                       else dropInto(id, e.id);
                     }}
                   >
-                    <button
+                    {/* The name is only dragged (into an assembly, a drawing...): opening goes through its own button. */}
+                    <div
                       class="doc-entry"
-                      onClick={() => activate(e.id)}
-                      title={e.kind === "part" ? t("ws.part") : t("ws.assembly")}
+                      title={`${e.kind === "part" ? t("ws.part") : e.kind === "assembly" ? t("ws.assembly") : (docKind(e.kind)?.label() ?? "")} — ${t("ws.dragHint")}`}
                       draggable={e.kind === "part" || e.kind === "assembly"}
                       onDragStart={(ev) => {
                         ev.dataTransfer!.effectAllowed = "copy";
@@ -173,7 +179,25 @@ export function RightPanel() {
                     >
                       <span class="doc-kind">{e.kind === "part" ? "◇" : e.kind === "assembly" ? "⧉" : (docKind(e.kind)?.icon ?? "▭")}</span>
                       <span class="doc-name">{e.name}</span>
-                    </button>
+                    </div>
+                    <Show when={e.kind === "part" || e.kind === "assembly"}>
+                      <button
+                        class="icon-btn doc-act"
+                        disabled={e.id === ws.activeId || !canDropInto(e.id, ws.activeId)}
+                        title={activeKind() === "assembly" ? t("ws.insertHere") : t("ws.insertNeedsAsm")}
+                        aria-label={t("ws.insertHere")}
+                        onClick={() => dropInto(e.id, ws.activeId)}
+                        innerHTML={INSERT_ICON}
+                      />
+                    </Show>
+                    <button
+                      class="icon-btn doc-act"
+                      disabled={e.id === ws.activeId}
+                      title={t("ws.open")}
+                      aria-label={t("ws.open")}
+                      onClick={() => activate(e.id)}
+                      innerHTML={OPEN_ICON}
+                    />
                     <button class="icon-btn" title={t("ws.close")} onClick={() => void closeDocument(e.id)}>
                       ×
                     </button>

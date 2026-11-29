@@ -74,6 +74,11 @@ export interface SolveResult {
   /** Unsatisfied constraints (mutually incompatible). */
   failing: string[];
   residual: number;
+  /**
+   * Remaining degrees of freedom of each constrained, non-fixed occurrence (0: fully constrained). Not computed
+   * during an interactive move (`pull`).
+   */
+  bodyDof: Record<string, number>;
 }
 
 function world(ref: MateRef, m: Matrix4): { p: V3; d: V3; u?: V3 } {
@@ -485,12 +490,30 @@ export function solveMates(components: AssemblyComponent[], mates: Mate[], scope
   if (n > 0) J = centralJacobian(x);
   const dof = n - rank(J, n);
   const ms = matricesFor(x);
+  /**
+   * Freedom of each body, at the solved pose and, if a body seems locked, at a pose moved slightly along the
+   * remaining motions: at a dead center (slider of a crank at its top position) its first-order speed is zero
+   * although it moves.
+   */
+  const bodyDofs = (): Record<string, number> => {
+    const out = bodyFreedom(J, n, dof, free);
+    if (dof <= 0 || !J.length || !free.some((id) => out[id] === 0)) return out;
+    const N = nullVectors(J, n, dof);
+    const x1 = x.map((v, i) => v + 0.02 * L * N.reduce((acc, vec, k) => acc + vec[i]! / (k + 1), 0));
+    const moved = descend(x1);
+    if (moved.cost > 1e-12) return out;
+    const J1 = centralJacobian(moved.x);
+    const other = bodyFreedom(J1, n, n - rank(J1, n), free);
+    for (const id of free) out[id] = Math.max(out[id]!, other[id]!);
+    return out;
+  };
   return {
     ok: failing.length === 0,
     matrices: Object.fromEntries(free.map((id) => [id, ms.get(id)!])),
     dof,
     failing,
     residual: Math.sqrt(cost),
+    bodyDof: pull ? {} : bodyDofs(),
   };
 }
 
@@ -636,6 +659,34 @@ export function symmetricEigen(S: number[][]): { values: number[]; vectors: numb
 }
 
 /** Numerical rank of a matrix (Gaussian elimination with a relative threshold). */
+/**
+ * Degrees of freedom of each body: the `dof` motions left by the constraints are the eigenvectors of JᵀJ with the
+ * smallest eigenvalues (null space of J, same count as the rank); the freedom of a body is the rank of their
+ * restriction to its 6 unknowns (rotations scaled as lengths, unit null vectors: absolute threshold).
+ */
+function bodyFreedom(J: number[][], n: number, dof: number, free: string[]): Record<string, number> {
+  const out: Record<string, number> = Object.fromEntries(free.map((id) => [id, 0]));
+  if (dof <= 0 || n === 0) return out;
+  if (!J.length) {
+    for (const id of free) out[id] = 6;
+    return out;
+  }
+  const N = nullVectors(J, n, dof);
+  free.forEach((id, b) => {
+    const G = Array.from({ length: 6 }, (_, i) => Array.from({ length: 6 }, (_, j) => N.reduce((s, v) => s + v[b * 6 + i]! * v[b * 6 + j]!, 0)));
+    out[id] = symmetricEigen(G).values.filter((v) => v > 1e-8).length;
+  });
+  return out;
+}
+
+/** The `dof` unit vectors spanning the motions left by the constraints (eigenvectors of JᵀJ, smallest eigenvalues). */
+function nullVectors(J: number[][], n: number, dof: number): number[][] {
+  const JtJ = Array.from({ length: n }, (_, a) => Array.from({ length: n }, (_, b) => J.reduce((s, row) => s + row[a]! * row[b]!, 0)));
+  const e = symmetricEigen(JtJ);
+  const order = e.values.map((v, k) => [v, k] as const).sort((p, q) => p[0] - q[0]);
+  return order.slice(0, dof).map(([, k]) => e.vectors[k]!);
+}
+
 function rank(J: number[][], n: number): number {
   const M = J.map((r) => [...r]);
   let rk = 0;

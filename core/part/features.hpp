@@ -35,6 +35,8 @@ gp_Ax1 revolveAxis(const BuildContext& ctx, const SketchProfile& s);
 FeatureOutput buildMirror(const BuildContext& ctx);
 FeatureOutput buildLinearPattern(const BuildContext& ctx);
 FeatureOutput buildCircularPattern(const BuildContext& ctx);
+FeatureOutput buildSketchPattern(const BuildContext& ctx);
+FeatureOutput buildCurvePattern(const BuildContext& ctx);
 // Import STEP (import.cpp)
 FeatureOutput buildImportStep(const BuildContext& ctx);
 // Sweep, hole, slot, profiles (advanced.cpp)

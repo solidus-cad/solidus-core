@@ -8,7 +8,8 @@ import { activeKind, ws } from "../workspace.ts";
 import { previewUrl } from "./HoverPreview.tsx";
 import { LiaisonResults } from "./LiaisonGraph.tsx";
 import { hasFeature, requireFeature } from "../license.ts";
-import { comingSoonTools, toolGroups, type ToolButton } from "../plugins/tools.ts";
+import { comingSoonGroupLabel, comingSoonTools, toolGroups, type ToolButton } from "../plugins/tools.ts";
+import { openSoonBubble } from "../soon/SoonBubble.tsx";
 import { fmtVol, isInch, MM_PER_INCH, toUnit, unitLabel } from "../units.ts";
 
 const svg = (body: string) =>
@@ -29,12 +30,17 @@ const LIAISON_ICON = svg('<rect x="2.5" y="4" width="7" height="5" rx="2.5"/><re
 function ToolButtonView(props: { tool: ToolButton }) {
   const available = () => !props.tool.docKinds || props.tool.docKinds.includes(activeKind());
   const locked = () => !!props.tool.needs && !hasFeature(props.tool.needs);
+  // Video preview (HoverPreview, key "tool.<id>"): it replaces the tooltip, its label carries the title.
+  const preview = previewUrl(`tool.${props.tool.id}`);
+  const title = () => props.tool.title?.() ?? (locked() ? t("tools.premium") : undefined);
   return (
     <button
       class="ribbon-btn"
       classList={{ pressed: !!props.tool.pressed?.(), locked: locked() }}
       disabled={!available()}
-      title={props.tool.title?.() ?? (locked() ? t("tools.premium") : undefined)}
+      title={preview ? undefined : title()}
+      data-preview={preview}
+      data-preview-label={preview ? (title() ?? props.tool.label()) : undefined}
       onClick={() => (props.tool.needs ? requireFeature(props.tool.needs, props.tool.run) : props.tool.run())}
     >
       <span class="icon" innerHTML={props.tool.icon} />
@@ -42,14 +48,21 @@ function ToolButtonView(props: { tool: ToolButton }) {
         {props.tool.label()}
         <Show when={locked()}> 🔒</Show>
       </span>
+      <Show when={props.tool.tag}>
+        {(tag) => (
+          <small class="soon-tag" style={{ "font-size": "8px", "font-weight": "600", "text-transform": "uppercase", "letter-spacing": "0" }}>
+            {tag()()}
+          </small>
+        )}
+      </Show>
     </button>
   );
 }
 
-/** Utility absent from this build: greyed out, "Coming soon". */
-function SoonButton(props: { icon: string; label: string }) {
+/** Utility absent from this build: greyed out, "Coming soon"; a click opens its bubble ("I'm interested"). */
+function SoonButton(props: { id: string; icon: string; label: string }) {
   return (
-    <button class="ribbon-btn soon" disabled title={t("plg.soon")}>
+    <button class="ribbon-btn soon" data-soon aria-haspopup="dialog" title={t("plg.soon")} onClick={(e) => openSoonBubble(props.id, props.label, e.currentTarget)}>
       <span class="icon" innerHTML={props.icon} />
       <span>{props.label}</span>
       <small class="soon-tag">{t("plg.soon")}</small>
@@ -98,9 +111,9 @@ export function MeasureRibbon() {
                   </button>
                 </Show>
                 <For each={g.tools}>{(tool) => <ToolButtonView tool={tool} />}</For>
-                <For each={comingSoonTools(g.group)}>{(s) => <SoonButton icon={s.icon} label={t(s.label)} />}</For>
+                <For each={comingSoonTools(g.group)}>{(s) => <SoonButton id={s.id} icon={s.icon} label={t(s.label)} />}</For>
               </div>
-              <div class="ribbon-group-label">{g.group === "assembly" ? t("meas.g.assembly") : g.group === "calc" ? t("meas.g.calc") : (g.label?.() ?? g.group)}</div>
+              <div class="ribbon-group-label">{g.group === "assembly" ? t("meas.g.assembly") : g.group === "calc" ? t("meas.g.calc") : (g.label?.() ?? (comingSoonGroupLabel(g.group) ? t(comingSoonGroupLabel(g.group)!) : g.group))}</div>
             </div>
           </Show>
         )}

@@ -45,12 +45,12 @@ export interface RibbonTab {
 
 export const tabRegistry = createRegistry<RibbonTab>();
 
-/** Tabs displayed in the header, in order. */
+/** Tabs displayed in the header, in order; the announced ("Coming soon") tabs always come last. */
 export const visibleTabs = (): RibbonTab[] =>
   tabRegistry
     .list()
     .filter((t) => (t.module === undefined || moduleEnabled(t.module)) && (t.visible?.() ?? true))
-    .sort((a, b) => a.order - b.order);
+    .sort((a, b) => Number(!!a.soon) - Number(!!b.soon) || a.order - b.order);
 
 const byPriority = (a: RibbonTab, b: RibbonTab) => (b.priority ?? 0) - (a.priority ?? 0);
 

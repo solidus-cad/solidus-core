@@ -2,6 +2,7 @@ import {
   featureOfFaceName,
   type ExportFormat,
   type ContinuitySample,
+  type KernelQuery,
   type CurvatureKind,
   type FlatPattern,
   type Interference,
@@ -229,6 +230,13 @@ export class NativeKernelEngine {
     });
   }
 
+  query(doc: PartDocument, request: KernelQuery): Promise<unknown> {
+    return this.serial(async () => {
+      await this.recomputeNow(doc);
+      return (await this.call("query", { docId: doc.id ?? "", request })).header.value;
+    });
+  }
+
   forget(docId: string): Promise<void> {
     this.faceNames.delete(docId);
     return this.serial(async () => void (await this.call("forget", { docId })));
@@ -325,6 +333,10 @@ export class NativeKernelClient implements KernelClient {
 
   continuity(doc: PartDocument, edge: string): Promise<ContinuitySample[]> {
     return this.engine.continuity(JSON.parse(JSON.stringify(doc)) as PartDocument, edge);
+  }
+
+  query(doc: PartDocument, request: KernelQuery): Promise<unknown> {
+    return this.engine.query(JSON.parse(JSON.stringify(doc)) as PartDocument, request);
   }
 
   forget(docId: string): void {

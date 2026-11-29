@@ -1,5 +1,8 @@
 import { batch, createSignal } from "solid-js";
 import { emit } from "./events.ts";
+import { writeFreecad } from "./exchange/freecad.ts";
+import { writeSolidcraft } from "./exchange/solidcraft.ts";
+import { CONVERTER_OUTPUTS, convertFile } from "./exchange/converter.ts";
 import { createStore, produce, reconcile, unwrap } from "solid-js/store";
 import {
   activeFeatures,
@@ -17,6 +20,7 @@ import {
   resolveParameters,
   type AnalysisStudies,
   type BodyDisplay,
+  type DocComment,
   type DisplaySettings,
   type CustomProperty,
   type TextProperty,
@@ -38,6 +42,7 @@ import {
   type Feature,
   type FeatureDefinition,
   type ContinuitySample,
+  type KernelQuery,
   type CurvatureKind,
   type ParamSpec,
   sketchFits,
@@ -270,14 +275,17 @@ export function recompute(): void {
 function recomputeOptions(): RecomputeOptions | undefined {
   const f = editingFeature();
   if (!f) return undefined;
-  if (!designates(f.type) || state.refPreview) return { bodiesBefore: f.id };
+  if (!designates(f) || state.refPreview) return { bodiesBefore: f.id };
   return { meshBefore: f.id, bodiesBefore: f.id };
 }
 
-/** Does the feature pick elements in the view (default group or several groups)? */
-function designates(type: string): boolean {
-  const def = definitionOf(type);
-  return !!(def?.refs || def?.refGroups?.length);
+/**
+ * Does the feature pick elements in the view (default group, or one of its groups shown by its parameters: an
+ * extrusion picks its end face only in the "up to face" mode)?
+ */
+function designates(f: Feature): boolean {
+  const def = definitionOf(f.type);
+  return !!(def?.refs || def?.refGroups?.some((g) => paramShown(g, f.params, def.params)));
 }
 
 /**
@@ -387,7 +395,24 @@ export function edgeContinuity(edge: string): Promise<ContinuitySample[]> {
   return kernel.continuity ? kernel.continuity(withId(state.doc), edge) : Promise.reject(new Error("Analyse non disponible avec ce noyau"));
 }
 
-export async function exportShape(format: "step" | "stl" | "obj" | "3mf"): Promise<Uint8Array> {
+/**
+ * Export formats of the File menu: neutral formats, FreeCAD (.FCStd) and SolidCraft (.sc) documents, and Rhino
+ * (.3dm) and OpenUSD (.usda), written by the external converter from the STEP (desktop app only).
+ */
+export type FileExportFormat = "step" | "iges" | "stl" | "obj" | "3mf" | "fcstd" | "sc" | "3dm" | "usd";
+
+/** STEP of the kernel, rewritten by the external converter. */
+async function throughConverter(format: "3dm" | "usd", step: Uint8Array): Promise<Uint8Array> {
+  const c = await convertFile(step, "step", CONVERTER_OUTPUTS[format], { name: `${state.doc.name}.step` });
+  if (c.log) console.info(`cadmpeg (export ${format}) :\n${c.log}`);
+  if (!c.ok) throw new Error(c.log || `cadmpeg : code ${c.code ?? "?"}`);
+  return c.data;
+}
+
+export async function exportShape(format: FileExportFormat): Promise<Uint8Array> {
+  if (format === "fcstd") return writeFreecad(state.doc.name, [{ label: state.doc.name, brep: await kernel.exportShape("brep", state.doc.id) }]);
+  if (format === "sc") return writeSolidcraft(state.doc.name, await kernel.exportShape("step", state.doc.id));
+  if (format === "3dm" || format === "usd") return throughConverter(format, await kernel.exportShape("step", state.doc.id));
   if (format === "obj") return stlToObj(await kernel.exportShape("stl", state.doc.id), state.doc.name);
   if (format === "3mf") return objectsTo3mf([{ name: state.doc.name, tris: readTriangles(await kernel.exportShape("stl", state.doc.id)), placements: [undefined] }]);
   return kernel.exportShape(format, state.doc.id);
@@ -397,11 +422,20 @@ export async function exportShape(format: "step" | "stl" | "obj" | "3mf"): Promi
  * Export of an assembly. STEP: compound of the placed parts, built by the kernel.
  * STL/OBJ: each part is recomputed, exported to STL, then placed and merged here.
  * 3MF: same recompute, but one object per part and one transform per occurrence: the slicer can separate them.
+ * IGES: compound built by the kernel, like STEP. Rhino, OpenUSD: that STEP, rewritten by the external converter.
+ * SolidCraft: the STEP compound in an import feature. FreeCAD: one Part::Feature per occurrence (BRep).
  */
-export async function exportPlaced(format: "step" | "stl" | "obj" | "3mf", parts: PlacedPart[], name: string): Promise<Uint8Array> {
-  if (format === "step") {
+export async function exportPlaced(format: FileExportFormat, parts: PlacedPart[], name: string): Promise<Uint8Array> {
+  if (format === "step" || format === "iges" || format === "sc" || format === "fcstd" || format === "3dm" || format === "usd") {
     if (!kernel.exportPlaced) throw new Error("Export d'assemblage non disponible avec ce noyau");
-    return kernel.exportPlaced("step", parts);
+    if (format === "step" || format === "iges") return kernel.exportPlaced(format, parts);
+    if (format === "3dm" || format === "usd") return throughConverter(format, await kernel.exportPlaced("step", parts));
+    if (format === "sc") return writeSolidcraft(name, await kernel.exportPlaced("step", parts));
+    // FreeCAD: one object per occurrence, already placed, named after its part.
+    const objects = [];
+    for (const p of parts) objects.push({ label: p.doc.name, brep: await kernel.exportPlaced("brep", [p]) });
+    if (!objects.length) throw new Error("Aucune géométrie à exporter");
+    return writeFreecad(name, objects);
   }
   const tris: ReturnType<typeof placeTriangles> = [];
   const done = new Set<string>();
@@ -574,6 +608,28 @@ export function setBodyDisplay(id: string, mutate: (b: BodyDisplay) => void): vo
   if (lastResult && partMeshVisible) showPartMesh(lastResult);
 }
 
+/** Discussion / to-do list of the part: without recompute or history (undo keeps the current comments). */
+export function setPartComments(mutate: (list: DocComment[]) => void): void {
+  setState(
+    "doc",
+    produce((doc) => {
+      doc.comments ??= [];
+      mutate(doc.comments);
+      if (!doc.comments.length) delete doc.comments;
+    }),
+  );
+  autosave();
+}
+
+/** Snapshot of the history with the current comments: undoing a modeling step does not erase the discussion. */
+function keepComments(doc: PartDocument): PartDocument {
+  const c = state.doc.comments;
+  const out = { ...doc };
+  if (c?.length) out.comments = clone(c);
+  else delete out.comments;
+  return out;
+}
+
 /** Target body of the next features (null: the active body). */
 export function setTargetBody(id: string | null): void {
   setState("targetBody", id);
@@ -629,6 +685,12 @@ export function forgetKernelDoc(id: string): void {
 export async function recomputeDoc(doc: PartDocument): Promise<RecomputeResult> {
   const plain = JSON.parse(JSON.stringify(unwrap(doc))) as PartDocument;
   return kernel.recompute(plain.features.some((f) => f.plugin) ? withPluginData(plain, await resolvePluginRecipes(plain)) : plain);
+}
+
+/** Analysis request on a part (cad-core Engine::query, core/document/query.cpp): feature recognition of a STEP body. */
+export function kernelQuery<T = unknown>(doc: PartDocument, request: KernelQuery): Promise<T> {
+  if (!kernel.query) return Promise.reject(new Error("Analyse non disponible avec ce noyau"));
+  return kernel.query(JSON.parse(JSON.stringify(unwrap(doc))) as PartDocument, request) as Promise<T>;
 }
 
 /** Archived part (inactive document): its history can be compressed. */
@@ -731,7 +793,7 @@ export function undo(): void {
   if (!prev) return;
   emit({ type: "undo" });
   future.push(clone(state.doc));
-  replaceDoc(prev);
+  replaceDoc(keepComments(prev));
   syncHistoryFlags();
 }
 
@@ -741,7 +803,7 @@ export function redo(): void {
   if (!next) return;
   emit({ type: "redo" });
   past.push(clone(state.doc));
-  replaceDoc(next);
+  replaceDoc(keepComments(next));
   syncHistoryFlags();
 }
 
@@ -870,8 +932,11 @@ export function continueSketchFor(force = false): void {
   const sel = state.selection;
   if (sel.length === 1 && !viewer?.planeOfFace(sel[0]!.index)) return setState("message", t("sk.pickPlaneNotPlanar"));
   if (!sel.length && state.ghostFace && !state.ghostFace.plane) return setState("message", t("sk.pickPlaneNotPlanar"));
-  beginFeature("sketch");
-  setState("sketchFor", { type: p.type, sketchId: editingFeature()?.id });
+  // Batched: the sketch session starts once `sketchFor` is known again (point tool for a hole).
+  batch(() => {
+    beginFeature("sketch");
+    setState("sketchFor", { type: p.type, sketchId: editingFeature()?.id });
+  });
   // Planes / faces consumed by this sketch: the next feature will ask for its plane again.
   setState("selectedPlane", null);
   viewer?.clearSelection();
@@ -1005,9 +1070,13 @@ export function confirmEdit(): void {
   setState("refPreview", false);
   setState("editBodies", null);
   setState("datumSlot", null);
-  // The kernel was showing the body from before the feature: recompute with the feature.
-  if (hadRefs) recompute();
-  if (JSON.stringify(e.before) !== JSON.stringify(unwrap(state.doc))) {
+  const changed = JSON.stringify(e.before) !== JSON.stringify(unwrap(state.doc));
+  // The kernel was showing the body from before the feature: recompute with the feature. Any other change is
+  // recomputed too: some sketch edits do not recompute on the spot (a dimension turned into a driven one after an
+  // over-constraint, solver adjustments…), and the part would stay on a stale state until the next recompute (the
+  // cache makes it cheap when nothing changed for the kernel).
+  if (hadRefs || changed) recompute();
+  if (changed) {
     past.push(e.before);
     if (past.length > MAX_HISTORY) past.shift();
     future.length = 0;
@@ -1328,7 +1397,7 @@ export function setMessage(msg: string): void {
 
 function editingRefsDef(id: string): boolean {
   const f = state.doc.features.find((x) => x.id === id);
-  return !!(f && designates(f.type));
+  return !!(f && designates(f));
 }
 
 export function editingFeature(): Feature | undefined {

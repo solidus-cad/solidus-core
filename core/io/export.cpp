@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-Solidus-Plugin-Exception
 #include "io/export.hpp"
 
+#include <BRepTools.hxx>
 #include <IFSelect_ReturnStatus.hxx>
+#include <IGESControl_Controller.hxx>
+#include <IGESControl_Writer.hxx>
 #include <STEPControl_Writer.hxx>
 #include <StlAPI_Writer.hxx>
 
@@ -44,11 +47,32 @@ std::vector<uint8_t> exportStl(const TopoDS_Shape& shape) {
   return data;
 }
 
+/// IGES 5.3, in mm, faces written as trimmed surfaces (entity 144, mode 0): the form every CAD reads.
+std::vector<uint8_t> exportIges(const TopoDS_Shape& shape) {
+  IGESControl_Controller::Init();
+  IGESControl_Writer writer("MM", 0);
+  if (!writer.AddShape(shape)) throw std::runtime_error("Échec de la conversion IGES");
+  writer.ComputeModel();
+  std::ostringstream out;
+  if (!writer.Write(out)) throw std::runtime_error("Échec de l'écriture IGES");
+  return toBytes(out.str());
+}
+
+/// Text BRep, version 1 of the format (no triangulation): read by every OCCT since 6.x, hence by FreeCAD.
+std::vector<uint8_t> exportBrep(const TopoDS_Shape& shape) {
+  std::ostringstream out;
+  BRepTools::Write(shape, out, Standard_False, Standard_False, TopTools_FormatVersion_VERSION_1);
+  if (!out) throw std::runtime_error("Échec de l'écriture BREP");
+  return toBytes(out.str());
+}
+
 }  // namespace
 
 std::vector<uint8_t> exportShape(const TopoDS_Shape& shape, std::string_view format) {
   if (format == "step") return exportStep(shape);
   if (format == "stl") return exportStl(shape);
+  if (format == "brep") return exportBrep(shape);
+  if (format == "iges") return exportIges(shape);
   throw std::runtime_error("Format d'export inconnu « " + std::string(format) + " »");
 }
 

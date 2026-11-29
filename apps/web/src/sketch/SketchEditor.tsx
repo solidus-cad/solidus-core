@@ -46,6 +46,12 @@ import {
   setSession,
   sketch,
   type PickPoint,
+  type Tool,
+  mirrorable,
+  mirrorAxisLine,
+  reflectAbout,
+  setMirrorAxis,
+  setTool,
 } from "./session.ts";
 
 const POINT_TOL = 8;
@@ -94,6 +100,51 @@ function distToPolyline(p: S, pts: S[]): number {
   let d = Infinity;
   for (let i = 0; i + 1 < pts.length; i++) d = Math.min(d, distToSegment(p, pts[i]!, pts[i + 1]!));
   return d;
+}
+
+/** True if the segment (a, b) crosses the rectangle `r` (Liang–Barsky clipping). */
+function segmentCrossesRect(a: S, b: S, r: { minX: number; maxX: number; minY: number; maxY: number }): boolean {
+  let t0 = 0;
+  let t1 = 1;
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const clip = (p: number, q: number) => {
+    if (p === 0) return q >= 0;
+    const t = q / p;
+    if (p < 0) {
+      if (t > t1) return false;
+      if (t > t0) t0 = t;
+    } else {
+      if (t < t0) return false;
+      if (t < t1) t1 = t;
+    }
+    return true;
+  };
+  return clip(-dx, a.x - r.minX) && clip(dx, r.maxX - a.x) && clip(-dy, a.y - r.minY) && clip(dy, r.maxY - a.y);
+}
+
+/** Tools that place points (they snap onto the elements of the other features). */
+const DRAWING_TOOLS = new Set<Tool>(["line", "rect", "rectCenter", "circle", "arc", "spline", "point", "text"]);
+
+/** Point of the polyline `pts` closest to `p`. */
+function closestOnPolyline(p: S, pts: S[]): S {
+  let best = pts[0]!;
+  let bestD = Infinity;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i]!;
+    const b = pts[i + 1]!;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const l2 = dx * dx + dy * dy;
+    const t = l2 > 0 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)) : 0;
+    const q = { x: a.x + t * dx, y: a.y + t * dy };
+    const d = Math.hypot(q.x - p.x, q.y - p.y);
+    if (d < bestD) {
+      bestD = d;
+      best = q;
+    }
+  }
+  return best;
 }
 
 /** 2D sketch editing SVG layer, overlaid on the 3D view (camera normal to the plane). */
@@ -237,6 +288,11 @@ export function SketchEditor(props: { viewer: Viewer }) {
     if (center && !centers().some((c) => sameRefPoint(c, center))) setCenters((cs) => [...cs.slice(-5), { ...center, ref }]);
     const first = pts[0]!;
     const last = pts[pts.length - 1]!;
+    // Edge seen end-on (perpendicular to the plane): it projects onto a single point, picked as its vertex.
+    if (pts.every((p) => Math.hypot(p.x - first.x, p.y - first.y) < 1e-6)) {
+      const s = toScreen(first);
+      return Math.hypot(s.x - sx, s.y - sy) < POINT_TOL + 2 ? { pick: { kind: "vertex", ref, anchor: "start", x: first.x, y: first.y }, dot: s } : null;
+    }
     // Closed edge (full circle): no vertex, only the edge and its centre.
     const closed = Math.hypot(last.x - first.x, last.y - first.y) < 1e-6;
     const ends: ["start" | "end", S][] = closed
@@ -257,7 +313,7 @@ export function SketchEditor(props: { viewer: Viewer }) {
   const sameRefPoint = (a: S, b: S) => Math.hypot(a.x - b.x, a.y - b.y) < 1e-6;
 
   const [extHover, setExtHover] = createSignal<ExtCandidate | null>(null);
-  const picksExternal = () => session.tool === "select" || session.tool === "dimension" || session.tool === "constraint";
+  const picksExternal = () => session.tool === "select" || session.tool === "dimension" || session.tool === "constraint" || (session.tool === "mirror" && session.mirrorStep === "axis");
 
   const isAxis = (id: string | null) => id === SKETCH_AXIS_H || id === SKETCH_AXIS_V;
 
@@ -309,22 +365,42 @@ export function SketchEditor(props: { viewer: Viewer }) {
     return dh <= dv ? SKETCH_AXIS_H : SKETCH_AXIS_V;
   }
 
+  /** Curve of another sketch that can be referenced (copied as an external element). */
+  const referenceable = (e: ExternalPick) => e.kind !== "sketch" || ["point", "line", "circle", "arc"].includes(e.geometry.find((g) => g.id === e.entity)?.type ?? "");
+
+  /** Element of another feature the last picked point snapped to (highlighted while drawing). */
+  let snapped: ExtCandidate | null = null;
+
   /** Picked point: existing point under the cursor, otherwise position (with horizontal/vertical inference). */
   const [inference, setInference] = createSignal<"H" | "V" | null>(null);
   function pick(sx: number, sy: number, from?: PickPoint, commit = false): PickPoint | null {
+    snapped = null;
     const hit = hitTest(sx, sy, true);
     if (hit) {
       const p = hit === SKETCH_ORIGIN ? { x: 0, y: 0 } : (geometry().find((g) => g.id === hit) as Pt);
       setInference(null);
       return { id: hit, x: p.x, y: p.y };
     }
-    // Body vertex, ghost part (in-place modification) or point of another sketch: snap for the drawing tools.
+    // Body vertex, ghost part (in-place modification) or point of another sketch: snap for the drawing tools
+    // (the point is the external reference itself: coincidence).
     const ext = externalAt(sx, sy);
     if (ext?.dot) {
       const q = toSketch(ext.dot.x, ext.dot.y);
       if (q) {
+        snapped = ext;
         setInference(null);
         return commit ? { id: addExternal(ext.pick) ?? undefined, x: q.x, y: q.y } : { x: q.x, y: q.y };
+      }
+    }
+    // Edge of the body or curve of another sketch, outside the sketch's own curves: the point is placed on it
+    // and constrained to it ("point on curve" coincidence with the external reference).
+    if (ext?.path && ext.path.length >= 2 && referenceable(ext.pick) && !hitTest(sx, sy)) {
+      const s = closestOnPolyline({ x: sx, y: sy }, ext.path);
+      const q = toSketch(s.x, s.y);
+      if (q) {
+        snapped = ext;
+        setInference(null);
+        return commit ? { ...q, on: addExternal(ext.pick) ?? undefined } : q;
       }
     }
     const q = toSketch(sx, sy);
@@ -358,7 +434,26 @@ export function SketchEditor(props: { viewer: Viewer }) {
   // --- Mouse---------------------------------------------------------------------------------
 
   // pan: Shift / Ctrl / Cmd held at press — a drag then pans the view (OrbitControls) instead of moving the item.
-  let down: { x: number; y: number; hit: string | null; dragging: boolean; pan: boolean } | null = null;
+  let down: { x: number; y: number; hit: string | null; dragging: boolean; pan: boolean; box: boolean } | null = null;
+  /** Selection rectangle being drawn (screen coordinates): left to right = window (elements fully inside), right to left = crossing. */
+  const [box, setBox] = createSignal<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+  const boxSelects = () => session.tool === "select" || (session.tool === "mirror" && session.mirrorStep === "items");
+
+  /** Own elements of the sketch caught by the rectangle (origin, axes and external references excluded). */
+  function boxHits(b: { x0: number; y0: number; x1: number; y1: number }): string[] {
+    const r = { minX: Math.min(b.x0, b.x1), maxX: Math.max(b.x0, b.x1), minY: Math.min(b.y0, b.y1), maxY: Math.max(b.y0, b.y1) };
+    const crossing = b.x1 < b.x0;
+    const inside = (p: S) => p.x >= r.minX && p.x <= r.maxX && p.y >= r.minY && p.y <= r.maxY;
+    const ext = new Set(geometry().filter((g) => g.external).map((g) => g.id));
+    const out: string[] = [];
+    for (const sp of screenPoints()) if (sp.id !== SKETCH_ORIGIN && !ext.has(sp.id) && inside(sp.s)) out.push(sp.id);
+    for (const c of screenCurves()) {
+      if (c.g.external || c.s.length === 0) continue;
+      const hit = crossing ? c.s.some(inside) || c.s.some((p, i) => i > 0 && segmentCrossesRect(c.s[i - 1]!, p, r)) : c.s.every(inside);
+      if (hit) out.push(c.g.id);
+    }
+    return out;
+  }
   const local = (ev: PointerEvent | MouseEvent) => {
     const r = v.element.getBoundingClientRect();
     return { x: ev.clientX - r.left, y: ev.clientY - r.top };
@@ -383,7 +478,13 @@ export function SketchEditor(props: { viewer: Viewer }) {
     const ext = session.tool === "select" ? externalOver(own, p.x, p.y) : null;
     const extId = ext ? addExternal(ext.pick) : null;
     const hit = extId ?? own;
-    down = { x: p.x, y: p.y, hit: extId ? null : hit, dragging: false, pan: ev.shiftKey || ev.ctrlKey || ev.metaKey };
+    const pan = ev.shiftKey || ev.ctrlKey || ev.metaKey;
+    // Press on an empty spot with the selection tool (or while picking the mirrored elements): selection rectangle.
+    const empty = session.tool === "select" ? !hit || isAxis(hit) : session.tool === "mirror" && session.mirrorStep === "items" && (() => {
+      const h = hitTest(p.x, p.y);
+      return !h || isAxis(h);
+    })();
+    down = { x: p.x, y: p.y, hit: extId ? null : hit, dragging: false, pan, box: !pan && boxSelects() && !!empty };
     if (session.tool === "select") {
       if (hit && !isAxis(hit)) {
         if (!session.selection.includes(hit) || ev.shiftKey || ev.ctrlKey) select(hit, ev.shiftKey || ev.ctrlKey || ev.metaKey);
@@ -393,6 +494,10 @@ export function SketchEditor(props: { viewer: Viewer }) {
 
   function onMove(ev: PointerEvent) {
     const p = local(ev);
+    if (down?.box && ev.buttons === 1) {
+      if (box() || Math.hypot(p.x - down.x, p.y - down.y) > 4) setBox({ x0: down.x, y0: down.y, x1: p.x, y1: p.y });
+      return;
+    }
     if (down && session.tool === "select" && down.hit && !down.pan && ev.buttons === 1) {
       const moved = Math.hypot(p.x - down.x, p.y - down.y) > 3;
       if (moved && !down.dragging) {
@@ -409,13 +514,21 @@ export function SketchEditor(props: { viewer: Viewer }) {
     const cursor = picksExternal() ? toSketch(p.x, p.y) : pick(p.x, p.y, pendingFrom());
     const hover = hitTest(p.x, p.y);
     setSession({ cursor, hover });
-    setExtHover(picksExternal() && !ev.buttons ? externalOver(hover, p.x, p.y) : null);
+    setExtHover(ev.buttons ? null : picksExternal() ? externalOver(hover, p.x, p.y) : DRAWING_TOOLS.has(session.tool) ? snapped : null);
   }
 
   function onUp(ev: PointerEvent) {
     if (ev.button !== 0 || onOverlayUi(ev)) return;
     const d = down;
     down = null;
+    const b = box();
+    if (b) {
+      setBox(null);
+      const ids = boxHits(b);
+      if (session.tool === "mirror") setSession("selection", (sel) => [...sel, ...ids.filter((id) => !sel.includes(id) && id !== session.mirrorAxis && mirrorable(id))]);
+      else setSession("selection", ids);
+      return;
+    }
     if (d?.dragging || isDragging()) {
       endDrag();
       return;
@@ -427,6 +540,17 @@ export function SketchEditor(props: { viewer: Viewer }) {
 
   function toolClick(sx: number, sy: number) {
     const pend = session.pending;
+    // Drawing tool with nothing being drawn: a click on a curve of the sketch switches back to the selection tool and
+    // selects it. A point stays a starting point of the drawing; axes and external references are not concerned.
+    if (DRAWING_TOOLS.has(session.tool) && !pend && !session.textAt && !hitTest(sx, sy, true)) {
+      const own = hitTest(sx, sy);
+      const g = own ? geometry().find((x) => x.id === own) : undefined;
+      if (own && g && g.type !== "point" && !g.external) {
+        setTool("select");
+        select(own, false);
+        return;
+      }
+    }
     switch (session.tool) {
       case "line": {
         const p = pick(sx, sy, pend?.tool === "line" ? pend.start : undefined, true);
@@ -529,6 +653,16 @@ export function SketchEditor(props: { viewer: Viewer }) {
         addProjected(pts, linkedRef(hit));
         return;
       }
+      case "mirror": {
+        if (session.mirrorStep === "axis") {
+          const hit = hitOrExternal(sx, sy);
+          if (hit) setMirrorAxis(hit);
+          return;
+        }
+        const hit = hitTest(sx, sy);
+        if (hit && hit !== session.mirrorAxis && mirrorable(hit)) select(hit, true);
+        return;
+      }
       case "select":
         return;
     }
@@ -599,7 +733,7 @@ export function SketchEditor(props: { viewer: Viewer }) {
   });
 
   const curveClass = (g: SkGeometry) =>
-    ["sk-curve", g.construction ? "construction" : "", g.projected ? "projected" : "", g.external ? "external" : "", fullyConstrained() ? "full" : "", selected(g.id) ? "selected" : "", session.hover === g.id ? "hover" : ""].join(" ");
+    ["sk-curve", g.construction ? "construction" : "", g.projected ? "projected" : "", g.external ? "external" : "", fullyConstrained() ? "full" : "", selected(g.id) ? "selected" : "", session.hover === g.id ? "hover" : "", session.tool === "mirror" && session.mirrorAxis === g.id ? "mirror-axis" : ""].join(" ");
 
   /** Constraint badges, grouped by element. */
   const badges = createMemo(() => {
@@ -675,6 +809,26 @@ export function SketchEditor(props: { viewer: Viewer }) {
     return "";
   });
 
+  /** Preview of the mirror tool: copies of the selected elements about the chosen axis. */
+  const mirrorPreview = createMemo(() => {
+    viewVersion();
+    if (session.tool !== "mirror") return "";
+    const line = mirrorAxisLine(session.mirrorAxis);
+    if (!line) return "";
+    const reflect = reflectAbout(line);
+    const p = pts();
+    const out: string[] = [];
+    for (const id of session.selection) {
+      const g = geometry().find((x) => x.id === id);
+      if (!g || !mirrorable(id) || id === session.mirrorAxis) continue;
+      if (g.type === "point") {
+        const s = toScreen(reflect(g));
+        out.push(`M${(s.x - 3).toFixed(1)},${s.y.toFixed(1)}h6M${s.x.toFixed(1)},${(s.y - 3).toFixed(1)}v6`);
+      } else out.push(pathOf(sampleCurve(g, p).map((q) => toScreen(reflect(q)))));
+    }
+    return out.join(" ");
+  });
+
   // --- Dimension labels: move and input--------------------------------------------------------
 
   let labelDrag: { id: string; mid: Pt; moved: boolean } | null = null;
@@ -715,8 +869,8 @@ export function SketchEditor(props: { viewer: Viewer }) {
           };
           return (
             <>
-              <path d={axis({ x: 1, y: 0 })} class="sk-axis h" classList={{ selected: selected(SKETCH_AXIS_H), hover: session.hover === SKETCH_AXIS_H }} />
-              <path d={axis({ x: 0, y: 1 })} class="sk-axis v" classList={{ selected: selected(SKETCH_AXIS_V), hover: session.hover === SKETCH_AXIS_V }} />
+              <path d={axis({ x: 1, y: 0 })} class="sk-axis h" classList={{ selected: selected(SKETCH_AXIS_H), hover: session.hover === SKETCH_AXIS_H, "mirror-axis": session.tool === "mirror" && session.mirrorAxis === SKETCH_AXIS_H }} />
+              <path d={axis({ x: 0, y: 1 })} class="sk-axis v" classList={{ selected: selected(SKETCH_AXIS_V), hover: session.hover === SKETCH_AXIS_V, "mirror-axis": session.tool === "mirror" && session.mirrorAxis === SKETCH_AXIS_V }} />
             </>
           );
         })()}
@@ -804,8 +958,23 @@ export function SketchEditor(props: { viewer: Viewer }) {
             return <path d={`M${s().x - 5},${s().y}h10M${s().x},${s().y - 5}v10`} class="sk-ext-center" />;
           }}
         </For>
-        <Show when={extHover()}>
-          {(e) => (e().dot ? <circle cx={e().dot!.x} cy={e().dot!.y} r={4.5} class="sk-ext-hover dot" /> : <path d={pathOf(e().path ?? [])} class="sk-ext-hover" />)}
+        {/* Two Show: one ternary over the accessor let the circle read `dot` of an edge for one update (crash). */}
+        <Show when={extHover()?.dot}>{(d) => <circle cx={d().x} cy={d().y} r={4.5} class="sk-ext-hover dot" />}</Show>
+        <Show when={extHover() && !extHover()!.dot && extHover()!.path}>{(p) => <path d={pathOf(p())} class="sk-ext-hover" />}</Show>
+        <Show when={mirrorPreview()}>
+          <path d={mirrorPreview()} class="sk-preview mirror" />
+        </Show>
+        <Show when={box()}>
+          {(b) => (
+            <rect
+              x={Math.min(b().x0, b().x1)}
+              y={Math.min(b().y0, b().y1)}
+              width={Math.abs(b().x1 - b().x0)}
+              height={Math.abs(b().y1 - b().y0)}
+              class="sk-box"
+              classList={{ crossing: b().x1 < b().x0 }}
+            />
+          )}
         </Show>
         <Show when={preview()}>
           <path d={preview()} class="sk-preview" classList={{ construction: session.construction }} />

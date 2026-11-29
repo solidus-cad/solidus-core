@@ -5,16 +5,26 @@
 //   - thin extrude of the chain K: side faces "<id>/thin(K.k)" (k = rank of the element in the thickened outline),
 //     start and end faces "<id>/start(K)", "<id>/end(K)" (K = smallest curve id of the chain).
 #include "part/features.hpp"
+#include "part/surftools.hpp"
 
+#include <BRepAlgoAPI_Splitter.hxx>
+#include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRepCheck_Analyzer.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepGProp.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepTools.hxx>
+#include <BRepTools_History.hxx>
+#include <Bnd_Box.hxx>
+#include <Geom_Plane.hxx>
+#include <Geom_RectangularTrimmedSurface.hxx>
+#include <Precision.hxx>
+#include <TopTools_ListOfShape.hxx>
 #include <GProp_GProps.hxx>
 #include <BRepPrimAPI_MakeRevol.hxx>
 #include <BRep_Builder.hxx>
@@ -27,6 +37,7 @@
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
 #include <gp_Circ.hxx>
+#include <gp_Pln.hxx>
 
 #include <cmath>
 #include <functional>
@@ -81,9 +92,100 @@ using ShapeMap = std::function<TopoDS_Shape(const TopoDS_Shape&)>;
 /// Names the faces of a prism; `mapped` gives the swept shape that corresponds to a shape of the profile.
 using PrismNamer = std::function<TopoNames(BRepPrimAPI_MakePrism&, const ShapeMap& mapped)>;
 
-/// Prism of a profile normal to the sketch plane, according to the chosen limit (length, symmetric, through all).
+/// Largest distance from `from` to the bounding box of `shape`.
+double reachOf(const TopoDS_Shape& shape, const gp_Pnt& from) {
+  Bnd_Box box;
+  BRepBndLib::Add(shape, box);
+  if (box.IsVoid()) return 0;
+  double x0, y0, z0, x1, y1, z1;
+  box.Get(x0, y0, z0, x1, y1, z1);
+  double r = 0;
+  for (double x : {x0, x1})
+    for (double y : {y0, y1})
+      for (double z : {z0, z1}) r = std::max(r, from.Distance(gp_Pnt(x, y, z)));
+  return r;
+}
+
+/// Face carried by the whole underlying surface of `face` ("up to face": the limit goes past the edges of the picked
+/// face, as in commercial modelers). Plane: square of half-side `half` around the projection of `toward`; other surfaces:
+/// their natural bounds, the infinite directions limited to ±`half`.
+TopoDS_Face extendedFace(const TopoDS_Face& face, const gp_Pnt& toward, double half) {
+  Handle(Geom_Surface) surf = BRep_Tool::Surface(face);
+  while (auto trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(surf)) surf = trimmed->BasisSurface();
+  if (auto plane = Handle(Geom_Plane)::DownCast(surf)) {
+    const gp_Pln pln = plane->Pln();
+    const gp_Dir n = pln.Axis().Direction();
+    const gp_Vec d(pln.Location(), toward);
+    const gp_Pnt c = toward.Translated(-gp_Vec(n) * d.Dot(gp_Vec(n)));
+    const gp_Pln around(gp_Ax3(c, n, pln.XAxis().Direction()));
+    BRepBuilderAPI_MakeFace mk(around, -half, half, -half, half);
+    if (!mk.IsDone()) throw FeatureError("Face d'arrivée invalide");
+    return mk.Face();
+  }
+  double u0, u1, v0, v1;
+  surf->Bounds(u0, u1, v0, v1);
+  const auto clamp = [&](double& a, double& b) {
+    if (Precision::IsInfinite(a)) a = -half;
+    if (Precision::IsInfinite(b)) b = half;
+  };
+  clamp(u0, u1);
+  clamp(v0, v1);
+  BRepBuilderAPI_MakeFace mk(surf, u0, u1, v0, v1, Precision::Confusion());
+  if (!mk.IsDone()) throw FeatureError("Face d'arrivée invalide");
+  return mk.Face();
+}
+
+/// Prism of a profile normal to the sketch plane, according to the chosen limit (length, symmetric, through all,
+/// up to a face).
 Body prismTool(const BuildContext& ctx, const SketchProfile& s, const TopoDS_Shape& profile, const PrismNamer& namer) {
   const std::string mode = ctx.str("mode");
+  if (mode == "upToFace") {
+    // Face designated in the group "upTo" (any body): long prism toward the face, cut by its whole surface; the
+    // pieces that touch the profile are kept. The direction follows the side of the face (inner point).
+    const std::vector<GroupRef> picked = resolveGroup(ctx, TopAbs_FACE, "upTo");
+    if (picked.empty()) throw FeatureError("Choisissez la face d'arrivée");
+    const TopoDS_Face target = TopoDS::Face(picked.front().shape);
+    const gp_Pnt o = s.frame.Location();
+    const gp_Dir n = s.frame.Direction();
+    const double side = gp_Vec(o, surf::innerPoint(target)).Dot(gp_Vec(n));
+    const double sign = std::abs(side) > Precision::Confusion() ? (side > 0 ? 1 : -1) : (ctx.str("reverse") == "yes" ? -1 : 1);
+    const double reach = std::max({bodyReach(ctx.prev(), o), reachOf(target, o), 1.0});
+    const double depth = (reach + 1) * 2;
+    BRepPrimAPI_MakePrism mk(profile, gp_Vec(n) * (sign * depth), false, true);
+    if (!mk.IsDone()) throw FeatureError("L'extrusion a échoué");
+    Body full;
+    full.shape = mk.Shape();
+    full.names = namer(mk, [](const TopoDS_Shape& sh) { return sh; });
+
+    const TopoDS_Face limit = extendedFace(target, o, depth * 2);
+    BRepAlgoAPI_Splitter splitter;
+    TopTools_ListOfShape args, tools, all;
+    args.Append(full.shape);
+    tools.Append(limit);
+    all.Append(full.shape);
+    all.Append(limit);
+    splitter.SetArguments(args);
+    splitter.SetTools(tools);
+    splitter.Build();
+    if (!splitter.IsDone() || splitter.HasErrors()) throw FeatureError("L'extrusion jusqu'à la face a échoué");
+    const std::vector<TopoDS_Shape> pieces = surf::solidsOf(splitter.Shape());
+    std::vector<TopoDS_Shape> kept;
+    for (const TopoDS_Shape& piece : pieces) {
+      BRepExtrema_DistShapeShape dist(piece, profile);
+      if (dist.IsDone() && dist.Value() < 1e-6) kept.push_back(piece);
+    }
+    if (pieces.size() < 2 || kept.empty() || kept.size() == pieces.size())
+      throw FeatureError("La face d'arrivée ne coupe pas l'extrusion : choisissez une face en vis-à-vis du profil");
+
+    TopoNames limitNames;
+    limitNames.set(limit, ctx.name("upTo"));
+    const BRepTools_History history(all, splitter);
+    Body tool;
+    tool.names = TopoNames::derive(splitter.Shape(), {{&full.shape, &full.names}, {&limit, &limitNames}}, history,
+                                   [&](const std::string& origin) { return ctx.name("gen(" + origin + ")"); });
+    tool.shape = kept.size() == 1 ? kept.front() : TopoDS_Shape(compoundOf(kept));
+    return tool;
+  }
   const double sign = ctx.str("reverse") == "yes" ? -1 : 1;
   // "Through all": long enough to cross the whole body, wherever the sketch plane is.
   const double depth =

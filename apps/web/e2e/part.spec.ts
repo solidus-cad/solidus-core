@@ -19,6 +19,8 @@ test("models a parametric part end to end", async ({ page }) => {
   await expect(status).toContainText("Volume 240 cm³");
 
   // Global parameter used by the hole
+  // The Parameters section is folded by default.
+  await page.locator(".tree-section-title", { hasText: "Paramètres" }).click();
   await page.getByRole("button", { name: "+ Ajouter un paramètre" }).click();
   await page.getByLabel("Expression").fill("20");
   await page.getByLabel("Expression").press("Enter");

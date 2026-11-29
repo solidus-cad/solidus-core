@@ -4,7 +4,11 @@ import { t } from "../i18n.ts";
 import { contributions } from "../host.ts";
 import { getViewer, state } from "../store.ts";
 import { activeKind, ws } from "../workspace.ts";
-import { fmtArea, fmtLen, fmtVol, toggleLengthUnit, unitLabel } from "../units.ts";
+import { fmtLen, fmtVol, toggleLengthUnit, unitLabel } from "../units.ts";
+import { openExternal } from "../desktop.ts";
+import { canRecord, elapsed, fmtElapsed, recording, toggleRecording } from "../screenRecord.ts";
+
+const YOUTUBE_URL = "https://www.youtube.com/@Solidus_CAD";
 
 const n = (v: number, digits = 2) => v.toLocaleString(undefined, { maximumFractionDigits: digits });
 
@@ -52,9 +56,6 @@ export function StatusBar() {
               )}
             </Show>
             <span>
-              {t("status.area")} {fmtArea(m().area)}
-            </span>
-            <span>
               {t("status.cog")} ({m().center.map((c) => fmtLen(c, { digits: 1, locale: true, fractions: false })).join("; ")})
             </span>
           </>
@@ -74,8 +75,29 @@ export function StatusBar() {
         )}
       </Show>
       <For each={contributions("statusFlags")}>{(f) => <Dynamic component={f.component} />}</For>
+      <Show when={canRecord}>
+        <button
+          type="button"
+          class="status-flag rec"
+          classList={{ on: recording() }}
+          title={recording() ? t("rec.stop") : t("rec.start")}
+          onClick={toggleRecording}
+        >
+          <span class="rec-dot" />
+          <Show when={recording()} fallback="REC">
+            {fmtElapsed(elapsed())}
+          </Show>
+        </button>
+      </Show>
+      <For each={[...contributions("statusItems")].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))}>{(item) => <Dynamic component={item.component} />}</For>
       <button type="button" class="units" title={t("units.toggleTip")} onClick={toggleLengthUnit}>
         {unitLabel()}
+      </button>
+      <button type="button" class="status-flag youtube" title={t("status.youtube")} aria-label="YouTube" onClick={() => openExternal(YOUTUBE_URL)}>
+        <svg viewBox="0 0 28 20" aria-hidden="true">
+          <rect width="28" height="20" rx="5" fill="#ff0033" />
+          <path d="M11 5.5v9l8-4.5z" fill="#fff" />
+        </svg>
       </button>
     </footer>
   );

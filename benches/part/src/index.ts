@@ -1,4 +1,4 @@
-import { SECTION_FAMILIES, THREAD_SIZE_KEY, THREADS, type Bench, type FeatureDefinition, type ParamSpec } from "@solidus-cad/sdk";
+import { SECTION_FAMILIES, THREAD_SIZE_KEY, THREADS, type Bench, type FeatureDefinition, type ParamSpec, type RefGroup } from "@solidus-cad/sdk";
 
 const svg = (body: string) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round">${body}</svg>`;
@@ -16,6 +16,8 @@ const ICONS = {
   mirror: svg('<path d="M12 3v18" stroke-dasharray="2 2"/><path d="M9 7 4 9v8l5-2zM15 7l5 2v8l-5-2z"/>'),
   linearPattern: svg('<rect x="3" y="9" width="5" height="5"/><rect x="10" y="9" width="5" height="5" stroke-dasharray="2 1.5"/><rect x="17" y="9" width="4" height="5" stroke-dasharray="2 1.5"/>'),
   circularPattern: svg('<circle cx="12" cy="12" r="7" stroke-dasharray="2 2"/><circle cx="12" cy="5" r="2"/><circle cx="18" cy="15" r="2"/><circle cx="6" cy="15" r="2"/>'),
+  sketchPattern: svg('<rect x="3" y="15" width="5" height="5"/><rect x="10" y="9" width="5" height="5" stroke-dasharray="2 1.5"/><rect x="16" y="3" width="5" height="5" stroke-dasharray="2 1.5"/><path d="M12.5 20h.01M18.5 14h.01"/>'),
+  curvePattern: svg('<path d="M3 19c5 0 4-12 9-12s5 8 9 8" stroke-dasharray="1.5 2"/><rect x="1.5" y="16.5" width="4" height="4"/><rect x="10" y="5" width="4" height="4" stroke-dasharray="2 1.5"/><rect x="18" y="13" width="4" height="4" stroke-dasharray="2 1.5"/>'),
   shell: svg('<path d="M4 8l8-4 8 4v9l-8 4-8-4z"/><path d="M7 9.5l5-2.5 5 2.5v6l-5 2.5-5-2.5z" stroke-dasharray="2 1.5"/>'),
   draft: svg('<path d="M3 20h18"/><path d="M5 20 8 5h8l3 15"/><path d="M8 20V5M16 20V5" stroke-dasharray="1.5 2"/>'),
   profile: svg('<path d="M5 6h8M5 18h8M9 6v12"/><path d="M13 6l6-3M13 18l6-3M19 3v12" stroke-dasharray="2 1.5"/>'),
@@ -46,6 +48,21 @@ const operation: ParamSpec = {
     { value: "intersect", label: { fr: "Intersection", en: "Intersect" } },
     { value: "new", label: { fr: "Nouveau corps", en: "New body" } },
   ],
+};
+
+/** "Up to face" limit of the extrusions: the depth and the direction come from the picked face. */
+const notUpToFace = { key: "mode", is: ["blind", "symmetric", "throughAll"] };
+const upToFaceGroup: RefGroup = {
+  key: "upTo",
+  kind: "face",
+  label: { fr: "Face d'arrivée", en: "End face" },
+  hint: {
+    fr: "Cliquez la face où l'extrusion s'arrête (plane ou courbe, prolongée au-delà de ses bords).",
+    en: "Click the face where the extrusion stops (planar or curved, extended past its edges).",
+  },
+  min: 1,
+  max: 1,
+  when: { key: "mode", is: ["upToFace"] },
 };
 
 const reverse: ParamSpec = {
@@ -82,11 +99,13 @@ const sketchFeatures: FeatureDefinition[] = [
           { value: "blind", label: { fr: "Longueur", en: "Blind" } },
           { value: "symmetric", label: { fr: "Symétrique", en: "Mid-plane" } },
           { value: "throughAll", label: { fr: "À travers tout", en: "Through all" } },
+          { value: "upToFace", label: { fr: "Jusqu'à une face", en: "Up to face" } },
         ],
       },
-      { key: "depth", label: { fr: "Longueur", en: "Depth" }, kind: "length", default: "20" },
-      reverse,
+      { key: "depth", label: { fr: "Longueur", en: "Depth" }, kind: "length", default: "20", when: notUpToFace },
+      { ...reverse, when: notUpToFace },
     ],
+    refGroups: [upToFaceGroup],
   },
   {
     type: "twistExtrude",
@@ -126,10 +145,11 @@ const sketchFeatures: FeatureDefinition[] = [
           { value: "blind", label: { fr: "Longueur", en: "Blind" } },
           { value: "symmetric", label: { fr: "Symétrique", en: "Mid-plane" } },
           { value: "throughAll", label: { fr: "À travers tout", en: "Through all" } },
+          { value: "upToFace", label: { fr: "Jusqu'à une face", en: "Up to face" } },
         ],
       },
-      { key: "depth", label: { fr: "Longueur", en: "Depth" }, kind: "length", default: "20" },
-      reverse,
+      { key: "depth", label: { fr: "Longueur", en: "Depth" }, kind: "length", default: "20", when: notUpToFace },
+      { ...reverse, when: notUpToFace },
       { key: "thickness", label: { fr: "Épaisseur", en: "Thickness" }, kind: "length", default: "2" },
       {
         key: "thinSide",
@@ -143,6 +163,7 @@ const sketchFeatures: FeatureDefinition[] = [
         ],
       },
     ],
+    refGroups: [upToFaceGroup],
   },
   {
     type: "revolve",
@@ -391,6 +412,58 @@ const patternFeatures: FeatureDefinition[] = [
       { key: "angle", label: { fr: "Angle total", en: "Total angle" }, kind: "angle", default: "360" },
     ],
   },
+  {
+    type: "sketchPattern",
+    label: { fr: "Répétition sur points", en: "Sketch-driven pattern" },
+    icon: ICONS.sketchPattern,
+    params: [
+      { key: "feature", label: { fr: "Fonction à répéter", en: "Feature to pattern" }, kind: "feature", default: "" },
+      { key: "sketch", label: { fr: "Positions (points d'esquisse)", en: "Positions (sketch points)" }, kind: "sketch", default: "" },
+      {
+        key: "reference",
+        label: { fr: "Point de référence", en: "Reference point" },
+        kind: "enum",
+        default: "feature",
+        options: [
+          { value: "feature", label: { fr: "Centre de la fonction", en: "Feature centre" } },
+          { value: "first", label: { fr: "Premier point de l'esquisse", en: "First sketch point" } },
+          { value: "origin", label: { fr: "Origine de l'esquisse", en: "Sketch origin" } },
+        ],
+      },
+    ],
+  },
+  {
+    type: "curvePattern",
+    label: { fr: "Répétition le long d'une courbe", en: "Curve-driven pattern" },
+    icon: ICONS.curvePattern,
+    params: [
+      { key: "feature", label: { fr: "Fonction à répéter", en: "Feature to pattern" }, kind: "feature", default: "" },
+      { key: "path", label: { fr: "Courbe (esquisse 2D ou 3D)", en: "Curve (2D or 3D sketch)" }, kind: "sketch", space: "any", default: "" },
+      { key: "count", label: { fr: "Nombre", en: "Count" }, kind: "number", default: "4" },
+      {
+        key: "spacingMode",
+        label: { fr: "Répartition", en: "Spacing" },
+        kind: "enum",
+        default: "equal",
+        options: [
+          { value: "equal", label: { fr: "Égale sur toute la courbe", en: "Even over the whole curve" } },
+          { value: "pitch", label: { fr: "Pas imposé", en: "Fixed pitch" } },
+        ],
+      },
+      { key: "spacing", label: { fr: "Pas (le long de la courbe)", en: "Pitch (along the curve)" }, kind: "length", default: "20", when: { key: "spacingMode", is: ["pitch"] } },
+      {
+        key: "orientation",
+        label: { fr: "Orientation des copies", en: "Copy orientation" },
+        kind: "enum",
+        default: "translate",
+        options: [
+          { value: "translate", label: { fr: "Identique à l'original", en: "Same as original" } },
+          { value: "tangent", label: { fr: "Suivre la courbe", en: "Follow the curve" } },
+        ],
+      },
+      yesNo("reverse", "Partir de l'autre extrémité", "Start from the other end"),
+    ],
+  },
 ];
 
 const features: FeatureDefinition[] = [
@@ -542,9 +615,15 @@ export const planeFeature: FeatureDefinition = {
   params: [],
 };
 
+/** Ribbon labels shorter than the feature name, read under the title of their group (the full name stays in the panel and the tree). */
+const RIBBON_LABELS: Record<string, { fr: string; en: string }> = {
+  sketchPattern: { fr: "Sur points", en: "On points" },
+  curvePattern: { fr: "Sur courbe", en: "Along curve" },
+};
+
 const command = (f: FeatureDefinition) => ({
   id: `part.${f.type}`,
-  label: f.label,
+  label: RIBBON_LABELS[f.type] ?? f.label,
   icon: f.icon,
   run: (ctx: { beginFeature(type: string): void }) => ctx.beginFeature(f.type),
 });

@@ -7,7 +7,7 @@ import { Stepper } from "../components/Stepper.tsx";
 import { LengthInput } from "../components/LengthInput.tsx";
 import { fromUnit, isInch, lenStep, unitLabel } from "../units.ts";
 import { createSignal } from "solid-js";
-import { closeContours, importSkeleton, insertText, offsetSelection, session, setSession, sketch, solveNow, startSession } from "./session.ts";
+import { applyMirror, closeContours, importSkeleton, insertText, offsetSelection, session, setMirrorAxis, setSession, setTool, sketch, solveNow, startSession } from "./session.ts";
 
 const PLANES: { value: BasePlane; key: "sk.planeXY" | "sk.planeXZ" | "sk.planeYZ" }[] = [
   { value: "XY", key: "sk.planeXY" },
@@ -79,6 +79,41 @@ export function SketchPanel() {
                   {t("sk.offsetApply")}
                 </button>
                 <button class="btn" onClick={() => setSession("offsetOpen", false)}>
+                  {t("prop.cancel")}
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+      </Show>
+      <Show when={session.tool === "mirror"}>
+        {(() => {
+          const count = () => session.selection.filter((id) => id !== session.mirrorAxis).length;
+          return (
+            <div class="sk-offset sk-mirror" data-testid="sketch-mirror">
+              <strong>{t("sk.mirrorTitle")}</strong>
+              <button class="sk-pick" classList={{ active: session.mirrorStep === "items" }} onClick={() => setSession("mirrorStep", "items")}>
+                <span>{t("sk.mirrorItems")}</span>
+                <span class="sk-pick-value">
+                  {count()} {t("sk.mirrorCount")}
+                </span>
+              </button>
+              <button class="sk-pick" classList={{ active: session.mirrorStep === "axis" }} onClick={() => setSession("mirrorStep", "axis")}>
+                <span>{t("sk.mirrorAxis")}</span>
+                <span class="sk-pick-value">{session.mirrorAxis ? t("sk.mirrorAxisOk") : t("sk.mirrorAxisNone")}</span>
+              </button>
+              <div class="sk-hint">{session.mirrorStep === "items" ? t("sk.mirrorHintItems") : t("sk.mirrorHintAxis")}</div>
+              <div class="panel-actions">
+                <button class="btn primary" disabled={!session.mirrorAxis || count() === 0} onClick={applyMirror}>
+                  {t("sk.mirrorApply")}
+                </button>
+                <button
+                  class="btn"
+                  onClick={() => {
+                    setMirrorAxis(null);
+                    setTool("select");
+                  }}
+                >
                   {t("prop.cancel")}
                 </button>
               </div>

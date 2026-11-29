@@ -48,7 +48,8 @@ export interface Feature {
  * copied into a CAM program or a quote, and reopened without the original file.
  */
 export interface ImportedBody {
-  format: "step";
+  /** "step": STEP file; "iges": IGES file; "brep": OCCT BRep, text or binary (shapes of a FreeCAD file). */
+  format: "step" | "iges" | "brep";
   fileName: string;
   /** Content fingerprint: kernel cache key (avoids hashing the file at each recompute). */
   hash: string;
@@ -108,12 +109,29 @@ export interface PartDocument {
   properties?: DocumentProperties;
   /** Welded frame: skeleton part whose lines carry the profiles. */
   frameSource?: { partId: string };
+  /** Mirrored version of a part (opposite-hand mirror pattern): regenerated when the source part changes (`hash`). */
+  mirrorSource?: { partId: string; hash: string };
   /** Analysis studies (beams on a skeleton, finite elements on the body). */
   analysis?: AnalysisStudies;
   /** Display (does not affect the geometry or the recompute). */
   display?: DisplaySettings;
   /** Bodies of the part (multi-body): name, color, visibility, per body identifier. No effect on the recompute. */
   bodies?: Record<string, BodyDisplay>;
+  /** Discussion and to-do list of the document (Comments tab of the left panel). No effect on the recompute. */
+  comments?: DocComment[];
+}
+
+/** Message or task of a document discussion, saved in the .vpart / .vasm. */
+export interface DocComment {
+  id: string;
+  text: string;
+  /** User name of the profile at the time of writing (absent: anonymous). */
+  author?: string;
+  /** Creation date (ISO). */
+  at: string;
+  /** Task of the to-do list (check box); absent: plain message. */
+  task?: boolean;
+  done?: boolean;
 }
 
 /** Display settings of a body. */
@@ -246,13 +264,31 @@ export function fromBase64(data: string): Uint8Array {
 
 /** Part made of a single body imported from a STEP file (name: the file name without extension). */
 export function createImportedPart(fileName: string, bytes: Uint8Array): PartDocument {
-  const doc = createPartDocument(fileName.replace(/\.(step|stp)$/i, ""));
-  doc.features.push({
-    id: newId(),
-    type: "importStep",
-    name: fileName,
-    params: {},
-    imported: { format: "step", fileName, hash: contentHash(bytes), data: toBase64(bytes) },
+  return createImportedBodiesPart(fileName.replace(/\.(step|stp)$/i, ""), [{ name: fileName, format: "step", bytes }]);
+}
+
+/** A body read from another CAD file: its geometry as STEP or BRep. */
+export interface ImportedSource {
+  /** Feature name (shown in the tree). */
+  name: string;
+  format: ImportedBody["format"];
+  bytes: Uint8Array;
+}
+
+/**
+ * Part made of imported bodies, one feature per body: the first one becomes the body of the part, the following
+ * ones are new bodies (they are not merged: two objects of a FreeCAD file can overlap or touch).
+ */
+export function createImportedBodiesPart(name: string, sources: ImportedSource[]): PartDocument {
+  const doc = createPartDocument(name);
+  sources.forEach((s, i) => {
+    doc.features.push({
+      id: newId(),
+      type: "importStep",
+      name: s.name,
+      params: i === 0 ? {} : { op: "new" },
+      imported: { format: s.format, fileName: s.name, hash: contentHash(s.bytes), data: toBase64(s.bytes) },
+    });
   });
   doc.rollback = doc.features.length;
   return doc;

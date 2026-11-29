@@ -3,6 +3,8 @@ import { expect, test, type Page } from "@playwright/test";
 /** Pièce1: box whose height is driven by P1, a family of two configurations (P1 = 40, then 60). */
 async function familyPart(page: Page) {
   const status = page.locator(".statusbar");
+  // The Parameters section is folded by default.
+  await page.locator(".tree-section-title", { hasText: "Paramètres" }).click();
   await page.getByRole("button", { name: "+ Ajouter un paramètre" }).click();
   await page.getByLabel("Expression").fill("40");
   await page.getByLabel("Expression").press("Enter");
@@ -56,12 +58,13 @@ test("assembly: occurrence menu, replacement by another configuration of the fam
   await expect(dialog).toBeVisible();
   await dialog.locator(".family-table tbody tr").nth(1).dblclick();
   await expect(dialog).toBeHidden();
-  await expect(page.locator(".tree-row:not(.mate-row)", { hasText: /Pièce1 - .+ <1>/ })).toBeVisible();
+  // Tree: base name, instance number (per file, all configurations together), then the configuration in brackets.
+  await expect(page.locator(".tree-row:not(.mate-row)", { hasText: /Pièce1 <2> \(.+\)/ })).toBeVisible();
   // Constraint kept (it still targets the replaced occurrence), with no missing element.
   await expect(page.locator(".mate-row", { hasText: /Coïncidence · Pièce1 <1> \/ Pièce1 - .+ <1>/ })).toBeVisible();
   await expect(page.locator(".mate-row.error")).toHaveCount(0);
   // The new part has the chosen configuration.
-  await page.locator(".tree-row:not(.mate-row)", { hasText: /Pièce1 - .+ <1>/ }).dblclick();
+  await page.locator(".tree-row:not(.mate-row)", { hasText: /Pièce1 <2> \(.+\)/ }).dblclick();
   await expect(status).toContainText("Volume 360 cm³");
   await page.getByRole("button", { name: "↩ Retour à l'assemblage" }).click();
 

@@ -3,6 +3,7 @@ import { TransformControls } from "three/addons/controls/TransformControls.js";
 import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { Finish, MeshPayload } from "@solidus-cad/sdk";
 import { disposePaint, paintMesh } from "./paint.ts";
+import type { RenderSource } from "./render-snapshot.ts";
 
 /** Occurrence of a part in an assembly. */
 export interface AsmItem {
@@ -42,6 +43,8 @@ interface Built {
   /** Faces with their own color, drawn over the occurrence (alone or in its batch), and their signature. */
   paint: THREE.Mesh | null;
   paintKey: string;
+  /** Own color of each face (index k into `faceGroups`), as last painted. */
+  faceColors?: readonly (string | null)[];
   opacity: number;
 }
 
@@ -132,6 +135,17 @@ export class AssemblyLayer {
   /** True during a manipulation (the click that ends it must not change the selection). */
   get dragging(): boolean {
     return this.gizmo.dragging;
+  }
+
+  /** Visible occurrences, for an offline rendering (path tracing): world matrix, material and face colors. */
+  renderSources(): RenderSource[] {
+    this.root.updateMatrixWorld(true);
+    const out: RenderSource[] = [];
+    for (const b of this.items.values()) {
+      if (!b.group.visible || !b.mesh) continue;
+      out.push({ geometry: b.mesh.geometry, payload: b.source, matrixWorld: b.mesh.matrixWorld.clone(), material: b.material, finish: b.finish, colors: b.paintKey ? b.faceColors : undefined, opacity: b.opacity });
+    }
+    return out;
   }
 
   /** Occurrences, distinct parts and occurrences drawn alone (status bar). */
@@ -497,6 +511,7 @@ export class AssemblyLayer {
   private repaint(b: Built, colors: (string | null)[] | undefined): void {
     const key = colors?.some((c) => c) ? colors.join(",") : "";
     if (key === b.paintKey) return;
+    b.faceColors = colors;
     disposePaint(b.paint);
     b.paint = b.mesh && b.source && key ? paintMesh(b.mesh.geometry, b.source, colors!) : null;
     if (b.paint) b.group.add(b.paint);

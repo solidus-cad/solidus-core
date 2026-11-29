@@ -1,6 +1,6 @@
 {
   "name": "@solidus-cad/desktop",
-  "version": "2026.1.8",
+  "version": "2026.2.1",
   "private": true,
   "license": "AGPL-3.0-only WITH AdditionRef-Solidus-Plugin-Exception",
   "type": "module",
@@ -11,6 +11,6 @@
     "thumbnail-win": "node thumbnail-win/build.mjs"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.9.0"
+    "@tauri-apps/cli": "^2.12.6"
   }
 }

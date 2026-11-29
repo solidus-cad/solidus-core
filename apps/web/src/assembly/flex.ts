@@ -1,5 +1,5 @@
 import { assemblyDatumPlanes, IDENTITY, type AssemblyComponent, type AssemblyDocument, type Mate, type MateRef } from "@solidus-cad/sdk";
-import { liaisonGraph, solveMates, type LiaisonGraph, type SolveResult } from "@solidus-cad/assembly";
+import { expectedCopies, liaisonGraph, solveMates, syncPatternCopies, type LiaisonGraph, type PatternContext, type SolveResult } from "@solidus-cad/assembly";
 
 /**
  * Solving an assembly with sub-assemblies:
@@ -117,7 +117,8 @@ export function assemblySystem(a: AssemblyDocument, getAsm: (id: string) => Asse
   for (const c of a.components) {
     const sub = c.assemblyId ? getAsm(c.assemblyId) : undefined;
     if (!sub || !c.flexible) {
-      bodies.push({ ...c });
+      // Pattern copy: driven by its seed, a fixed support for the solver.
+      bodies.push(c.pattern ? { ...c, fixed: true } : { ...c });
       bodyOf.set(c.id, { body: c.id, local: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] });
       continue;
     }
@@ -186,8 +187,60 @@ export function assemblyLiaisons(a: AssemblyDocument, getAsm: (id: string) => As
   return liaisonGraph(bodies, mates);
 }
 
+/** Bounding-box center of the displayed parts (set by the workspace, which holds their meshes). */
+let partCenter: ((partId: string) => [number, number, number] | undefined) | undefined;
+export function setPartCenters(fn: (partId: string) => [number, number, number] | undefined): void {
+  partCenter = fn;
+}
+
+/**
+ * World matrices and reference planes of an assembly, for its patterns.
+ * `override`: matrices of top-level occurrences replacing those of the document (solve in progress).
+ */
+export function patternContext(a: AssemblyDocument, getAsm: (id: string) => AssemblyDocument | undefined, override?: Map<string, Mat>): PatternContext {
+  const doc = override?.size ? { ...a, components: a.components.map((c) => (override.has(c.id) ? { ...c, matrix: override.get(c.id)! } : c)) } : a;
+  let datums: ReturnType<typeof assemblyDatumPlanes> | null = null;
+  return {
+    matrix: (key) => pathMatrix(doc, key.split("/"), getAsm) ?? undefined,
+    center: (partId) => partCenter?.(partId),
+    datum: (id) => {
+      datums ??= assemblyDatumPlanes(doc.planes ?? [], (k) => pathMatrix(doc, k.split("/"), getAsm) ?? undefined);
+      const f = datums.get(id)?.frame;
+      return f ? { origin: [f.origin.x, f.origin.y, f.origin.z], normal: [f.normal.x, f.normal.y, f.normal.z] } : undefined;
+    },
+  };
+}
+
+/** Brings the pattern copies of `a` in line with its patterns (mutates `a`); returns the errors per pattern. */
+export function syncPatterns(a: AssemblyDocument, getAsm: (id: string) => AssemblyDocument | undefined): Record<string, string> {
+  if (!a.patterns?.length && !a.components.some((c) => c.pattern)) return {};
+  return syncPatternCopies(a, patternContext(a, getAsm)).errors;
+}
+
 /** `pull`: target poses of solver bodies (occurrence id, or "occurrence/part" in a flexible sub-assembly) during a move. */
 export function solveAssembly(a: AssemblyDocument, getAsm: (id: string) => AssemblyDocument | undefined, opts: { pull?: Map<string, Mat> } = {}): FlexSolveResult {
+  const first = solveRigid(a, getAsm, opts);
+  if (!a.patterns?.length) return first;
+  // Pattern copies: placed from the solved seeds.
+  const solved = new Map(first.updates.map((u) => [u.id, u.matrix]));
+  const copies = expectedCopies({ ...a, components: a.components.map((c) => (solved.has(c.id) ? { ...c, matrix: solved.get(c.id)! } : c)) }, patternContext(a, getAsm, solved)).copies;
+  const present = new Map(a.components.filter((c) => c.pattern).map((c) => [c.id, c]));
+  const moved = copies.filter((w) => present.has(w.id) && present.get(w.id)!.matrix.some((v, i) => Math.abs(v - w.matrix[i]!) > 1e-9));
+  if (!moved.length) return first;
+  const movedIds = new Set(moved.map((w) => w.id));
+  const placed = new Map(moved.map((w) => [w.id, w.matrix]));
+  const touched = a.mates.some((m) => !m.suppressed && (movedIds.has(m.a.component.split("/")[0]!) || movedIds.has(m.b.component.split("/")[0]!)));
+  if (!touched) return { ...first, updates: [...first.updates, ...moved.map((w) => ({ id: w.id, matrix: w.matrix }))] };
+  // Copies carrying constraints: second pass with the copies in place (the seeds kept at their solved pose).
+  const next = { ...a, components: a.components.map((c) => (solved.has(c.id) ? { ...c, matrix: solved.get(c.id)!, flex: first.updates.find((u) => u.id === c.id)?.flex ?? c.flex } : placed.has(c.id) ? { ...c, matrix: placed.get(c.id)! } : c)) };
+  const second = solveRigid(next, getAsm, {});
+  const merged = new Map(first.updates.map((u) => [u.id, u]));
+  for (const w of moved) merged.set(w.id, { id: w.id, matrix: w.matrix });
+  for (const u of second.updates) merged.set(u.id, u);
+  return { ...second, updates: [...merged.values()] };
+}
+
+function solveRigid(a: AssemblyDocument, getAsm: (id: string) => AssemblyDocument | undefined, opts: { pull?: Map<string, Mat> }): FlexSolveResult {
   const { bodies, mates, flexible } = assemblySystem(a, getAsm);
   const r = solveMates(bodies, mates, undefined, { pull: opts.pull });
   const world = (id: string) => r.matrices[id] ?? bodies.find((b) => b.id === id)!.matrix;

@@ -29,6 +29,11 @@ export interface MatePick {
   topo?: MateTopo;
 }
 
+export interface MatePickOptions {
+  /** Edges only, straight, circular or any other curve (`accept` is then called with "axis" to filter the occurrences). */
+  anyEdge?: boolean;
+}
+
 export interface MatePickTarget {
   key: string;
   payload: MeshPayload;
@@ -105,7 +110,9 @@ export function mateEntityAt(
   hit: { key: string; point: THREE.Vector3; triangle: number } | null,
   slack: number,
   accept: (key: string, kind: MateRefKind) => boolean,
+  opts?: MatePickOptions,
 ): MatePick | null {
+  const anyEdge = !!opts?.anyEdge;
   const mouse = new THREE.Vector2(sx, sy);
   const toScreen = (p: THREE.Vector3) => {
     const v = p.clone().project(camera);
@@ -118,7 +125,8 @@ export function mateEntityAt(
   let edge: { pick: MatePick; d: number } | null = null;
   for (const t of targets) {
     const m = t.payload;
-    const vertexOk = accept(t.key, "point");
+    const vertexOk = !anyEdge && accept(t.key, "point");
+    if (anyEdge && !accept(t.key, "axis")) continue;
     for (let e = 0; e < m.edgeGroups.length / 3; e++) {
       const pts = edgePoints(m, e);
       if (pts.length < 2) continue;
@@ -146,14 +154,15 @@ export function mateEntityAt(
         if (d < near && depthOf(world[i]!.clone().lerp(world[i + 1]!, u)) <= maxDepth) near = d;
       }
       if (near > EDGE_PX || (edge && near >= edge.d)) continue;
-      const g = edgeGeom(m, e);
+      // Any edge (path of a pattern): the geometry only serves the highlight.
+      const g = edgeGeom(m, e) ?? (anyEdge ? { kind: "axis" as const, p: arr(pts[0]!), d: arr(pts[1]!.clone().sub(pts[0]!).normalize()) } : null);
       const name = nameOf(m, "edge", e);
-      if (g && accept(t.key, g.kind)) edge = { pick: { key: t.key, element: "edge", index: e, geom: g, topo: name ? { element: "edge", name } : undefined }, d: near };
+      if (g && (anyEdge || accept(t.key, g.kind))) edge = { pick: { key: t.key, element: "edge", index: e, geom: g, topo: name ? { element: "edge", name } : undefined }, d: near };
     }
   }
   if (vertex) return vertex.pick;
   if (edge) return edge.pick;
-  if (!hit) return null;
+  if (!hit || anyEdge) return null;
   const target = targets.find((t) => t.key === hit.key);
   if (!target) return null;
   const face = faceOfTriangle(target.payload, hit.triangle);

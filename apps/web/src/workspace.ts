@@ -10,6 +10,7 @@ import {
   stableId,
   type AssemblyComponent,
   type AssemblyDocument,
+  type DocComment,
   type MassProperties,
   type Mate,
   type MateRef,
@@ -20,15 +21,17 @@ import {
   type MeshPayload,
   type SketchSolveInfo,
   type PartDocument,
+  type Feature,
   type RecomputeResult,
 } from "@solidus-cad/sdk";
 import { axisOf, chainTransform, type AssemblyBundle } from "@solidus-cad/assembly";
+import { refreshEdgePath } from "./assembly/patternPath.ts";
 import { faceColorsOf, faceOfTriangle, mateRefOf, remapMateRef, resolveNamed, type AsmItem, type MatePick } from "@solidus-cad/viewer";
 import { syncExternalRefs, syncLinkedParts } from "./assembly/external.ts";
-import { assemblyLiaisons, containsAssembly, invRigid, leavesOf, localOf, pathMatrix, solveAssembly, type Leaf } from "./assembly/flex.ts";
+import { assemblyLiaisons, containsAssembly, invRigid, leavesOf, localOf, pathMatrix, setPartCenters, solveAssembly, syncPatterns, type Leaf } from "./assembly/flex.ts";
 import type { LiaisonGraph } from "@solidus-cad/assembly";
 import { lang, t } from "./i18n.ts";
-import { skeletonEntities, skeletonLines, skeletonSegments, type SkeletonEntity, type SkeletonLine } from "./sketch/segments.ts";
+import { skeletonEntities, skeletonLines, skeletonPoints, skeletonPolyline, skeletonSegments, skeletonSketches, type SkeletonEntity, type SkeletonLine, type SkeletonSketch } from "./sketch/segments.ts";
 import {
   computeInterferences,
   forgetKernelDoc,
@@ -103,6 +106,8 @@ interface WorkspaceState {
   dof: number;
   /** Unsatisfied constraints. */
   failing: string[];
+  /** Error of each component pattern (i18n key suffix), after the last update of the copies. */
+  patternErrors: Record<string, string>;
   /** Result of the last interference check (null: not yet run). */
   interferences: { a: string; b: string; volume: number }[] | null;
   /** 3D sketch being edited in the assembly (skeleton occurrence and feature). */
@@ -148,6 +153,7 @@ export const [ws, setWs] = createStore<WorkspaceState>({
   mateDraft: null,
   dof: -1,
   failing: [],
+  patternErrors: {},
   interferences: null,
   sketch3d: null,
   frame: null,
@@ -166,6 +172,27 @@ const parts = new Map<string, PartSession>();
 const assemblies = new Map<string, AssemblyDocument>();
 /** Part meshes, recomputed only when the part's document changes (and solved sketches, for skeletons). */
 const meshes = new Map<string, { json: string; mesh: MeshPayload | null; sketches?: Record<string, SketchSolveInfo>; faceColors?: (string | null)[]; stale?: boolean }>();
+
+/** Bounding-box center of a computed part (same-part mirror of the assembly patterns), per mesh. */
+const centers = new WeakMap<MeshPayload, [number, number, number]>();
+setPartCenters((partId) => {
+  const m = meshes.get(partId)?.mesh;
+  if (!m || m.positions.length < 3) return undefined;
+  let c = centers.get(m);
+  if (!c) {
+    const lo = [Infinity, Infinity, Infinity];
+    const hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < m.positions.length; i += 3)
+      for (let k = 0; k < 3; k++) {
+        const v = m.positions[i + k]!;
+        if (v < lo[k]!) lo[k] = v;
+        if (v > hi[k]!) hi[k] = v;
+      }
+    c = [(lo[0]! + hi[0]!) / 2, (lo[1]! + hi[1]!) / 2, (lo[2]! + hi[2]!) / 2];
+    centers.set(m, c);
+  }
+  return c;
+});
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(unwrap(v))) as T;
 
@@ -199,6 +226,8 @@ export function activate(id: string): void {
   const target = ws.entries.find((e) => e.id === id);
   if (!target) return;
   if (target.background) setWs("entries", (e) => e.id === id, "background", false);
+  // Split view: chooses the cell of the target and keeps the camera of the document being left.
+  const after = activateHook?.(ws.activeId, id);
   // Edited in place: the context only applies to the edited part.
   if (ws.inPlace && id !== ws.inPlace.partId) setWs("inPlace", null);
   // 3D sketch, frame or motion study in progress: finished before leaving the assembly.
@@ -249,6 +278,13 @@ export function activate(id: string): void {
   }
   recent = [id, ...recent.filter((x) => x !== id)];
   releaseInactive();
+  after?.();
+}
+
+/** Called at each document change (split view), before the switch; the returned function runs after it. */
+let activateHook: ((from: string, to: string) => (() => void) | void) | null = null;
+export function onActivate(fn: typeof activateHook): void {
+  activateHook = fn;
 }
 
 /** Documents from most to least recently activated. */
@@ -305,7 +341,7 @@ function releaseInactive(): void {
 /** Frees the least recently displayed meshes, except those of the active assembly, beyond the budget. */
 function trimMeshes(): void {
   const ctx = ws.inPlace ? (assemblyDoc(ws.inPlace.asmId) ?? null) : null;
-  const needed = new Set([...asmLeaves().map((l) => l.partId), ...asmLeaves(ctx).map((l) => l.partId), ...camMeshKeys]);
+  const needed = new Set([...asmLeaves().map((l) => l.partId), ...asmLeaves(ctx).map((l) => l.partId), ...camMeshKeys, ...previewMeshKeys()]);
   let total = 0;
   for (const e of meshes.values()) total += meshBytes(e.mesh);
   // The insertion order of the Map is the usage order (see refreshAssembly).
@@ -451,16 +487,116 @@ export function commitAsm(mutate: (a: AssemblyDocument) => void, before?: Assemb
   if (!ws.asm || editBlocked()) return;
   asmPast.push(before ?? clone(ws.asm));
   asmFuture = [];
-  setWs("asm", produce((a) => mutate(a!)));
+  let errors: Record<string, string> | null = null;
+  setWs("asm", produce((a) => {
+    mutate(a!);
+    errors = updatePatterns(a!);
+  }));
+  setPatternErrors(errors);
   syncAsmFlags();
   refreshAssembly();
+}
+
+/**
+ * Component patterns: sketch geometry refreshed, copies created / placed / removed (within an assembly edit).
+ * The errors are shown in the tree.
+ */
+export function updatePatterns(a: AssemblyDocument): Record<string, string> | null {
+  if (!a.patterns?.length && !a.components.some((c) => c.pattern)) return null;
+  refreshPatternRefs(a);
+  return syncPatterns(a, assemblyDoc);
+}
+
+/** Errors of the patterns (outside of an assembly edit). */
+export function setPatternErrors(errors: Record<string, string> | null): void {
+  if (!errors && !Object.keys(ws.patternErrors).length) return;
+  setWs("patternErrors", reconcile(errors ?? {}));
+}
+
+/** Copies of the active assembly brought in line with its patterns, without a history entry (pattern being edited). */
+export function previewPatterns(mutate?: (a: AssemblyDocument) => void): void {
+  if (!ws.asm) return;
+  let errors: Record<string, string> | null = null;
+  setWs("asm", produce((a) => {
+    mutate?.(a!);
+    errors = updatePatterns(a!);
+  }));
+  setPatternErrors(errors);
+  // The copies follow the edited values: the view is not reframed at each change of the count.
+  keepFraming = true;
+  try {
+    pushItems();
+  } finally {
+    keepFraming = false;
+  }
+}
+
+/** Points and paths of the skeleton sketches used by the patterns, in the skeleton part frame. */
+function refreshPatternRefs(a: AssemblyDocument): void {
+  for (const p of a.patterns ?? []) {
+    if (p.kind === "curve" && p.path === "edges") {
+      refreshEdgePath(p, (key) => asmLeaves(a).find((l) => l.key === key)?.partId, partMesh);
+      continue;
+    }
+    if ((p.kind !== "points" && p.kind !== "curve") || !p.sketch) continue;
+    const partId = asmLeaves(a).find((l) => l.key === p.sketch!.component)?.partId;
+    const doc = partId ? partDoc(partId) : undefined;
+    const solved = partId ? meshes.get(partId)?.sketches : undefined;
+    if (!doc || !solved) continue; // not computed yet: the last geometry is kept
+    const raw = unwrap(doc);
+    if (p.kind === "points") {
+      const r = skeletonPoints(raw, solved, p.sketch.sketch);
+      const next = r ? { points: r.points, origin: r.origin } : {};
+      if (JSON.stringify(next) !== JSON.stringify(p.resolved ?? {})) p.resolved = next;
+    } else {
+      const r = skeletonPolyline(raw, solved, p.sketch.sketch);
+      const next = r ? { polyline: r.polyline, closed: r.closed, ...(r.planeNormal ? { planeNormal: r.planeNormal } : {}) } : {};
+      if (JSON.stringify(next) !== JSON.stringify(p.resolved ?? {})) p.resolved = next;
+    }
+  }
+}
+
+/** Sketches of the skeleton occurrences of the active assembly, for the points / curve patterns. */
+export function patternSketchChoices(): { component: string; componentName: string; sketch: SkeletonSketch }[] {
+  const a = ws.asm;
+  if (!a) return [];
+  void ws.masses; // dependency: refreshed when a part is recomputed
+  return asmLeaves(a)
+    .filter((l) => l.skeleton)
+    .flatMap((l) => {
+      const doc = partDoc(l.partId);
+      const solved = meshes.get(l.partId)?.sketches;
+      return doc && solved ? skeletonSketches(unwrap(doc), solved).map((sketch) => ({ component: l.key, componentName: l.name, sketch })) : [];
+    });
+}
+
+/** Discussion / to-do list of the active assembly: without solve or history. */
+export function setAsmComments(mutate: (list: DocComment[]) => void): void {
+  if (!ws.asm) return;
+  setWs(
+    "asm",
+    produce((a) => {
+      a!.comments ??= [];
+      mutate(a!.comments);
+      if (!a!.comments.length) delete a!.comments;
+    }),
+  );
+}
+
+/** History snapshot with the current comments of the assembly (undo does not erase the discussion). */
+function keepAsmComments(a: AssemblyDocument): AssemblyDocument {
+  const c = ws.asm?.comments;
+  const out = { ...a };
+  if (c?.length) out.comments = clone(c);
+  else delete out.comments;
+  return out;
 }
 
 export function undoAsm(): void {
   const prev = asmPast.pop();
   if (!prev || !ws.asm) return;
   asmFuture.push(clone(ws.asm));
-  setWs("asm", reconcile(prev));
+  setWs("asm", reconcile(keepAsmComments(prev)));
   syncAsmFlags();
   refreshAssembly();
 }
@@ -469,7 +605,7 @@ export function redoAsm(): void {
   const next = asmFuture.pop();
   if (!next || !ws.asm) return;
   asmPast.push(clone(ws.asm));
-  setWs("asm", reconcile(next));
+  setWs("asm", reconcile(keepAsmComments(next)));
   syncAsmFlags();
   refreshAssembly();
 }
@@ -521,6 +657,7 @@ export function refreshAssembly(): void {
   const a = ws.asm;
   if (!a) return;
   syncFrames(a);
+  syncMirroredParts(a);
   const ids = [...new Set(asmLeaves(a).map((l) => l.partId))];
   for (const id of ids) {
     const doc = partDoc(id);
@@ -543,6 +680,10 @@ export function refreshAssembly(): void {
       if (ws.asm?.mates.some((m) => (m.a.sketchRef && keys.has(m.a.component)) || (m.b.sketchRef && keys.has(m.b.component)))) {
         setWs("asm", produce((a) => solveInto(a!)));
       }
+      // Patterns on the points or curves of this skeleton: the copies follow its sketches (without a history entry).
+      // Mirror of this part: same hand, the copy follows its new center; opposite hand, its mirrored version is regenerated.
+      if (ws.asm?.patterns?.some((p) => (p.sketch && keys.has(p.sketch.component)) || p.kind === "mirror")) previewPatterns();
+      if (ws.asm && syncMirroredParts(ws.asm)) refreshAssembly();
       pushItems();
     });
   }
@@ -557,7 +698,7 @@ export function refreshAssembly(): void {
  */
 export function ensurePartMesh(key: string, doc: PartDocument, onReady?: (r: RecomputeResult) => void): void {
   // Analysis studies do not change the geometry: no recomputation when they change.
-  const json = JSON.stringify(unwrap(doc), (k, v: unknown) => (k === "analysis" ? undefined : v));
+  const json = meshJson(doc);
   const cached = meshes.get(key);
   if (cached?.json === json) {
     // Most recently used: moved to the end of the Map (freed last by trimMeshes).
@@ -579,6 +720,63 @@ export function partFaceColors(key: string): (string | null)[] | undefined {
   return meshes.get(key)?.faceColors;
 }
 
+// --- Split view: documents shown in the other cells -------------------------------------------
+
+/** Documents displayed by the cells of the split view (other than the active one): their meshes are kept by trimMeshes. */
+let previewDocs: () => readonly (string | null)[] = () => [];
+export function setPreviewDocs(fn: typeof previewDocs): void {
+  previewDocs = fn;
+}
+
+function previewMeshKeys(): string[] {
+  return previewDocs().flatMap((id) => {
+    if (!id) return [];
+    const a = assemblies.get(id);
+    return a ? asmLeaves(a).map((l) => l.partId) : [id];
+  });
+}
+
+/** Cache key of a part document (analysis studies do not change the geometry). */
+function meshJson(doc: PartDocument): string {
+  return JSON.stringify(unwrap(doc), (k, v: unknown) => (k === "analysis" ? undefined : v));
+}
+
+/** Mesh just computed for the active part: written into the cache, so the cells showing it (assemblies) follow without recomputing. */
+export function notePartMesh(id: string, doc: PartDocument, r: RecomputeResult): void {
+  if (!r.mesh) return;
+  meshes.delete(id);
+  meshes.set(id, { json: meshJson(doc), mesh: r.mesh, sketches: r.sketches, faceColors: faceColorsOf(r.mesh, doc.appearance, r.faceFeatures) });
+}
+
+/**
+ * Items of an assembly drawn by a cell of the split view (no selection or pose): meshes computed when needed,
+ * `onReady` when a missing one arrives.
+ */
+export function previewAssemblyItems(id: string, onReady: () => void): AsmItem[] {
+  const a = assemblyDoc(id);
+  if (!a) return [];
+  const items: AsmItem[] = [];
+  for (const l of asmLeaves(a)) {
+    const doc = partDoc(l.partId);
+    const mesh = l.skeleton ? null : meshOf(l.partId, onReady);
+    const cached = meshes.get(l.partId);
+    const lines = l.skeleton && doc && cached?.sketches ? skeletonSegments(unwrap(doc), cached.sketches) : undefined;
+    if (!mesh && !lines?.length) continue;
+    items.push({
+      key: l.key,
+      mesh,
+      lines,
+      matrix: [...l.matrix],
+      color: doc?.appearance.color ?? "#8fa8c8",
+      faceColors: mesh ? cached?.faceColors : undefined,
+      ...(mesh && doc?.appearance.finish ? { finish: doc.appearance.finish } : {}),
+      selected: false,
+      hidden: l.hidden,
+    });
+  }
+  return items;
+}
+
 /** Meshes of the CAM view (part, stock, machine): kept by trimMeshes while the program is displayed. */
 let camMeshKeys: string[] = [];
 export function keepCamMeshes(keys: string[]): void {
@@ -586,6 +784,8 @@ export function keepCamMeshes(keys: string[]): void {
 }
 
 let shownCount = 0;
+/** Pattern preview: no reframing when copies appear. */
+let keepFraming = false;
 /** Keys of the occurrences displayed (leaves), and tree paths hovered: highlighted in the view. */
 let shownKeys: string[] = [];
 let hoveredPaths: string[] = [];
@@ -660,7 +860,7 @@ function pushItems(): void {
   shownKeys = items.map((i) => i.key);
   refreshOccurrenceHover();
   // New component displayed: the view is reframed so it is visible.
-  if (items.length > shownCount) v.fit();
+  if (items.length > shownCount && !keepFraming) v.fit();
   shownCount = items.length;
   updateGizmo();
 }
@@ -708,6 +908,7 @@ function isFixed(key: string): boolean {
   const [head, child] = key.split("/");
   const c = ws.asm?.components.find((x) => x.id === head);
   if (!c) return true;
+  if (c.pattern) return true; // driven by its pattern
   if (!child) return !!c.fixed;
   return !!c.fixed && !!componentAt(key)?.fixed;
 }
@@ -724,6 +925,7 @@ function updateGizmo(): void {
 export function setGizmo(mode: "none" | "translate" | "rotate"): void {
   setWs("gizmo", (m) => (m === mode ? "none" : mode));
   if (ws.gizmo !== "none" && isPosed()) setMessage(t("mach.zeroFirst"));
+  else if (ws.gizmo !== "none" && ws.selection.length === 1 && ws.asm?.components.find((c) => c.id === ws.selection[0]!.split("/")[0])?.pattern) setMessage(t("asm.pattern.driven"));
   else if (ws.gizmo !== "none" && ws.selection.length === 0) setMessage(t("asm.selectFirst"));
   updateGizmo();
 }
@@ -818,7 +1020,16 @@ function solveInto(a: AssemblyDocument): void {
 /** Solve only (skeleton references updated in `a`, positions unchanged). */
 function solveRaw(a: AssemblyDocument, pull?: Map<string, number[]>): ReturnType<typeof solveAssembly> {
   refreshSketchRefs(a);
+  refreshPatternRefs(a);
   return solveAssembly(a, assemblyDoc, { pull });
+}
+
+/**
+ * Remaining degrees of freedom of the constrained occurrences of the active assembly (key: occurrence id, or
+ * "occurrence/part" in a flexible sub-assembly), for the status icons of the tree. Solved on a copy: no change.
+ */
+export function occurrenceFreedom(): Record<string, number> {
+  return ws.asm ? solveRaw(clone(ws.asm)).bodyDof : {};
 }
 
 /** Copy of the active assembly ready to solve (skeleton references up to date), for the Motion workbench. */
@@ -826,6 +1037,7 @@ export function solvableAsm(): AssemblyDocument | null {
   if (!ws.asm) return null;
   const a = clone(ws.asm);
   refreshSketchRefs(a);
+  refreshPatternRefs(a);
   return a;
 }
 
@@ -980,19 +1192,32 @@ function pickMateRef(ref: MateRef, mark: MatePick | null = null): void {
     pushItems();
     return;
   }
-  if (sameMateBody(draft.a, ref)) return setMessage(t("mate.sameComponent"));
-  // Parallel or offset planes: the direction closest to the current position (normals in the same or opposite direction) is kept,
-  // without flipping the part; "Inverser l'orientation" picks the other one.
-  const keepSide = (draft.type === "parallel" || draft.type === "distance") && draft.a.kind === "plane" && ref.kind === "plane" && dot(worldDir(draft.a), worldDir(ref)) > 0;
-  const flip = keepSide ? !draft.flip : draft.flip;
-  const mate: Mate = { id: newId(), type: draft.type, a: clone(draft.a), b: ref, value: draft.value || undefined, flip };
-  const lock = draft.lockRotation && draft.type === "concentric" && draft.a.kind === "axis" && ref.kind === "axis";
+  const r = createMate({ type: draft.type, a: clone(draft.a), b: ref, value: draft.value || undefined, flip: draft.flip, lockRotation: draft.lockRotation });
+  if (!r.ok) return setMessage(t(r.reason === "same" ? "mate.sameComponent" : r.reason === "conflict" ? "mate.conflict" : "mate.incompatible"));
+  setWs({ mateDraft: null, selection: [] });
+  pushItems();
+}
+
+/**
+ * Adds a constraint between two elements of the active assembly (one history entry), as a click in the view does:
+ * refused if the pair of elements does not suit the type, if both belong to the same moving element, or if the
+ * constraint cannot be satisfied together with the others. Parallel or offset planes: the side closest to the current
+ * position is kept, `flip` picks the other one (as "Inverser l'orientation").
+ */
+export function createMate(input: { type: MateType; a: MateRef; b: MateRef; value?: string; flip?: boolean; lockRotation?: boolean }): { ok: true; id: string } | { ok: false; reason: "incompatible" | "same" | "conflict" } {
+  const { type, a: ra, b: rb } = input;
+  if (!ws.asm || !mateAccepts(type, ra.kind, rb.kind)) return { ok: false, reason: "incompatible" };
+  if (sameMateBody(ra, rb)) return { ok: false, reason: "same" };
+  const keepSide = (type === "parallel" || type === "distance") && ra.kind === "plane" && rb.kind === "plane" && dot(worldDir(ra), worldDir(rb)) > 0;
+  const flip = keepSide ? !input.flip : !!input.flip;
+  const mate: Mate = { id: newId(), type, a: ra, b: rb, value: input.value || undefined, flip };
+  const lock = !!input.lockRotation && type === "concentric" && ra.kind === "axis" && rb.kind === "axis";
   // Trial on a copy: a constraint that cannot be satisfied together with the others is not added.
-  const trial = clone(ws.asm!);
+  const trial = clone(ws.asm);
   trial.mates.push(mate);
   const before = new Set(ws.failing);
   const r = solveRaw(trial);
-  if (r.failing.some((id) => !before.has(id))) return setMessage(t("mate.conflict"));
+  if (r.failing.some((id) => !before.has(id))) return { ok: false, reason: "conflict" };
   commitAsm((a) => {
     a.mates.push(mate);
     solveInto(a);
@@ -1004,8 +1229,7 @@ function pickMateRef(ref: MateRef, mark: MatePick | null = null): void {
       solveInto(a);
     }
   });
-  setWs({ mateDraft: null, selection: [] });
-  pushItems();
+  return { ok: true, id: mate.id };
 }
 
 /** Inserts a new skeleton part (sketches only), to be edited afterwards in context. Returns the created occurrence. */
@@ -1020,6 +1244,113 @@ export function insertSkeleton(): string | undefined {
   commitAsm((a) => void a.components.push({ id, name: doc.name, partId: doc.id!, matrix: [...IDENTITY], fixed: true, skeleton: true }));
   setWs("insertOpen", false);
   return id;
+}
+
+/**
+ * Mirrored version (opposite hand) of a part, for the mirror patterns: copy of the part followed, for each solid
+ * body, by its mirror about a plane x = D beyond the part (disjoint copy), a split on that plane (the copy becomes
+ * a body of its own), the deletion of the original body and a move of −2D: the YZ reflection of the original.
+ * Created once per part and pattern; null if the part has not been computed yet (its bodies are unknown).
+ */
+export function mirroredPartOf(partId: string): string | null {
+  const src = partDoc(partId);
+  if (!src) return null;
+  let name = `${src.name} ${t("asm.pattern.mirrorSuffix")}`;
+  for (let n = 2; ws.entries.some((e) => e.name === name); n++) name = `${src.name} ${t("asm.pattern.mirrorSuffix")} ${n}`;
+  const doc = mirroredDoc(partId, newId(), name);
+  if (!doc) return null;
+  registerPart(doc);
+  return doc.id!;
+}
+
+/** Hash of a text (FNV-1a, 32 bits, with its length): change detection of a source part. */
+function textHash(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+  return `${(h >>> 0).toString(16)}-${s.length}`;
+}
+
+/** Document of the mirrored version of a part, with the given identifier and name; null while the part is not computed. */
+function mirroredDoc(partId: string, id: string, name: string): PartDocument | null {
+  const src = partDoc(partId);
+  const cached = meshes.get(partId);
+  const mesh = cached?.mesh;
+  const bodies = (mesh?.bodies ?? []).filter((b) => !b.consumed && b.kind !== "surface").map((b) => b.id);
+  if (!src || !mesh || cached?.stale || !bodies.length) return null;
+  let xmax = -Infinity;
+  for (let i = 0; i < mesh.positions.length; i += 3) xmax = Math.max(xmax, mesh.positions[i]!);
+  if (!Number.isFinite(xmax)) return null;
+  const D = String(Math.ceil(xmax) + 10);
+  const doc = clone(unwrap(src));
+  doc.id = id;
+  doc.name = name;
+  doc.mirrorSource = { partId, hash: textHash(meshJson(src)) };
+  delete doc.frameSource;
+  delete doc.publication;
+  delete doc.family;
+  delete doc.familyOrigin;
+  delete doc.comments;
+  const label = t("asm.pattern.mirror");
+  const added = bodies.flatMap((b): Feature[] => {
+    const split = newId();
+    if (doc.bodies?.[b]) doc.bodies[split] = clone(doc.bodies[b]);
+    return [
+      { id: newId(), type: "mirror", name: `${label} 1/4`, params: { feature: "", plane: "YZ", offset: D }, body: b },
+      { id: split, type: "splitBody", name: `${label} 2/4`, params: { plane: "YZ", offset: D }, body: b },
+      { id: newId(), type: "deleteBody", name: t("asm.pattern.deleteBody"), params: {}, body: b },
+      { id: newId(), type: "moveBody", name: `${label} 4/4`, params: { dx: `-2 * ${D}`, dy: "0", dz: "0", axis: "Z", angle: "0", copy: "no" }, body: split },
+    ];
+  });
+  doc.features = [...doc.features.slice(0, doc.rollback), ...added, ...doc.features.slice(doc.rollback)];
+  doc.rollback = doc.rollback + added.length;
+  return doc;
+}
+
+/**
+ * Mirrored parts of the opposite-hand mirror patterns of `a` brought in line with their source part (edited since,
+ * in context or in its tab): regenerated once the source is computed. `true` if one of them changed.
+ */
+function syncMirroredParts(a: AssemblyDocument): boolean {
+  let changed = false;
+  for (const p of a.patterns ?? []) {
+    for (const [srcId, mid] of Object.entries(p.mirroredParts ?? {})) {
+      const src = partDoc(srcId);
+      const s = parts.get(mid);
+      if (!src || !s) continue;
+      const json = meshJson(src);
+      const hash = textHash(json);
+      if (s.doc.mirrorSource?.hash === hash) continue;
+      // Source not computed yet in this version: done when its mesh arrives (refreshAssembly).
+      if (meshes.get(srcId)?.json !== json) continue;
+      const doc = mirroredDoc(srcId, mid, s.doc.name);
+      if (!doc) continue;
+      s.doc = doc;
+      changed = true;
+    }
+  }
+  if (changed) setWs("partRev", (n) => n + 1);
+  return changed;
+}
+
+/**
+ * "Rebuild" of the assembly: all its parts recomputed (the meshes shown until the new ones arrive), mirrored
+ * parts regenerated, patterns placed again and constraints solved.
+ */
+export function rebuildAssembly(): void {
+  if (!ws.asm || editBlocked()) return;
+  for (const l of asmLeaves()) {
+    const m = meshes.get(l.partId);
+    if (m) m.json = "";
+  }
+  refreshAssembly();
+  let errors: Record<string, string> | null = null;
+  setWs("asm", produce((a) => {
+    errors = updatePatterns(a!);
+    if (a!.mates.length) solveInto(a!);
+  }));
+  setPatternErrors(errors);
+  pushItems();
+  setMessage(t("asm.rebuilt"));
 }
 
 /**
@@ -1185,6 +1516,7 @@ export function moveComponent(leaf: string, matrix: number[], final: boolean): v
     if (!constrained) {
       const a = clone(start);
       apply(a);
+      if (a.patterns?.length) syncPatterns(a, assemblyDoc);
       return a;
     }
     const a = clone(a0);
@@ -1322,7 +1654,9 @@ export function copySelection(): void {
       const nid = newId();
       created.push(nid);
       const name = c.assemblyId ? `${assemblyDoc(c.assemblyId)?.name ?? "?"} <${a.components.filter((x) => x.assemblyId === c.assemblyId).length + 1}>` : occurrenceName(a, c.partId);
-      a.components.push({ ...clone(c), id: nid, name, matrix: m, fixed: false });
+      const dup: AssemblyComponent = { ...clone(c), id: nid, name, matrix: m, fixed: false };
+      delete dup.pattern;
+      a.components.push(dup);
     }
   });
   setWs("selection", created);
@@ -1414,6 +1748,7 @@ export function pasteFromClipboard(): string[] {
     let base = isFirstBody(a);
     for (const src of comps) {
       const c = clone(src);
+      delete c.pattern; // a pasted copy is an ordinary occurrence
       const id = newId();
       map.set(src.id, id);
       created.push(id);
@@ -1455,6 +1790,17 @@ export function deleteSelection(): void {
   if (!ws.asm || sel.size === 0) return;
   const gone = (ref: MateRef) => sel.has(ref.component.split("/")[0]!);
   commitAsm((a) => {
+    // Pattern copy: skipped by its pattern (it would be recreated otherwise); seed: removed from its patterns.
+    for (const c of a.components) {
+      if (!sel.has(c.id) || !c.pattern) continue;
+      const p = a.patterns?.find((x) => x.id === c.pattern!.id);
+      if (p && !(p.skip ?? []).includes(c.pattern.index)) p.skip = [...(p.skip ?? []), c.pattern.index];
+    }
+    if (a.patterns) {
+      for (const p of a.patterns) p.seeds = p.seeds.filter((id) => !sel.has(id));
+      a.patterns = a.patterns.filter((p) => p.seeds.length > 0);
+      if (!a.patterns.length) delete a.patterns;
+    }
     a.components = a.components.filter((c) => !sel.has(c.id));
     a.mates = a.mates.filter((m) => !gone(m.a) && !gone(m.b));
   });

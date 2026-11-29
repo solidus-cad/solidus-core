@@ -1,6 +1,8 @@
-import { For } from "solid-js";
+import { For, Show } from "solid-js";
 import { t, type TKey } from "../texts.ts";
 import { previewUrl } from "@app/components/HoverPreview.tsx";
+import { contributions, type Slots } from "@app/host.ts";
+import { hasFeature, requireFeature } from "@app/license.ts";
 import { shortcutTitle } from "@app/keymap/keymap.ts";
 import { registerActions, type ShortcutAction } from "@app/keymap/registry.ts";
 import { trackKindsFor } from "./engine.ts";
@@ -165,6 +167,40 @@ registerActions([
   { id: "motion.nextFrame", scope: "motion", label: () => t("mot.nextFrame"), defaults: ["ArrowRight"], run: () => stepFrame(1) },
 ]);
 
+type MotionTool = Slots["motionTools"];
+
+/** Buttons contributed by other modules (photorealistic render…), by group, in order. */
+function contributedGroups(): { label: () => string; tools: MotionTool[] }[] {
+  const out = new Map<string, { label: () => string; tools: MotionTool[] }>();
+  for (const tool of contributions("motionTools")) {
+    const g = out.get(tool.group) ?? { label: tool.groupLabel, tools: [] };
+    g.tools.push(tool);
+    out.set(tool.group, g);
+  }
+  for (const g of out.values()) g.tools.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  return [...out.values()];
+}
+
+/** Button of another module: license checked by the core, lock without it. */
+function ContributedButton(props: { tool: MotionTool }) {
+  const locked = () => !!props.tool.needs && !hasFeature(props.tool.needs);
+  return (
+    <button
+      class="ribbon-btn"
+      classList={{ pressed: !!props.tool.pressed?.(), locked: locked() }}
+      disabled={!(props.tool.enabled?.() ?? true)}
+      title={props.tool.title?.()}
+      onClick={() => (props.tool.needs ? requireFeature(props.tool.needs, props.tool.run) : props.tool.run())}
+    >
+      <span class="icon" innerHTML={props.tool.icon} />
+      <span>
+        {props.tool.label()}
+        <Show when={locked()}> 🔒</Show>
+      </span>
+    </button>
+  );
+}
+
 export function MotionRibbon() {
   return (
     <div class="ribbon-body">
@@ -191,6 +227,16 @@ export function MotionRibbon() {
               </For>
             </div>
             <div class="ribbon-group-label">{t(g.label)}</div>
+          </div>
+        )}
+      </For>
+      <For each={contributedGroups()}>
+        {(g) => (
+          <div class="ribbon-group">
+            <div class="ribbon-buttons">
+              <For each={g.tools}>{(tool) => <ContributedButton tool={tool} />}</For>
+            </div>
+            <div class="ribbon-group-label">{g.label()}</div>
           </div>
         )}
       </For>

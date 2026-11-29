@@ -1,8 +1,9 @@
 import { createSignal, Show } from "solid-js";
 import { t } from "../i18n.ts";
 import { exportAssemblyAs } from "../files.ts";
+import type { FileExportFormat as Format } from "../store.ts";
 
-type Format = "step" | "stl" | "obj" | "3mf";
+const FORMAT_NAMES: Partial<Record<Format, string>> = { fcstd: "FreeCAD", sc: "SolidCraft", "3dm": "Rhino", usd: "OpenUSD" };
 
 const [format, setFormat] = createSignal<Format | null>(null);
 /** Remembered from one export to the next. */
@@ -29,7 +30,7 @@ export function ExportAssemblyDialog() {
               if (e.key === "Escape") close();
             }}
           >
-            <h2>{t("asm.exportTitle").replace("{f}", f().toUpperCase())}</h2>
+            <h2>{t("asm.exportTitle").replace("{f}", FORMAT_NAMES[f()] ?? f().toUpperCase())}</h2>
             <label class="field">
               <input type="checkbox" checked={visibleOnly()} onChange={(e) => setVisibleOnly(e.currentTarget.checked)} />
               <span>{t("asm.exportVisibleOnly")}</span>

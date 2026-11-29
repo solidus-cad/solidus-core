@@ -67,6 +67,8 @@ export interface AnalysisOverlay {
   supports?: AnalysisSupport[];
   surface?: AnalysisSurface;
   particles?: AnalysisParticles;
+  /** Cut by the section planes like the part (default: always whole). */
+  section?: boolean;
 }
 
 const SUPPORT_COLOR = 0x2f9e44;
@@ -196,6 +198,7 @@ export function moveParticles(g: THREE.Group, positions: Float32Array): boolean 
 /** Builds the scene of an analysis; `dots` creates the nodes (same rendering as the other markers). */
 export function buildAnalysis(o: AnalysisOverlay, dots: (points: V3[], color: number, size?: number) => THREE.Object3D): THREE.Group {
   const g = new THREE.Group();
+  g.userData.section = o.section === true;
   if (o.surface) g.add(surfaceObject(o.surface));
   for (const l of o.lines ?? []) if (l.positions.length) g.add(lineObject(l));
   for (const s of o.supports ?? []) g.add(supportObject(s));

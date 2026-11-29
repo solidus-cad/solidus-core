@@ -1,4 +1,5 @@
 import { createEffect, createRoot, createSignal, on } from "solid-js";
+import { t } from "./i18n.ts";
 
 export type Theme = "light" | "dark";
 
@@ -61,6 +62,8 @@ export interface Skin {
   label: () => string;
   /** Tooltip of the theme while it is locked. */
   lockHint?: () => string;
+  /** The theme sets its own accent (the accent chosen in Appearance does not apply). */
+  ownAccent?: boolean;
 }
 
 export interface ThemeProvider {
@@ -83,12 +86,23 @@ export function registerThemeProvider(p: ThemeProvider): void {
 }
 export const themeProvider = provider;
 
-export const SKINS = (): readonly Skin[] => provider()?.skins ?? [];
+/**
+ * Accessibility themes of the core: free, always offered, never locked. High contrast: overlay on the dark theme,
+ * white on black, yellow accent, thick focus outline. Easy reading: overlay on the light theme, cream paper, OpenDyslexic
+ * font, wider letter, word and line spacing (styles.css).
+ */
+const CORE_SKINS: readonly Skin[] = [
+  { id: "highcontrast", base: "dark", paper: "#000000", ink: "#ffffff", label: () => t("theme.highContrast"), ownAccent: true },
+  { id: "dyslexia", base: "light", paper: "#fdf8ea", ink: "#1e1e24", label: () => t("theme.dyslexia") },
+];
+const coreSkin = (id: string): boolean => CORE_SKINS.some((k) => k.id === id);
+
+export const SKINS = (): readonly Skin[] => [...CORE_SKINS, ...(provider()?.skins ?? [])];
 /** Accents offered: those of the core, then those of the theme module. */
 export const ACCENTS = (): readonly Accent[] => [...CORE_ACCENTS, ...(provider()?.accents ?? [])];
 export const accentLocked = (id: AccentId): boolean => id !== "blue" && !!provider()?.accentLocked?.(id);
-export const skinLocked = (id: string): boolean => provider()?.skinLocked(id) ?? true;
-export const skinOffered = (id: string): boolean => provider()?.skinOffered(id) ?? false;
+export const skinLocked = (id: string): boolean => !coreSkin(id) && (provider()?.skinLocked(id) ?? true);
+export const skinOffered = (id: string): boolean => coreSkin(id) || (provider()?.skinOffered(id) ?? false);
 
 export type SkinId = string;
 /** Choice of the Appearance selector: base theme or additional theme. */
@@ -130,7 +144,7 @@ const apply = () => {
   }
   // Locked accent (code removed, plan ended): default accent.
   const a = ACCENTS().find((x) => x.id === accent() && !accentLocked(x.id)) ?? CORE_ACCENTS[0]!;
-  if (a.id === "blue") {
+  if (a.id === "blue" || sk?.ownAccent) {
     root.style.removeProperty("--accent");
     root.style.removeProperty("--accent-soft");
   } else {

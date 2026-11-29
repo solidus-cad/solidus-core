@@ -31,3 +31,12 @@ language = "auto"
 # Title bar: "integrated" (menus and search in the title bar of the window) or "system"
 # (title bar of the operating system above the menu bar).
 title_bar = "integrated"
+
+[exchange]
+# External converter for the files the application cannot read by itself (Fusion, SolidWorks, Inventor, CATIA,
+# Creo, NX, ACIS, Rhino, OpenUSD) and for the Rhino and OpenUSD exports. Not supplied with the application:
+# install cadmpeg yourself (https://github.com/cadmpeg/cadmpeg) and check that its licence and the terms of
+# the files you convert allow it.
+# Absolute path of the executable, e.g. "C:\\Outils\\cadmpeg.exe" or "/usr/local/bin/cadmpeg".
+# Empty: "cadmpeg" is looked up in the PATH.
+converter = ""

@@ -126,6 +126,8 @@ export interface Slots {
   appearanceFields: { id: string; component: Component };
   /** Indicator of the status bar (license, update…), at its right end. */
   statusFlags: { id: string; component: Component };
+  /** Items of the status bar (bottom), before the unit: buttons or indicators of a module, by increasing `order`. */
+  statusItems: { id: string; order?: number; component: Component };
   /** Menu of the menu bar, before the built-in menus (desktop downloads…): open state and actions given by the bar. */
   menuBarMenus: { id: string; component: Component<{ open: boolean; toggle(): void; hover(): void; close(): void }> };
   /** Banner at the top of the first-startup wizard (offer, edition…). */
@@ -134,10 +136,33 @@ export interface Slots {
   aboutItems: { id: string; component: Component };
   /** Banner under the menu bar (read-only state…). */
   appBanners: { id: string; component: Component };
+  /**
+   * Button of the Motion tab contributed by another module (photorealistic render…), in groups after the built-in
+   * ones: `groupLabel` names its group, `needs` a feature the core checks before `run` (lock shown without it).
+   */
+  motionTools: { id: string; group: string; groupLabel: () => string; label: () => string; title?: () => string; icon: string; order?: number; needs?: string; pressed?: () => boolean; enabled?: () => boolean; run: () => void };
+  /**
+   * Tool offered to the AI assistants (chat of the AI tab and MCP server, local or online) by a module: `id` is the tool
+   * name, `spec` its description and JSON schema (French, as the built-in tools), `run` executes it on the open documents.
+   */
+  aiTools: { id: string; spec: AiToolSpec; run: (args: Record<string, unknown>) => Promise<AiToolOutcome> };
+}
+
+/** Description of an AI tool: same form as the built-in tools of the AI module. */
+export interface AiToolSpec {
+  name: string;
+  description: string;
+  input_schema: { type: "object"; properties: Record<string, unknown>; required?: string[] };
+}
+
+/** Result of an AI tool: text (often JSON) and images (base64). */
+export interface AiToolOutcome {
+  content: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[];
+  isError?: boolean;
 }
 
 type Store = { [S in keyof Slots]: Slots[S][] };
-const [store, setStore] = createSignal<Store>({ dialogs: [], leftPanels: [], assemblyBanners: [], viewportTools: [], viewportOverlays: [], centerFooters: [], stages: [], rightPanels: [], rightTabs: [], classes: [], viewerBinders: [], viewerEditors: [], appearanceFields: [], statusFlags: [], menuBarMenus: [], firstRunBanners: [], appBanners: [], centerViews: [], aboutItems: [] });
+const [store, setStore] = createSignal<Store>({ dialogs: [], leftPanels: [], assemblyBanners: [], viewportTools: [], viewportOverlays: [], centerFooters: [], stages: [], rightPanels: [], rightTabs: [], classes: [], viewerBinders: [], viewerEditors: [], appearanceFields: [], statusFlags: [], statusItems: [], menuBarMenus: [], firstRunBanners: [], appBanners: [], centerViews: [], aboutItems: [], motionTools: [], aiTools: [] });
 
 export function contribute<S extends keyof Slots>(slot: S, item: Slots[S]): void {
   setStore((s) => ({ ...s, [slot]: [...(s[slot] as { id: string }[]).filter((x) => x.id !== item.id), item] }) as Store);

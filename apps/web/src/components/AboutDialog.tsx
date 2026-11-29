@@ -33,6 +33,7 @@ const COMPONENTS: Component[] = [
   { name: "fflate", url: "https://github.com/101arrowz/fflate", license: "MIT", role: L("Compression ZIP", "ZIP compression") },
   { name: "opentype.js", url: "https://github.com/opentypejs/opentype.js", license: "MIT", role: L("Lecture des polices (texte d'esquisse)", "Font parsing (sketch text)") },
   { name: "Liberation Sans", url: "https://pagure.io/liberation-fonts/", license: "GPL-2.0 + font exception", role: L("Police du texte d'esquisse", "Sketch text font") },
+  { name: "OpenDyslexic", url: "https://opendyslexic.org", license: "SIL OFL 1.1", role: L("Police du thème Lecture facilitée (dyslexie)", "Font of the Easy reading (dyslexia) theme") },
   { name: "JSON for Modern C++", url: "https://github.com/nlohmann/json", license: "MIT", role: L("Sérialisation du noyau", "Kernel serialization") },
   { name: "Emscripten", url: "https://emscripten.org", license: "MIT / UIUC", role: L("Compilation C++ → WebAssembly", "C++ → WebAssembly compiler") },
   { name: "Tauri", url: "https://tauri.app", license: "MIT / Apache-2.0", role: L("Application de bureau", "Desktop application") },

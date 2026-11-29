@@ -4,8 +4,8 @@ import { catalogSource } from "../plugins/settings.ts";
 import { openContextMenu } from "./ContextMenu.tsx";
 
 /**
- * Colour marks on the ribbon: right-click on a tab or a tool button to highlight it (tinted background)
- * or outline it (coloured lines). Kept per machine in localStorage, across restarts.
+ * Colour marks on the ribbon: right-click on a tab or a tool button to highlight it (tinted background),
+ * outline it (coloured lines) or give it a thick bottom or left border. Kept per machine in localStorage, across restarts.
  * Reserved to signed-in accounts (account module of the official builds): signed out, the marks are hidden and the
  * menu offers to sign in. Without an account module (open-core build), there is no account and the marks are free.
  *
@@ -13,7 +13,15 @@ import { openContextMenu } from "./ContextMenu.tsx";
  * involved, a MutationObserver re-applies the marks when a workbench redraws its buttons.
  */
 
-export type MarkStyle = "fill" | "line";
+export type MarkStyle = "fill" | "line" | "bottom" | "left";
+
+const STYLES: { style: MarkStyle; label: TKey }[] = [
+  { style: "fill", label: "mark.fill" },
+  { style: "line", label: "mark.line" },
+  { style: "bottom", label: "mark.bottom" },
+  { style: "left", label: "mark.left" },
+];
+
 interface Mark {
   color: string;
   style: MarkStyle;
@@ -114,8 +122,8 @@ function onContextMenu(ev: MouseEvent): void {
     return;
   }
   const cur = marks()[key];
-  const row = (style: MarkStyle) => ({
-    label: t(style === "fill" ? "mark.fill" : "mark.line"),
+  const row = ({ style, label }: (typeof STYLES)[number]) => ({
+    label: t(label),
     run: () => setMark(key, { color: cur?.color ?? MARK_COLORS[0].color, style }),
     swatches: MARK_COLORS.map((c) => ({
       color: c.color,
@@ -124,7 +132,7 @@ function onContextMenu(ev: MouseEvent): void {
       run: () => setMark(key, { color: c.color, style }),
     })),
   });
-  openContextMenu(ev, [row("fill"), row("line"), ...(cur ? [{ label: t("mark.clear"), run: () => setMark(key, null) }] : [])]);
+  openContextMenu(ev, [...STYLES.map(row), ...(cur ? [{ label: t("mark.clear"), run: () => setMark(key, null) }] : [])]);
 }
 
 /** Watches the ribbon (called once it is mounted). */

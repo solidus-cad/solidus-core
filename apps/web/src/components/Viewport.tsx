@@ -13,6 +13,8 @@ import { SheetSide } from "./SheetSide.tsx";
 import { openContextMenu } from "./ContextMenu.tsx";
 import { refMarks } from "../datum.ts";
 import { asmDatumViews, asmPlanes, editingAsmPlane, pickAsmDatumRef, selectAsmPlane } from "../assembly/planes.ts";
+import { asmPattern, editingPattern, patternEdgeAccepts, patternRole, pickPatternEdge, pickPatternRef } from "../assembly/patternEdit.ts";
+import { pathMarks } from "../assembly/patternPath.ts";
 import { SketchEditor } from "../sketch/SketchEditor.tsx";
 import { Sketch3DEditor } from "../sketch3d/Sketch3DEditor.tsx";
 import { SectionPanel } from "./SectionPanel.tsx";
@@ -133,15 +135,25 @@ export function Viewport() {
       const def = part?.type === "plane" ? part.datum : kind === "assembly" ? editingAsmPlane()?.def : undefined;
       const slot = kind === "part" ? state.datumSlot : asmPlanes.slot;
       const role = def && slot !== null ? (DATUM_METHODS[def.method].roles[slot] ?? null) : null;
+      // Assembly pattern: direction, axis or plane picked in the view.
+      const patRole = kind === "assembly" && !role ? patternRole() : null;
       if (role) v.setDatumPicking(role, kind === "part" ? pickDatumRef : pickAsmDatumRef);
+      else if (patRole) v.setDatumPicking(patRole, pickPatternRef);
       else v.setDatumPicking(null);
       const marks = def ? refMarks(JSON.parse(JSON.stringify(unwrap(def))), (k) => leafMatrix(k) ?? undefined, 60 * v.pixelSize()) : null;
-      v.setDatumMarks(marks?.points ?? [], marks?.segments ?? []);
+      // Curve pattern being edited: its path, the start point and the direction of the copies.
+      const pat = kind === "assembly" && !def ? editingPattern() : undefined;
+      const path = pat?.kind === "curve" ? pathMarks(JSON.parse(JSON.stringify(pat)) as typeof pat, leafMatrix, 60 * v.pixelSize()) : null;
+      const shown = marks ?? path;
+      v.setDatumMarks(shown?.points ?? [], shown?.segments ?? []);
     });
     // Assembly constraint in progress: compatible elements can be picked, first element highlighted.
     createEffect(() => {
       const on = activeKind() === "assembly" && !!ws.mateDraft;
-      v.setMatePicking(on ? mateAcceptsRef : null, pickMateEntity);
+      // Curve pattern: edges of the parts picked as its path.
+      const path = activeKind() === "assembly" && !on && asmPattern.slot === "path";
+      if (path) v.setMatePicking((key) => patternEdgeAccepts(key), pickPatternEdge, { anyEdge: true });
+      else v.setMatePicking(on ? mateAcceptsRef : null, pickMateEntity);
       const mark = on ? ws.mateDraft?.mark : null;
       v.setMateMarks(mark ? [JSON.parse(JSON.stringify(unwrap(mark)))] : []);
     });

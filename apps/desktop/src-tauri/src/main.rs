@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod config;
+mod convert;
 mod files;
 mod kernel;
 mod links;
@@ -55,6 +56,10 @@ fn main() {
         files::fs_pick_open,
         files::fs_pick_save,
         files::fs_pick_dir,
+        convert::converter_info,
+        convert::converter_folder,
+        convert::converter_folder_open,
+        convert::converter_run,
         windows::window_new,
         links::open_external,
         oauth::oauth_loopback,
@@ -68,6 +73,10 @@ fn main() {
         files::fs_pick_open,
         files::fs_pick_save,
         files::fs_pick_dir,
+        convert::converter_info,
+        convert::converter_folder,
+        convert::converter_folder_open,
+        convert::converter_run,
         windows::window_new,
         links::open_external,
         oauth::oauth_loopback,

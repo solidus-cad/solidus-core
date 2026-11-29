@@ -20,7 +20,7 @@ test("plugins: Plugins menu disables a module, the choice is kept", async ({ pag
   const tab = page.locator(".ribbon-tabs").getByRole("tab", { name: "Tôlerie" });
   await expect(tab).toBeVisible();
 
-  await page.locator(".menus").getByRole("button", { name: "Plugins", exact: true }).click();
+  await page.locator(".ribbon-settings").click();
   const dialog = page.getByRole("dialog", { name: "Plugins" });
   await dialog.getByRole("checkbox", { name: /Tôlerie/ }).uncheck();
   await dialog.getByRole("button", { name: "Fermer" }).click();

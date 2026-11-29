@@ -9,7 +9,7 @@
 
 namespace cad {
 
-/// Exports a shape to STEP (AP214, mm) or to STL (ASCII, from the existing mesh).
+/// Exports a shape to STEP (AP214, mm), to STL (ASCII, from the existing mesh) to BRep (OCCT text, mm) or to IGES 5.3 (mm).
 /// Throws std::runtime_error on failure.
 std::vector<uint8_t> exportShape(const TopoDS_Shape& shape, std::string_view format);
 

@@ -30,15 +30,20 @@ import { t } from "./i18n.ts";
 import { MenuBar } from "./components/MenuBar.tsx";
 import { Ribbon } from "./components/Ribbon.tsx";
 import { FeatureTree } from "./components/FeatureTree.tsx";
+import { LeftTabs } from "./components/CommentsPanel.tsx";
 import { PropertyPanel } from "./components/PropertyPanel.tsx";
 import { RightPanel } from "./components/RightPanel.tsx";
 import { StatusBar } from "./components/StatusBar.tsx";
-import { Viewport } from "./components/Viewport.tsx";
+import { SplitView } from "./components/SplitView.tsx";
 import { ContextMenu } from "./components/ContextMenu.tsx";
 import { Dialog } from "./components/Dialog.tsx";
 import { CheckpointDialog, VersionPanel } from "./components/CheckpointDialog.tsx";
 import { RecentDialog } from "./docfiles/RecentDialog.tsx";
 import { ExportAssemblyDialog } from "./components/ExportAssemblyDialog.tsx";
+import { StepImportDialog } from "./components/StepImportDialog.tsx";
+import { ImportFormatsDialog } from "./components/ImportFormatsDialog.tsx";
+import { ConversionDialog } from "./components/ConversionDialog.tsx";
+import { importFiles } from "./files.ts";
 import { DocTabs } from "./components/DocTabs.tsx";
 import { panels, PanelToggle } from "./components/PanelToggle.tsx";
 import { readOnly } from "./edition.ts";
@@ -76,6 +81,48 @@ export function App() {
     },
   };
   onMount(() => onCleanup(installShortcuts(() => search.focus())));
+  // Files dragged from the file manager (browser and desktop, whose native drop handler is off: windows.rs): imported
+  // like File › Import, wherever they are dropped. Without this, the webview would open the file in place of the app.
+  const [fileHover, setFileHover] = createSignal(false);
+  onMount(() => {
+    const hasFiles = (ev: DragEvent) => ev.dataTransfer?.types.includes("Files") ?? false;
+    let depth = 0;
+    const over = (ev: DragEvent) => {
+      if (!hasFiles(ev)) return;
+      ev.preventDefault();
+      ev.dataTransfer!.dropEffect = "copy";
+    };
+    const enter = (ev: DragEvent) => {
+      if (!hasFiles(ev)) return;
+      depth++;
+      setFileHover(true);
+    };
+    const leave = (ev: DragEvent) => {
+      if (!hasFiles(ev)) return;
+      if (--depth <= 0) (depth = 0), setFileHover(false);
+    };
+    const drop = (ev: DragEvent) => {
+      if (!hasFiles(ev)) return;
+      // Already taken by a drop zone of a panel (reference photos of the AI tab…): the frame closes, nothing imported.
+      const taken = ev.defaultPrevented;
+      ev.preventDefault();
+      depth = 0;
+      setFileHover(false);
+      if (taken) return;
+      const files = [...(ev.dataTransfer?.files ?? [])];
+      if (files.length) void importFiles(files);
+    };
+    document.addEventListener("dragover", over);
+    document.addEventListener("dragenter", enter);
+    document.addEventListener("dragleave", leave);
+    document.addEventListener("drop", drop);
+    onCleanup(() => {
+      document.removeEventListener("dragover", over);
+      document.removeEventListener("dragenter", enter);
+      document.removeEventListener("dragleave", leave);
+      document.removeEventListener("drop", drop);
+    });
+  });
   onMount(() => {
     // Closing or reloading the page with modified documents: the browser asks for confirmation.
     const warn = (ev: BeforeUnloadEvent) => {
@@ -88,7 +135,7 @@ export function App() {
   });
 
   return (
-    <div class="app" classList={{ "read-only": readOnly(), ...classesFor("app") }}>
+    <div class="app" classList={{ "read-only": readOnly(), "file-drop": fileHover(), ...classesFor("app") }}>
       <MenuBar searchRef={(el) => (search = el)} />
       <For each={contributions("appBanners")}>{(b) => <Dynamic component={b.component} />}</For>
       <Ribbon />
@@ -105,7 +152,7 @@ export function App() {
                 when={activeKind() === "assembly" && ws.asm}
               >
                 <For each={contributions("assemblyBanners")}>{(b) => <Dynamic component={b.component} />}</For>
-                <Show when={ws.sketch3d} fallback={<><AssemblyTree /><VersionPanel /></>}>
+                <Show when={ws.sketch3d} fallback={<LeftTabs><AssemblyTree /><VersionPanel /></LeftTabs>}>
                   <Sketch3DPanel />
                 </Show>
               </Show>
@@ -119,7 +166,7 @@ export function App() {
                 </button>
               </div>
             </Show>
-            <Show when={state.editing} fallback={<><FeatureTree /><VersionPanel /></>}>
+            <Show when={state.editing} fallback={<LeftTabs><FeatureTree /><VersionPanel /></LeftTabs>}>
               <Show when={editingSketch()} fallback={<PropertyPanel />}>
                 <SketchPanel />
               </Show>
@@ -132,7 +179,7 @@ export function App() {
         </aside>
         {/* The 3D view stays mounted (hidden while a module view replaces it: drawing sheet) to keep its state. */}
         <div class="center" classList={{ hidden: !!centerView(), "drop-target": dropHover(), ...classesFor("center") }} {...dropZone}>
-          <Viewport />
+          <SplitView />
           <For each={contributions("centerFooters")}>{(f) => <Show when={f.when()}><Dynamic component={f.component} /></Show>}</For>
         </div>
         <Show when={centerView()}>{(c) => <Dynamic component={c().component} />}</Show>
@@ -165,6 +212,9 @@ export function App() {
       <CheckpointDialog />
       <RecentDialog />
       <ExportAssemblyDialog />
+      <StepImportDialog />
+      <ImportFormatsDialog />
+      <ConversionDialog />
       <For each={contributions("dialogs")}>{(d) => <Dynamic component={d.component} />}</For>
       <ReplaceDialog />
       <MaterialDialog />

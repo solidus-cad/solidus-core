@@ -8,7 +8,7 @@ import { gzipSync } from "node:zlib";
  * Size budget of the kernel module (core/README.md, "Module size"): the test fails when the module grows beyond it,
  * so that a growth is noticed and the budget raised on purpose (table of the README updated at the same time).
  */
-const BUDGET = { raw: 22 * 2 ** 20, gzip: 7 * 2 ** 20 };
+const BUDGET = { raw: 24 * 2 ** 20, gzip: 7.5 * 2 ** 20 };
 const wasm = new URL("../dist/kernel.wasm", import.meta.url);
 
 describe.skipIf(!existsSync(wasm))("kernel.wasm size", () => {

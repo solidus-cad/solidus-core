@@ -101,6 +101,8 @@ void registerPartFeatures(FeatureRegistry& r) {
   r.add("mirror", buildMirror);
   r.add("linearPattern", buildLinearPattern);
   r.add("circularPattern", buildCircularPattern);
+  r.add("sketchPattern", buildSketchPattern);
+  r.add("curvePattern", buildCurvePattern);
   r.add("importStep", buildImportStep);
   r.add("sweep", buildSweep);
   r.add("loft", buildLoft);

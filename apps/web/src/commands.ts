@@ -1,7 +1,7 @@
 import { createSignal } from "solid-js";
 import type { DisplayMode, StandardView } from "@solidus-cad/viewer";
 import { t, tx, type TKey } from "./i18n.ts";
-import { openNewWindow } from "./desktop.ts";
+import { isDesktop, openNewWindow } from "./desktop.ts";
 import {
   benchContext,
   cancelEdit,
@@ -17,7 +17,9 @@ import {
   toggleRealistic,
   undo,
 } from "./store.ts";
+import type { FileExportFormat } from "./store.ts";
 import { exportAs, importDocument, openDocument, packActive, saveActive, saveActiveAs } from "./files.ts";
+import { lastConversion, openLastConversion } from "./components/ConversionDialog.tsx";
 import { openRecentDialog } from "./docfiles/RecentDialog.tsx";
 import { docFs } from "./docfiles/fs.ts";
 import { openAssemblyExport } from "./components/ExportAssemblyDialog.tsx";
@@ -82,7 +84,7 @@ const modes: DisplayMode[] = ["shaded", "shadedEdges", "wireframe", "hiddenLines
 
 /** Active assembly: choice of exported parts (dialog); otherwise export of the active part. */
 const exportEnabled = () => wsp.activeKind() === "assembly" || (wsp.activeKind() === "part" && !!state.mass);
-const exportCommand = (format: "step" | "stl" | "obj" | "3mf") => (wsp.activeKind() === "assembly" ? openAssemblyExport(format) : void exportAs(format));
+const exportCommand = (format: FileExportFormat) => (wsp.activeKind() === "assembly" ? openAssemblyExport(format) : void exportAs(format));
 
 const builtin: AppCommand[] = [
   { id: "file.new", label: fixed("cmd.new"), run: newDocument },
@@ -91,6 +93,8 @@ const builtin: AppCommand[] = [
   { id: "file.save", label: fixed("cmd.save"), run: () => void saveActive() },
   { id: "file.saveAs", label: fixed("cmd.saveAs"), run: () => void saveActiveAs() },
   { id: "file.import", label: fixed("cmd.import"), run: importDocument },
+  // Desktop: details of the last conversion by cadmpeg (command, exit code, output, report, assembly components).
+  { id: "file.lastConversion", label: fixed("conv.menu"), enabled: () => !!lastConversion(), run: openLastConversion },
   // Web: project folder where parts, assemblies and drawings live (the desktop app uses real paths).
   ...(docFs.kind === "desktop"
     ? []
@@ -103,6 +107,12 @@ const builtin: AppCommand[] = [
   { id: "file.exportStl", label: fixed("cmd.exportStl"), menuLabel: () => "STL", enabled: exportEnabled, run: () => exportCommand("stl") },
   { id: "file.exportObj", label: fixed("cmd.exportObj"), menuLabel: () => "OBJ", enabled: exportEnabled, run: () => exportCommand("obj") },
   { id: "file.export3mf", label: fixed("cmd.export3mf"), menuLabel: () => "3MF", enabled: exportEnabled, run: () => exportCommand("3mf") },
+  { id: "file.exportIges", label: fixed("cmd.exportIges"), menuLabel: () => "IGES", enabled: exportEnabled, run: () => exportCommand("iges") },
+  // Written by the external converter (desktop app): see exchange/converter.ts.
+  { id: "file.exportRhino", label: fixed("cmd.exportRhino"), menuLabel: () => "Rhino (.3dm)", enabled: () => isDesktop && exportEnabled(), run: () => exportCommand("3dm") },
+  { id: "file.exportUsd", label: fixed("cmd.exportUsd"), menuLabel: () => "OpenUSD (.usda)", enabled: () => isDesktop && exportEnabled(), run: () => exportCommand("usd") },
+  { id: "file.exportFreecad", label: fixed("cmd.exportFreecad"), menuLabel: () => "FreeCAD (.FCStd)", enabled: exportEnabled, run: () => exportCommand("fcstd") },
+  { id: "file.exportSolidcraft", label: fixed("cmd.exportSolidcraft"), menuLabel: () => "SolidCraft (.sc)", enabled: exportEnabled, run: () => exportCommand("sc") },
   { id: "file.pack", label: fixed("cmd.pack"), enabled: () => wsp.activeKind() === "assembly" || wsp.activeKind() === "drawing", run: () => void packActive() },
   { id: "edit.undo", label: fixed("cmd.undo"), enabled: () => state.canUndo || !!state.editing, run: undo },
   { id: "edit.redo", label: fixed("cmd.redo"), enabled: () => state.canRedo, run: redo },
@@ -163,7 +173,7 @@ export function runCommand(id: string): void {
 export type MenuEntry = string | { label: TKey; items: string[] };
 
 export const menus: { label: TKey; items: MenuEntry[] }[] = [
-  { label: "menu.file", items: ["file.newPart", "file.newAssembly", "file.open", "file.openRecent", "file.save", "file.saveAs", "-", ...(docFs.kind === "desktop" ? [] : ["file.projectFolder"]), "file.import", "-", "file.checkpoint", "file.versions", "-", { label: "cmd.exportMenu", items: ["file.exportStep", "file.exportStl", "file.exportObj", "file.export3mf"] }, "file.pack"] },
+  { label: "menu.file", items: ["file.newPart", "file.newAssembly", "file.open", "file.openRecent", "file.save", "file.saveAs", "-", ...(docFs.kind === "desktop" ? [] : ["file.projectFolder"]), "file.import", ...(isDesktop ? ["file.lastConversion"] : []), "-", "file.checkpoint", "file.versions", "-", { label: "cmd.exportMenu", items: ["file.exportStep", "file.exportIges", "file.exportStl", "file.exportObj", "file.export3mf", "-", "file.exportFreecad", "file.exportSolidcraft", "file.exportRhino", "file.exportUsd"] }, "file.pack"] },
   { label: "menu.edit", items: ["edit.undo", "edit.redo"] },
   { label: "menu.view", items: ["view.fit", "-", ...views.map((v) => `view.${v}`), "-", ...modes.map((m) => `mode.${m}`), "-", "view.section", "view.grid", "view.realistic", "-", "view.newWindow"] },
   { label: "menu.settings", items: ["settings.user", "settings.shortcuts", "settings.gestures", "-", "settings.appearance"] },

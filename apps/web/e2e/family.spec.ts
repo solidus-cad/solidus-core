@@ -13,6 +13,8 @@ test("part family: the active configuration drives the parameters", async ({ pag
   await expect(status).toContainText("Prêt", { timeout: 30_000 });
 
   // Parameter P1 = 100 used as the box width.
+  // The Parameters section is folded by default.
+  await page.locator(".tree-section-title", { hasText: "Paramètres" }).click();
   await page.getByRole("button", { name: "+ Ajouter un paramètre" }).click();
   await page.getByLabel("Expression").fill("100");
   await page.getByLabel("Expression").press("Enter");

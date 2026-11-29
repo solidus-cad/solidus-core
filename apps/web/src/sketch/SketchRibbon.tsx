@@ -109,7 +109,7 @@ export const SKETCH_GROUPS: { label?: TKey; buttons: Btn[]; stacked?: boolean }[
       tool("trim", "sk.trim", svg('<path d="M4 12h16M12 4v16" /><path d="M14 6l4 4M18 6l-4 4" stroke="#c43c3c"/>')),
       tool("fillet", "sk.fillet", svg('<path d="M5 20V12a7 7 0 0 1 7-7h7"/><path d="M5 5h4M5 5v4" stroke-dasharray="1.5 2"/>')),
       { label: "sk.offset2", icon: svg('<rect x="7" y="7" width="10" height="10"/><rect x="3" y="3" width="18" height="18" stroke-dasharray="2.5 2"/>'), run: () => setSession("offsetOpen", true), action: "sketch.offset" },
-      { label: "sk.mirror", icon: svg('<path d="M12 3v18" stroke-dasharray="2 2"/><path d="M9 7 4 17h5zM15 7l5 10h-5z"/>'), run: mirrorSelection, action: "sketch.mirror" },
+      { label: "sk.mirror", icon: svg('<path d="M12 3v18" stroke-dasharray="2 2"/><path d="M9 7 4 17h5zM15 7l5 10h-5z"/>'), run: mirrorSelection, active: () => session.tool === "mirror", action: "sketch.mirror" },
       { label: "tree.delete", icon: svg('<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>'), run: deleteSelection, action: "sketch.delete" },
     ],
   },

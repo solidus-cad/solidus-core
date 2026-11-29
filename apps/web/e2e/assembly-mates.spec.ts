@@ -61,7 +61,7 @@ test("assembly: concentric constraint with rotation locked", async ({ page }) =>
   await page.getByLabel("Bloquer la rotation").check();
   await page.mouse.click(555, 470); await page.waitForTimeout(300);
   await page.mouse.click(870, 650); await page.waitForTimeout(800);
-  await expect(page.locator(".mate-row", { hasText: "Concentrique 🔒" })).toBeVisible();
+  await expect(page.locator(".mate-row", { hasText: "Concentrique", has: page.locator(".icon.mini") })).toBeVisible();
   await expect(page.getByText("1 degré(s) de liberté")).toBeVisible();
   // Context menu: free, then lock again.
   await page.locator(".mate-row", { hasText: "Concentrique" }).click({ button: "right" });

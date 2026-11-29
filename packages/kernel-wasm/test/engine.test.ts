@@ -426,6 +426,36 @@ describe("Advanced features", () => {
     const body = engine.recompute(doc([plate, { type: "mirror", params: { feature: "", plane: "YZ", offset: "0" } }]));
     expect(body.mass!.volume).toBeCloseTo(2 * base, 3);
   });
+
+  it("repeats a feature on sketch points and along a sketch curve", () => {
+    const disc = (x: number) => ({ id: "h", type: "cylinder", params: { radius: "4", height: "10", x: String(x), y: "30", z: "0", axis: "z", op: "cut" } });
+    const hole = Math.PI * 16 * 10;
+    const base = 100 * 60 * 10;
+    // Points on the top face; (15, 30) is under the original hole and is skipped.
+    const pts = { id: "pts", type: "sketch", params: {}, sketch: pointsSketch([[15, 30], [40, 30], [65, 45], [85, 15]], "10") };
+    const onPoints = engine.recompute(doc([plate, disc(15), pts, { type: "sketchPattern", params: { feature: "h", sketch: "pts", reference: "feature" } }]));
+    expect(onPoints.statuses.map((x) => (x.ok ? "ok" : x.error))).toEqual(["ok", "ok", "ok", "ok"]);
+    expect(onPoints.mass!.volume).toBeCloseTo(base - 4 * hole, 3);
+
+    // Straight line y = 30 from x = 15 to x = 85: 3 occurrences evenly spread (15, 50, 85).
+    const line = emptySketch("XY");
+    line.geometry = [
+      { id: "a", type: "point", x: 15, y: 30 },
+      { id: "b", type: "point", x: 85, y: 30 },
+      { id: "l", type: "line", p1: "a", p2: "b" },
+    ];
+    const path = { id: "path", type: "sketch", params: {}, sketch: line };
+    const along = (params: Record<string, string>) =>
+      engine.recompute(
+        doc([plate, disc(15), path, { type: "curvePattern", params: { feature: "h", path: "path", count: "3", spacingMode: "equal", spacing: "20", orientation: "translate", reverse: "no", ...params } }]),
+      );
+    const even = along({});
+    expect(even.statuses.map((x) => (x.ok ? "ok" : x.error))).toEqual(["ok", "ok", "ok", "ok"]);
+    expect(even.mass!.volume).toBeCloseTo(base - 3 * hole, 3);
+    const tooLong = along({ count: "5", spacingMode: "pitch", spacing: "20" });
+    const last = tooLong.statuses[3]!;
+    expect(last.ok ? "" : last.error).toMatch(/dépassent la courbe/);
+  });
 });
 
 describe("Edge and face references", () => {

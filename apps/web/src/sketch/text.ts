@@ -1,4 +1,4 @@
-import opentype from "opentype.js";
+import * as opentype from "opentype.js";
 import regularUrl from "../assets/fonts/LiberationSans-Regular.ttf?url";
 import boldUrl from "../assets/fonts/LiberationSans-Bold.ttf?url";
 

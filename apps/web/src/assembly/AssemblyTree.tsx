@@ -1,5 +1,5 @@
-import { createSignal, For, Show } from "solid-js";
-import { COUPLING_MATES, evaluate, type AssemblyComponent, type MateRef, type MateType } from "@solidus-cad/sdk";
+import { createMemo, createSignal, For, Show, untrack } from "solid-js";
+import { COUPLING_MATES, evaluate, type AssemblyComponent, type Mate, type MateRef, type MateType } from "@solidus-cad/sdk";
 import { planeFeature } from "@solidus-cad/bench-part";
 import { DatumPanel } from "../components/DatumPanel.tsx";
 import {
@@ -52,12 +52,18 @@ import {
   updateComponent,
   ws,
   hoverOccurrences,
+  occurrenceFreedom,
+  commitAsm,
   viewHovers,
 } from "../workspace.ts";
 import { startSketch3D } from "../sketch3d/session.ts";
 import { checkpointMenu } from "../components/CheckpointDialog.tsx";
 import { componentMenuItems } from "./componentMenu.ts";
 import { stepLabel, stepsOf } from "./frameSteps.ts";
+import { PatternPanel } from "./PatternPanel.tsx";
+import { PATTERN_ICONS } from "./patternIcons.ts";
+import { BROKEN_ICON, FIXED_ICON, LOCK_ICON, MATE_ICONS } from "./mateIcons.ts";
+import { asmPattern, deletePattern, editingPattern, editPattern, patternCopies, restoreSkipped, togglePatternSuppressed } from "./patternEdit.ts";
 import { runModuleAction } from "../host.ts";
 import { Stepper } from "../components/Stepper.tsx";
 import { LengthInput } from "../components/LengthInput.tsx";
@@ -89,27 +95,245 @@ const missingTitle = (owner: string, c: AssemblyComponent) => {
 export function AssemblyTree() {
   const [renaming, setRenaming] = createSignal<string | null>(null);
   const [refsOpen, setRefsOpen] = createSignal(false);
+  const [filter, setFilter] = createSignal("");
+  const [closedSections, setClosedSections] = createSignal<Set<string>>(new Set());
+  /** Occurrences whose row is folded the other way from its default (skeletons and frames open, the others closed). */
+  const [toggledRows, setToggledRows] = createSignal<Set<string>>(new Set());
+  const [dragComp, setDragComp] = createSignal<string | null>(null);
+  /** Group under the dragged occurrence ("": out of the groups). */
+  const [dropTarget, setDropTarget] = createSignal<string | null>(null);
   const a = () => ws.asm!;
-  const ungrouped = () => a().components.filter((c) => !c.group || !a().groups.some((g) => g.id === c.group));
+  // Pattern copies are listed under their pattern.
+  const ungrouped = () => a().components.filter((c) => !c.pattern && (!c.group || !a().groups.some((g) => g.id === c.group)));
+
+  // Constraint status of the occurrences: solved again when the constraints or the fixed parts change, not when a part moves.
+  const constraintKey = createMemo(() =>
+    ws.asm ? JSON.stringify([ws.activeId, ws.asm.mates, ws.asm.components.map((c) => [c.id, !!c.fixed, !!c.flexible, c.assemblyId ?? ""])]) : "",
+  );
+  const freedom = createMemo(() => {
+    constraintKey();
+    return untrack(occurrenceFreedom);
+  });
+  /** Degrees of freedom left to an occurrence (6: no constraint; most free part of a flexible sub-assembly). */
+  const dofOf = (c: AssemblyComponent): number => {
+    const own = (id: string) => id === c.id || id.startsWith(`${c.id}/`);
+    if (!a().mates.some((m) => !m.suppressed && !m.unresolved && (own(m.a.component) || own(m.b.component)))) return 6;
+    const f = freedom();
+    const values = Object.keys(f).filter(own).map((k) => f[k]!);
+    return values.length ? Math.max(...values) : 6;
+  };
+  const statusTitle = (c: AssemblyComponent): string => {
+    if (c.skeleton) return t("asm.skeleton");
+    if (c.pattern) return t("asm.pattern.driven");
+    if (c.fixed) return t("asm.fixed");
+    const n = dofOf(c);
+    return n === 0 ? t("asm.dof.full") : `${t("asm.dof.under")} · ${n} ${t("sk.dof")}`;
+  };
 
   const menu = (ev: MouseEvent, c: AssemblyComponent) => openContextMenu(ev, componentMenuItems(c.id, () => setRenaming(c.id)));
+
+  // --- Display names: base name, instance number (per part file), active configuration -----------------------
+  /**
+   * Occurrence name split for display: `Vis M6 <2> (M6×20)`. The instance number is the rank among the occurrences
+   * of the same file, all configurations together (the number written in the name at insertion could repeat after
+   * a replacement); pattern copies ("Vis <1> (2)") keep their name as it is.
+   */
+  const display = (c: AssemblyComponent, list: AssemblyComponent[]) => {
+    const doc = c.assemblyId ? undefined : partDoc(c.partId);
+    const config = doc?.family?.rows[doc.family.active]?.name;
+    const copy = !!c.pattern;
+    let base = copy ? c.name : c.name.replace(/\s*<\d+>$/, "");
+    if (config && base.endsWith(` - ${config}`)) base = base.slice(0, -(config.length + 3));
+    const fileOf = (x: AssemblyComponent) => x.assemblyId ?? partDoc(x.partId)?.familyOrigin ?? x.partId;
+    const index = c.skeleton || copy ? 0 : list.filter((x) => !x.skeleton && !x.pattern && fileOf(x) === fileOf(c)).findIndex((x) => x.id === c.id) + 1;
+    return { base, index, config };
+  };
+  const Name = (p: { c: AssemblyComponent; list: AssemblyComponent[] }) => {
+    const d = () => display(p.c, p.list);
+    return (
+      <span class="name">
+        {d().base}
+        <Show when={d().index > 0}>
+          <span class="inst"> &lt;{d().index}&gt;</span>
+        </Show>
+        <Show when={d().config}>
+          <span class="cfg"> ({d().config})</span>
+        </Show>
+      </span>
+    );
+  };
+
+  // --- Filter ---------------------------------------------------------------------------------------------------
+  const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  const filtering = () => filter().trim().length > 0;
+  const matches = (s: string) => !filtering() || fold(s).includes(fold(filter().trim()));
+  const compMatches = (c: AssemblyComponent): boolean =>
+    !filtering() || matches(c.name) || (!!c.assemblyId && !!assemblyDoc(c.assemblyId)?.components.some((x) => matches(x.name)));
+  const refName = (r: MateRef) => (r.datum ? (a().planes?.find((p) => p.id === r.datum)?.name ?? "?") : occurrenceLabel(r.component));
+  const mateMatches = (m: Mate) => !filtering() || matches(t(`mate.${m.type}` as TKey)) || matches(refName(m.a)) || matches(refName(m.b));
+
+  // --- Collapsible sections and rows ----------------------------------------------------------------------------
+  const sectionOpen = (k: string) => filtering() || !closedSections().has(k);
+  const toggleSection = (k: string) =>
+    setClosedSections((s) => {
+      const n = new Set(s);
+      if (!n.delete(k)) n.add(k);
+      return n;
+    });
+  const SectionTitle = (p: { k: string; label: string; count: number }) => (
+    <button
+      class="tree-section-title"
+      classList={{ "drop-target": p.k === "components" && dropTarget() === "" }}
+      onClick={() => toggleSection(p.k)}
+      onDragOver={(e) => {
+        if (p.k !== "components" || !dragComp()) return;
+        e.preventDefault();
+        e.dataTransfer!.dropEffect = "move";
+        setDropTarget("");
+      }}
+      onDragLeave={() => dropTarget() === "" && setDropTarget(null)}
+      onDrop={(e) => {
+        if (p.k !== "components" || !dragComp()) return;
+        e.preventDefault();
+        moveToGroup(undefined);
+      }}
+    >
+      <span class="chevron" classList={{ open: sectionOpen(p.k) }}>
+        ▸
+      </span>
+      {p.label}
+      <span class="count">{p.count}</span>
+    </button>
+  );
+  /** Constraints attached to an occurrence (or to one of the parts of its flexible sub-assembly). */
+  const matesOf = (id: string) => a().mates.filter((m) => [m.a.component, m.b.component].some((x) => x === id || x?.startsWith(`${id}/`)));
+  const openByDefault = (c: AssemblyComponent) => !!c.skeleton || !!partDoc(c.partId)?.frameSource;
+  const rowOpen = (c: AssemblyComponent) => openByDefault(c) !== toggledRows().has(c.id);
+  const toggleRow = (id: string) =>
+    setToggledRows((s) => {
+      const n = new Set(s);
+      if (!n.delete(id)) n.add(id);
+      return n;
+    });
+  /** Groups: open by default. */
+  const groupOpen = (id: string) => !toggledRows().has(id);
+  const hasChildren = (c: AssemblyComponent) =>
+    !!c.assemblyId || matesOf(c.id).length > 0 || !!(c.skeleton && sketches3d(c)) || !!(partDoc(c.partId)?.frameSource && stepsOf(partDoc(c.partId)).length);
+
+  // --- Drag and drop of occurrences into groups -----------------------------------------------------------------
+  /** Moves the dragged occurrence (with the selection, if it belongs to it) into a group, or out of the groups. */
+  const moveToGroup = (group: string | undefined) => {
+    const id = dragComp();
+    setDragComp(null);
+    setDropTarget(null);
+    if (!id) return;
+    const ids = ws.selection.includes(id) ? ws.selection.filter((x) => !x.includes("/")) : [id];
+    if (ids.every((x) => a().components.find((c) => c.id === x)?.group === group)) return;
+    commitAsm((doc) => {
+      for (const c of doc.components) {
+        if (!ids.includes(c.id) || c.pattern) continue;
+        if (group) c.group = group;
+        else delete c.group;
+      }
+    });
+  };
+
+  /** Value of a constraint, as text (rows of an occurrence: read only). */
+  const mateValueText = (m: Mate) => {
+    if (!(m.type === "distance" || m.type === "angle" || COUPLING_MATES.includes(m.type)) || !m.value) return "";
+    if (lengthMate(m.type)) return `${decodeLen(m.value)}`;
+    return m.type === "angle" ? `${m.value}°` : `${m.value}`;
+  };
+  const mateMenu = (m: Mate) => [
+    ...(m.unresolved ? [{ label: t("mate.redesign"), run: () => redesignMate(m.id) }] : []),
+    { label: t("mate.flip"), run: () => updateMate(m.id, { flip: !m.flip }) },
+    ...(m.type === "concentric" && m.a.kind === "axis" && m.b.kind === "axis"
+      ? [{ label: m.lockRotation ? t("mate.unlockRotation") : t("mate.lockRotation"), run: () => setMateLock(m.id, !m.lockRotation) }]
+      : []),
+    { label: m.suppressed ? t("tree.unsuppress") : t("tree.suppress"), run: () => updateMate(m.id, { suppressed: !m.suppressed }) },
+    { label: t("tree.delete"), run: () => deleteMate(m.id), danger: true },
+  ];
+  /** Constraint under an occurrence: its type and the other element, read only. */
+  const OwnMateRow = (p: { m: Mate; owner: string }) => {
+    const mine = (r: MateRef) => r.component === p.owner || r.component?.startsWith(`${p.owner}/`);
+    const other = () => (mine(p.m.a) && !mine(p.m.b) ? p.m.b : mine(p.m.b) && !mine(p.m.a) ? p.m.a : p.m.b);
+    return (
+      <div
+        class="tree-row sub-row mate-row"
+        classList={{ suppressed: !!p.m.suppressed, error: ws.failing.includes(p.m.id) || !!p.m.unresolved }}
+        title={p.m.unresolved ? t("mate.unresolved") : `${t(`mate.${p.m.type}` as TKey)} · ${refName(p.m.a)} ↔ ${refName(p.m.b)}`}
+        onDblClick={() => p.m.unresolved && redesignMate(p.m.id)}
+        onMouseEnter={() => hoverOccurrences([p.m.a.component, p.m.b.component].filter((x): x is string => !!x))}
+        onMouseLeave={() => hoverOccurrences([])}
+        onContextMenu={(e) => {
+          e.stopPropagation();
+          openContextMenu(e, mateMenu(p.m));
+        }}
+      >
+        <span class="icon" innerHTML={p.m.unresolved ? BROKEN_ICON : MATE_ICONS[p.m.type]} />
+        <span class="name">
+          {t(`mate.${p.m.type}` as TKey)}
+          <span class="mate-refs"> · {refName(other())}</span>
+        </span>
+        <Show when={p.m.lockRotation}>
+          <span class="icon mini" innerHTML={LOCK_ICON} title={t("mate.lockRotation")} />
+        </Show>
+        <span class="mate-val">{mateValueText(p.m)}</span>
+      </div>
+    );
+  };
 
   const Row = (p: { c: AssemblyComponent }) => (
     <>
     <div
       class="tree-row"
-      classList={{ active: ws.selection.includes(p.c.id), hovered: viewHovers(p.c.id), suppressed: !!p.c.hidden, missing: lost(ws.activeId, p.c) }}
+      classList={{
+        active: ws.selection.includes(p.c.id),
+        hovered: viewHovers(p.c.id),
+        suppressed: !!p.c.hidden,
+        missing: lost(ws.activeId, p.c),
+        dragging: dragComp() === p.c.id,
+      }}
       title={lost(ws.activeId, p.c) ? missingTitle(ws.activeId, p.c) : undefined}
+      draggable={!p.c.pattern && renaming() !== p.c.id}
+      onDragStart={(e) => {
+        e.dataTransfer!.effectAllowed = "move";
+        e.dataTransfer!.setData("text/plain", p.c.name);
+        setDragComp(p.c.id);
+      }}
+      onDragEnd={() => {
+        setDragComp(null);
+        setDropTarget(null);
+      }}
       onClick={(e) => pickComponent(p.c.id, e.ctrlKey || e.metaKey || e.shiftKey)}
       onDblClick={() => editPartInContext(p.c.id)}
       onContextMenu={(e) => menu(e, p.c)}
       onMouseEnter={() => hoverOccurrences([p.c.id])}
       onMouseLeave={() => hoverOccurrences([])}
     >
-      <span class="asm-icon" title={p.c.skeleton ? t("asm.skeleton") : p.c.fixed ? t("asm.fixed") : ""}>
-        {p.c.skeleton ? "⌗" : p.c.assemblyId ? "⧉" : p.c.fixed ? "📌" : "◇"}
+      <Show when={hasChildren(p.c)} fallback={<span class="twisty" />}>
+        <button
+          class="twisty"
+          aria-expanded={rowOpen(p.c)}
+          onClick={(e) => {
+            e.stopPropagation();
+            toggleRow(p.c.id);
+          }}
+          onDblClick={(e) => e.stopPropagation()}
+        >
+          <span class="chevron" classList={{ open: rowOpen(p.c) }}>
+            ▸
+          </span>
+        </button>
+      </Show>
+      <span
+        class="asm-icon"
+        classList={{ "dof-full": !p.c.skeleton && !p.c.pattern && !p.c.fixed && dofOf(p.c) === 0 }}
+        title={statusTitle(p.c)}
+      >
+        {p.c.skeleton ? "⌗" : p.c.pattern ? "⁘" : p.c.assemblyId ? "⧉" : p.c.fixed ? "📌" : dofOf(p.c) === 0 ? "◆" : "◇"}
       </span>
-      <Show when={renaming() === p.c.id} fallback={<span class="name">{p.c.name}</span>}>
+      <Show when={renaming() === p.c.id} fallback={<Name c={p.c} list={a().components} />}>
         <input
           class="rename"
           value={p.c.name}
@@ -124,8 +348,14 @@ export function AssemblyTree() {
           }}
         />
       </Show>
+      <Show when={p.c.assemblyId}>
+        <span class="flex-badge" title={p.c.flexible ? t("asm.flexible") : t("asm.rigid")}>
+          {p.c.flexible ? "⇄" : "▣"}
+        </span>
+      </Show>
       <button
         class="icon-btn eye"
+        classList={{ off: !!p.c.hidden }}
         title={p.c.hidden ? t("asm.show") : t("asm.hide")}
         onClick={(e) => {
           e.stopPropagation();
@@ -134,12 +364,8 @@ export function AssemblyTree() {
       >
         {p.c.hidden ? "◌" : "●"}
       </button>
-      <Show when={p.c.assemblyId}>
-        <span class="flex-badge" title={p.c.flexible ? t("asm.flexible") : t("asm.rigid")}>
-          {p.c.flexible ? "⇄" : "▣"}
-        </span>
-      </Show>
     </div>
+    <Show when={rowOpen(p.c) && hasChildren(p.c)}>
     <Show when={p.c.skeleton ? sketches3d(p.c) : undefined}>
       {(list) => (
         <div class="group-children sub-children">
@@ -200,7 +426,7 @@ export function AssemblyTree() {
                   }}
                 >
                   <span class="asm-icon">{child.assemblyId ? "⧉" : "◇"}</span>
-                  <span class="name">{child.name}</span>
+                  <Name c={child} list={sub().components} />
                 </div>
               );
             }}
@@ -208,13 +434,31 @@ export function AssemblyTree() {
         </div>
       )}
     </Show>
+    <Show when={matesOf(p.c.id).length > 0}>
+      <div class="group-children sub-children">
+        <div class="tree-subtitle">
+          {t("mate.title")} <span class="count">{matesOf(p.c.id).length}</span>
+        </div>
+        <For each={matesOf(p.c.id)}>{(m) => <OwnMateRow m={m} owner={p.c.id} />}</For>
+      </div>
+    </Show>
+    </Show>
     </>
   );
 
   return (
-    <div class="tree" onContextMenu={checkpointMenu}>
+    <div class="tree asm-tree" onContextMenu={checkpointMenu}>
       <div class="tree-section">
         <input class="asm-name" value={a().name} onChange={(e) => renameAssembly(e.currentTarget.value)} aria-label={t("prop.name")} />
+        <input
+          class="tree-filter"
+          type="search"
+          value={filter()}
+          placeholder={t("tree.filter")}
+          aria-label={t("tree.filter")}
+          onInput={(e) => setFilter(e.currentTarget.value)}
+          onKeyDown={(e) => e.key === "Escape" && setFilter("")}
+        />
       </div>
       <Show when={editingAsmPlane()}>
         {(p) => (
@@ -241,6 +485,7 @@ export function AssemblyTree() {
           />
         )}
       </Show>
+      <Show when={editingPattern()}>{(p) => <PatternPanel pattern={p()} />}</Show>
       <Show when={ws.mateDraft}>
         {(d) => (
           <div class="tree-section insert-panel">
@@ -458,18 +703,30 @@ export function AssemblyTree() {
         </Show>
       </div>
       <div class="tree-section">
-        <div class="tree-section-title static">
-          {t("asm.components")}
-          <span class="count">{a().components.length}</span>
-        </div>
+        <SectionTitle k="components" label={t("asm.components")} count={a().components.length} />
+        <Show when={sectionOpen("components")}>
         <Show when={a().components.length === 0}>
           <p class="empty">{t("asm.empty")}</p>
         </Show>
-        <For each={a().groups}>
+        <For each={a().groups.filter((g) => matches(g.name) || a().components.some((c) => c.group === g.id && !c.pattern && compMatches(c)))}>
           {(g) => (
             <div class="asm-group">
               <div
                 class="tree-row group-row"
+                classList={{ "drop-target": dropTarget() === g.id }}
+                title={t("asm.groupDropHint")}
+                onDragOver={(e) => {
+                  if (!dragComp()) return;
+                  e.preventDefault();
+                  e.dataTransfer!.dropEffect = "move";
+                  setDropTarget(g.id);
+                }}
+                onDragLeave={() => dropTarget() === g.id && setDropTarget(null)}
+                onDrop={(e) => {
+                  if (!dragComp()) return;
+                  e.preventDefault();
+                  moveToGroup(g.id);
+                }}
                 onMouseEnter={() => hoverOccurrences(a().components.filter((c) => c.group === g.id).map((c) => c.id))}
                 onMouseLeave={() => hoverOccurrences([])}
                 onContextMenu={(e) =>
@@ -479,7 +736,12 @@ export function AssemblyTree() {
                   ])
                 }
               >
-                <span class="asm-icon">▾</span>
+                <button class="twisty" aria-expanded={groupOpen(g.id)} onClick={() => toggleRow(g.id)}>
+                  <span class="chevron" classList={{ open: filtering() || groupOpen(g.id) }}>
+                    ▸
+                  </span>
+                </button>
+                <span class="asm-icon">▤</span>
                 <Show when={renaming() === g.id} fallback={<span class="name">{g.name}</span>}>
                   <input
                     class="rename"
@@ -493,51 +755,73 @@ export function AssemblyTree() {
                   />
                 </Show>
               </div>
-              <div class="group-children">
-                <For each={a().components.filter((c) => c.group === g.id)}>{(c) => <Row c={c} />}</For>
-              </div>
+              <Show when={filtering() || groupOpen(g.id)}>
+                <div class="group-children">
+                  <For each={a().components.filter((c) => c.group === g.id && !c.pattern && (matches(g.name) || compMatches(c)))}>{(c) => <Row c={c} />}</For>
+                </div>
+              </Show>
             </div>
           )}
         </For>
-        <For each={ungrouped()}>{(c) => <Row c={c} />}</For>
+        <For each={ungrouped().filter(compMatches)}>{(c) => <Row c={c} />}</For>
+        </Show>
       </div>
-      <Show when={ws.interferences}>
-        {(list) => (
-          <div class="tree-section">
-            <div class="tree-section-title static">
-              {t("interf.title")}
-              <span class="count">{list().length}</span>
-            </div>
-            <Show when={list().length > 0} fallback={<p class="empty">{t("interf.none")}</p>}>
-              <For each={list()}>
-                {(it) => {
-                  const name = (id: string) => occurrenceLabel(id);
-                  return (
-                    <button class="tree-row interf-row" onClick={() => setWs("selection", [it.a, it.b])}>
-                      <span class="asm-icon">⚠</span>
-                      <span class="name">
-                        {name(it.a)} ∩ {name(it.b)} : {fmtVol(it.volume, 3)}
+      <Show when={a().patterns?.length}>
+        <div class="tree-section">
+          <SectionTitle k="patterns" label={t("asm.pattern.title")} count={a().patterns!.length} />
+          <Show when={sectionOpen("patterns")}>
+          <For each={(a().patterns ?? []).filter((p) => matches(p.name) || patternCopies(p.id).some(compMatches))}>
+            {(p) => {
+              const error = () => ws.patternErrors[p.id];
+              const copies = () => patternCopies(p.id);
+              return (
+                <div class="asm-group">
+                  <div
+                    class="tree-row group-row"
+                    classList={{ editing: asmPattern.edit?.id === p.id, suppressed: !!p.suppressed, error: !!error() }}
+                    title={error() ? t(`asm.pattern.err.${error()}` as TKey) : t("asm.pattern.editHint")}
+                    onClick={() => setWs("selection", copies().map((c) => c.id))}
+                    onDblClick={() => editPattern(p.id)}
+                    onMouseEnter={() => hoverOccurrences([...p.seeds, ...copies().map((c) => c.id)])}
+                    onMouseLeave={() => hoverOccurrences([])}
+                    onContextMenu={(e) =>
+                      openContextMenu(e, [
+                        { label: t("tree.edit"), run: () => editPattern(p.id) },
+                        { label: p.suppressed ? t("tree.unsuppress") : t("tree.suppress"), run: () => togglePatternSuppressed(p.id) },
+                        ...(p.skip?.length ? [{ label: t("asm.pattern.restore"), run: () => restoreSkipped(p.id) }] : []),
+                        { label: t("tree.delete"), run: () => deletePattern(p.id), danger: true },
+                      ])
+                    }
+                  >
+                    <span class="icon" innerHTML={PATTERN_ICONS[p.kind]} />
+                    <span class="name">{p.name}</span>
+                    <Show when={error()}>
+                      <span class="badge-error" aria-label={t(`asm.pattern.err.${error()}` as TKey)}>
+                        !
                       </span>
-                    </button>
-                  );
-                }}
-              </For>
-            </Show>
-          </div>
-        )}
+                    </Show>
+                    <span class="count">{copies().length}</span>
+                  </div>
+                  <div class="group-children">
+                    <For each={copies().filter((c) => matches(p.name) || compMatches(c))}>{(c) => <Row c={c} />}</For>
+                  </div>
+                </div>
+              );
+            }}
+          </For>
+          </Show>
+        </div>
       </Show>
       <div class="tree-section">
-        <div class="tree-section-title static">
-          {t("mate.title")}
-          <span class="count">{a().mates.length + a().components.filter((c) => c.fixed && !c.skeleton).length}</span>
-        </div>
+        <SectionTitle k="mates" label={t("mate.title")} count={a().mates.length + a().components.filter((c) => c.fixed && !c.skeleton).length} />
+        <Show when={sectionOpen("mates")}>
         <Show when={ws.dof >= 0 && a().mates.length > 0}>
           <p class="empty" classList={{ "mate-error": ws.failing.length > 0 }}>
             {ws.failing.length > 0 ? t("mate.failing") : `${ws.dof} ${t("sk.dof")}`}
           </p>
         </Show>
         {/* Fixed parts: "Fixed" constraint (part coordinate system locked to the assembly's). */}
-        <For each={a().components.filter((c) => c.fixed && !c.skeleton)}>
+        <For each={a().components.filter((c) => c.fixed && !c.skeleton && (matches(c.name) || matches(t("mate.fixed"))))}>
           {(c) => (
             <div
               class="tree-row mate-row"
@@ -547,16 +831,16 @@ export function AssemblyTree() {
               onMouseLeave={() => hoverOccurrences([])}
               onContextMenu={(e) => openContextMenu(e, [{ label: t("asm.unfix"), run: () => updateComponent(c.id, { fixed: false }), danger: true }])}
             >
-              <span class="asm-icon">📌</span>
+              <span class="icon" innerHTML={FIXED_ICON} />
               <span class="name">
-                {t("mate.fixed")} · {c.name}
+                {t("mate.fixed")}
+                <span class="mate-refs"> · {c.name}</span>
               </span>
             </div>
           )}
         </For>
-        <For each={a().mates}>
+        <For each={a().mates.filter(mateMatches)}>
           {(m) => {
-            const refName = (r: MateRef) => (r.datum ? (a().planes?.find((p) => p.id === r.datum)?.name ?? "?") : occurrenceLabel(r.component));
             return (
               <div
                 class="tree-row mate-row"
@@ -565,23 +849,19 @@ export function AssemblyTree() {
                 onDblClick={() => m.unresolved && redesignMate(m.id)}
                 onMouseEnter={() => hoverOccurrences([m.a.component, m.b.component].filter((x): x is string => !!x))}
                 onMouseLeave={() => hoverOccurrences([])}
-                onContextMenu={(e) =>
-                  openContextMenu(e, [
-                    ...(m.unresolved ? [{ label: t("mate.redesign"), run: () => redesignMate(m.id) }] : []),
-                    { label: t("mate.flip"), run: () => updateMate(m.id, { flip: !m.flip }) },
-                    ...(m.type === "concentric" && m.a.kind === "axis" && m.b.kind === "axis"
-                      ? [{ label: m.lockRotation ? t("mate.unlockRotation") : t("mate.lockRotation"), run: () => setMateLock(m.id, !m.lockRotation) }]
-                      : []),
-                    { label: m.suppressed ? t("tree.unsuppress") : t("tree.suppress"), run: () => updateMate(m.id, { suppressed: !m.suppressed }) },
-                    { label: t("tree.delete"), run: () => deleteMate(m.id), danger: true },
-                  ])
-                }
+                onContextMenu={(e) => openContextMenu(e, mateMenu(m))}
               >
-                <span class="asm-icon">{m.unresolved ? "⚠" : "⇔"}</span>
+                <span class="icon" innerHTML={m.unresolved ? BROKEN_ICON : MATE_ICONS[m.type]} />
                 <span class="name">
                   {t(`mate.${m.type}` as TKey)}
-                  {m.lockRotation ? " 🔒" : ""} · {refName(m.a)} / {refName(m.b)}
+                  <span class="mate-refs">
+                    {" "}
+                    · {refName(m.a)} / {refName(m.b)}
+                  </span>
                 </span>
+                <Show when={m.lockRotation}>
+                  <span class="icon mini" innerHTML={LOCK_ICON} title={t("mate.lockRotation")} />
+                </Show>
                 <Show when={m.type === "distance" || m.type === "angle" || COUPLING_MATES.includes(m.type)}>
                   <span class="with-stepper mate-stepper">
                     <Show
@@ -612,7 +892,32 @@ export function AssemblyTree() {
             );
           }}
         </For>
+        </Show>
       </div>
+      <Show when={ws.interferences}>
+        {(list) => (
+          <div class="tree-section">
+            <SectionTitle k="interferences" label={t("interf.title")} count={list().length} />
+            <Show when={sectionOpen("interferences")}>
+            <Show when={list().length > 0} fallback={<p class="empty">{t("interf.none")}</p>}>
+              <For each={list()}>
+                {(it) => {
+                  const name = (id: string) => occurrenceLabel(id);
+                  return (
+                    <button class="tree-row interf-row" onClick={() => setWs("selection", [it.a, it.b])}>
+                      <span class="icon" innerHTML={BROKEN_ICON} />
+                      <span class="name">
+                        {name(it.a)} ∩ {name(it.b)} : {fmtVol(it.volume, 3)}
+                      </span>
+                    </button>
+                  );
+                }}
+              </For>
+            </Show>
+            </Show>
+          </div>
+        )}
+      </Show>
     </div>
   );
 }

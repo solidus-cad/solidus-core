@@ -48,6 +48,8 @@ self.onmessage = async (ev: MessageEvent<KernelRequestExt>) => {
       self.postMessage({ id: req.id, ok: true, result: values } satisfies KernelResponse, [values.buffer]);
     } else if (req.kind === "continuity") {
       self.postMessage({ id: req.id, ok: true, result: k.continuity(req.doc, req.edge) } satisfies KernelResponse);
+    } else if (req.kind === "query") {
+      self.postMessage({ id: req.id, ok: true, result: k.query(req.doc, req.request) } satisfies KernelResponse);
     } else if (req.kind === "flatPattern") {
       const f = k.flatPattern(req.doc);
       self.postMessage({ id: req.id, ok: true, result: f } satisfies KernelResponse, [f.outline.buffer, f.circles.buffer]);

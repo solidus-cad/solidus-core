@@ -6,6 +6,8 @@ import { contributions } from "../host.ts";
 import { activePlugins, deactivatePlugin, loadDevPackage } from "./manager.ts";
 import { firstRunPending, hiddenNote, moduleEnabled, moduleShipped, MODULES, setModuleEnabled } from "./modules.ts";
 import { tabRegistry } from "./tabs.ts";
+import { InterestButton } from "../soon/SoonBubble.tsx";
+import { interestAvailable } from "../soon/interest.ts";
 import { applyFirstRun, catalogSource, installedPlugins, installPlugin, pluginCatalog, refreshCatalog, setPluginEnabled, uninstallPlugin, type PluginSummary } from "./settings.ts";
 
 /** Plugin manager (File > Plugins): built-in modules, online catalog, active plugins, development loading. */
@@ -49,6 +51,9 @@ function ModuleChoices(props: { value: (id: string) => boolean; onChange: (id: s
                 <span class="module-icon" innerHTML={MODULE_ICONS[m.id] ?? ""} />
                 <strong>{m.label()}</strong>
                 <small>{hiddenNote(m.id) ?? (soon() ? t("plg.soon") : m.hint())}</small>
+                <Show when={soon() && interestAvailable()}>
+                  <InterestButton feature={m.id} compact />
+                </Show>
               </label>
             </li>
           );

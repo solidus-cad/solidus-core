@@ -144,6 +144,24 @@ describe("solveMates", () => {
     const free = solveMates([base, turned], [mates[0]!, { ...mates[1]!, lockRotation: false }]);
     expect(free.dof).toBe(1);
   });
+  it("counts the degrees of freedom of each occurrence", () => {
+    // B fully constrained on A; C laid on B's top face (3 degrees of freedom left, all its own).
+    const axis = { kind: "axis" as const, p: [50, 30, 0] as [number, number, number], d: [0, 0, 1] as [number, number, number] };
+    const u: [number, number, number] = [1, 0, 0];
+    const third: AssemblyComponent = { id: "C", name: "C", partId: "p", matrix: at(10, 50, 200) };
+    const mates: Mate[] = [
+      { id: "m1", type: "coincident", a: { component: "A", ...top }, b: { component: "B", ...bottom } },
+      { id: "m2", type: "concentric", a: { component: "A", ...axis, u }, b: { component: "B", ...axis, u }, lockRotation: true },
+      { id: "m3", type: "coincident", a: { component: "B", ...top }, b: { component: "C", ...bottom } },
+    ];
+    const r = solveMates([base, block, third], mates);
+    expect(r.ok).toBe(true);
+    expect(r.dof).toBe(3);
+    expect(r.bodyDof).toEqual({ B: 0, C: 3 });
+    // Without the rotation lock, B turns about the axis; C keeps its own 3 (its plane does not move).
+    const loose = solveMates([base, block, third], [mates[0]!, { ...mates[1]!, lockRotation: false }, mates[2]!]);
+    expect(loose.bodyDof).toEqual({ B: 1, C: 3 });
+  });
   it("counts 4 degrees of freedom for two parallel planes", () => {
     const r = solveMates([base, block], [{ id: "m1", type: "parallel", a: { component: "A", ...top }, b: { component: "B", ...top }, flip: true }]);
     expect(r.ok).toBe(true);
@@ -206,6 +224,29 @@ describe("solveMates", () => {
         expect(r.matrices.P![12]).toBeCloseTo(R * Math.cos(th) + Math.sqrt(Lr * Lr - R * R * Math.sin(th) ** 2), 3);
         comps = comps.map((c) => (r.matrices[c.id] ? { ...c, matrix: r.matrices[c.id]! } : c));
       }
+    });
+
+    it("does not take a slider at dead center for a locked part", () => {
+      // Crank and connecting rod aligned (top dead center): the piston speed is zero there, yet it slides.
+      const R = 50;
+      const Lr = 150;
+      const comps: AssemblyComponent[] = [
+        base,
+        { id: "C", name: "C", partId: "p", matrix: at(0, 0, 0) },
+        { id: "R", name: "R", partId: "p", matrix: at(R, 0, 0) },
+        { id: "P", name: "P", partId: "p", matrix: at(R + Lr, 0, 0) },
+      ];
+      const mates: Mate[] = [
+        { id: "crank", type: "concentric", a: { component: "A", ...ax([0, 0, 0]) }, b: { component: "C", ...ax([0, 0, 0]) } },
+        { id: "floor", type: "coincident", a: { component: "A", kind: "plane", p: [0, 0, 0], d: z }, b: { component: "C", kind: "plane", p: [0, 0, 0], d: [0, 0, -1] } },
+        { id: "pinA", type: "concentric", a: { component: "C", ...ax([R, 0, 0]) }, b: { component: "R", ...ax([0, 0, 0]) } },
+        { id: "pinB", type: "concentric", a: { component: "R", ...ax([Lr, 0, 0]) }, b: { component: "P", ...ax([0, 0, 0]) } },
+        { id: "slide", type: "concentric", a: { component: "A", ...ax([0, 0, 0], x) }, b: { component: "P", ...ax([0, 0, 0], x) } },
+      ];
+      const r = solveMates(comps, mates);
+      expect(r.ok).toBe(true);
+      // (The global count is inflated at this singular pose: first-order rank.) Every moving part keeps its freedom.
+      for (const id of ["C", "R", "P"]) expect(r.bodyDof[id]).toBeGreaterThan(0);
     });
   });
 });

@@ -3,6 +3,7 @@ import {
   type ExportFormat,
   type FeatureStatus,
   type ContinuitySample,
+  type KernelQuery,
   type CurvatureKind,
   type FlatPattern,
   type Interference,
@@ -220,6 +221,12 @@ export class WasmKernelEngine {
   continuity(doc: PartDocument, edge: string): ContinuitySample[] {
     this.recompute(doc);
     return this.kernel.continuity(doc.id ?? "", edge);
+  }
+
+  /** Analysis request on the document (recomputed first, from the cache): see core/document/query.cpp. */
+  query(doc: PartDocument, request: KernelQuery): unknown {
+    this.recompute(doc);
+    return JSON.parse(this.kernel.query(doc.id ?? "", JSON.stringify(request)));
   }
 
   /** Frees the cache of a closed document. */

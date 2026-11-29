@@ -24,7 +24,7 @@ test("plugins: development loading, tab, commands, form, removal", async ({ page
   const status = page.locator(".statusbar");
   await expect(status).toContainText("Prêt", { timeout: 30_000 });
 
-  await page.locator(".menus").getByRole("button", { name: "Plugins", exact: true }).click();
+  await page.locator(".ribbon-settings").click();
   const dialog = page.getByRole("dialog", { name: "Plugins" });
   await expect(dialog).toContainText("Aucun plugin actif.");
   const chooser = page.waitForEvent("filechooser");
@@ -54,7 +54,7 @@ test("plugins: development loading, tab, commands, form, removal", async ({ page
   await page.locator(".ribbon-tabs").getByRole("tab", { name: "Pièce", exact: true }).click();
   await expect(page.getByRole("button", { name: "Boîte", exact: true })).toBeVisible();
   await tab.click();
-  await page.locator(".menus").getByRole("button", { name: "Plugins", exact: true }).click();
+  await page.locator(".ribbon-settings").click();
   await dialog.getByRole("button", { name: "Retirer" }).click();
   await expect(dialog).toContainText("Aucun plugin actif.");
   await dialog.getByRole("button", { name: "Fermer" }).click();
@@ -62,7 +62,7 @@ test("plugins: development loading, tab, commands, form, removal", async ({ page
   await expect(page.getByRole("button", { name: "Boîte", exact: true })).toBeVisible();
 
   // Same plugin in the "trusted" host (verified publisher): same behavior, without an iframe.
-  await page.locator(".menus").getByRole("button", { name: "Plugins", exact: true }).click();
+  await page.locator(".ribbon-settings").click();
   await dialog.getByRole("checkbox", { name: /Exécuter isolé/ }).uncheck();
   const chooser2 = page.waitForEvent("filechooser");
   await dialog.getByRole("button", { name: "Charger un plugin (développement)…" }).click();
@@ -80,7 +80,7 @@ const pkg = (manifest: object, code: string) => Buffer.from(zipSync({ "plugin.js
 const base = { name: { fr: "Hostile", en: "Hostile" }, version: "1.0.0", sdkVersion: 1, entry: "index.js", permissions: ["document.read"] };
 
 async function loadPlugin(page: import("@playwright/test").Page, file: Buffer) {
-  await page.locator(".menus").getByRole("button", { name: "Plugins", exact: true }).click();
+  await page.locator(".ribbon-settings").click();
   const dialog = page.getByRole("dialog", { name: "Plugins" });
   const chooser = page.waitForEvent("filechooser");
   await dialog.getByRole("button", { name: "Charger un plugin (développement)…" }).click();
@@ -189,7 +189,7 @@ test("plugins: parametric feature in the sandbox, recomputation, shape frozen wi
   await expect(row).not.toHaveClass(/error/);
 
   // Plugin removed: the saved shape remains, the feature can no longer be edited.
-  await page.locator(".menus").getByRole("button", { name: "Plugins", exact: true }).click();
+  await page.locator(".ribbon-settings").click();
   await dialog.getByRole("button", { name: "Retirer" }).click();
   await dialog.getByRole("button", { name: "Fermer" }).click();
   await page.getByRole("button", { name: "Boîte", exact: true }).click();

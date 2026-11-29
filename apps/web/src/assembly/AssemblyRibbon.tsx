@@ -1,6 +1,6 @@
 import { For, Show } from "solid-js";
 import { t, type TKey } from "../i18n.ts";
-import { canPasteComponents, checkInterferences, copySelection, copyToClipboard, cutToClipboard, pasteFromClipboard, deleteSelection, groupSelection, insertSkeleton, mateTypeAllowed, pickComponent, redoAsm, setGizmo, setWs, startMate, undoAsm, updateComponent, ws } from "../workspace.ts";
+import { canPasteComponents, checkInterferences, copySelection, copyToClipboard, cutToClipboard, pasteFromClipboard, deleteSelection, groupSelection, insertSkeleton, mateTypeAllowed, pickComponent, rebuildAssembly, redoAsm, setGizmo, setWs, startMate, undoAsm, updateComponent, ws } from "../workspace.ts";
 import { startSketch3D } from "../sketch3d/session.ts";
 import type { MateType } from "@solidus-cad/sdk";
 import { hasModuleAction, runModuleAction } from "../host.ts";
@@ -9,6 +9,9 @@ import { planeFeature } from "@solidus-cad/bench-part";
 import { shortcutTitle } from "../keymap/keymap.ts";
 import { previewUrl } from "../components/HoverPreview.tsx";
 import { registerActions, type ShortcutAction } from "../keymap/registry.ts";
+import { asmPattern, beginPattern, editingPattern, PATTERN_KINDS } from "./patternEdit.ts";
+import { PATTERN_ICONS } from "./patternIcons.ts";
+import { FIXED_ICON, MATE_ICONS } from "./mateIcons.ts";
 
 const svg = (body: string) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round">${body}</svg>`;
@@ -45,6 +48,7 @@ const GROUPS: { label?: TKey; buttons: Btn[]; stacked?: boolean }[] = [
         action: "assembly.partCatalog",
         visible: () => hasModuleAction("library.parts"),
       },
+      { label: "asm.g.skeleton", icon: svg('<path d="M4 7h16M4 12h16M4 17h16M8 4v16M16 4v16" stroke-dasharray="2 1.5"/>'), run: () => void insertSkeleton(), action: "assembly.skeleton" },
     ],
   },
   {
@@ -62,7 +66,7 @@ const GROUPS: { label?: TKey; buttons: Btn[]; stacked?: boolean }[] = [
     buttons: [
       { label: "asm.move", icon: svg('<path d="M12 3v18M3 12h18"/><path d="m9 6 3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>'), run: () => setGizmo("translate"), active: () => ws.gizmo === "translate", action: "assembly.move" },
       { label: "asm.rotate", icon: svg('<path d="M20 12a8 8 0 1 1-3-6.2"/><path d="M20 4v5h-5"/>'), run: () => setGizmo("rotate"), active: () => ws.gizmo === "rotate", action: "assembly.rotate" },
-      { label: "asm.fix", icon: svg('<path d="M12 21v-7M8 3h8l-1 5 3 3H6l3-3z"/>'), run: toggleFixed, needsSelection: true, action: "assembly.fix" },
+      { label: "asm.fix", icon: FIXED_ICON, run: toggleFixed, needsSelection: true, action: "assembly.fix" },
     ],
   },
   {
@@ -74,23 +78,34 @@ const GROUPS: { label?: TKey; buttons: Btn[]; stacked?: boolean }[] = [
     stacked: true,
     buttons: (
       [
-        ["coincident", "mate.coincident", '<path d="M3 14h18M3 10h18"/><path d="M8 6v4M16 18v-4"/>'],
-        ["concentric", "mate.concentric", '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/>'],
-        ["distance", "mate.distance", '<path d="M4 6h16M4 18h16M12 7v10"/><path d="m10 9 2-2 2 2M10 15l2 2 2-2"/>'],
-        ["angle", "mate.angle", '<path d="M4 20h16M4 20 16 6"/><path d="M10 20a6 6 0 0 0-2-4.5"/>'],
-        ["parallel", "mate.parallel", '<path d="M7 4 4 20M15 4l-3 16"/>'],
-        ["perpendicular", "mate.perpendicular", '<path d="M4 20h16M12 20V4"/>'],
-        ["gear", "mate.gear", '<circle cx="8" cy="12" r="4"/><circle cx="17" cy="12" r="3"/><path d="M8 6v-1M8 19v-1M2 12h1M13 9l2-1M13 15l2 1"/>'],
-        ["belt", "mate.belt", '<circle cx="7" cy="12" r="3.5"/><circle cx="18" cy="12" r="2.5"/><path d="M7 8.5 18 9.5M7 15.5 18 14.5"/>'],
-        ["rackpinion", "mate.rackpinion", '<circle cx="12" cy="8" r="4"/><path d="M3 16h18v3H3zM5 16v-1.5h2V16M9 16v-1.5h2V16M13 16v-1.5h2V16M17 16v-1.5h2V16"/>'],
-      ] as [MateType, TKey, string][]
-    ).map(([type, label, icon]) => ({
+        ["coincident", "mate.coincident"],
+        ["concentric", "mate.concentric"],
+        ["distance", "mate.distance"],
+        ["angle", "mate.angle"],
+        ["parallel", "mate.parallel"],
+        ["perpendicular", "mate.perpendicular"],
+        ["gear", "mate.gear"],
+        ["belt", "mate.belt"],
+        ["rackpinion", "mate.rackpinion"],
+      ] as [MateType, TKey][]
+    ).map(([type, label]) => ({
       label,
-      icon: svg(icon),
+      icon: MATE_ICONS[type],
       run: () => startMate(type),
       active: () => ws.mateDraft?.type === type,
       enabled: () => mateTypeAllowed(type),
       action: `assembly.mate.${type}`,
+    })),
+  },
+  {
+    label: "asm.g.pattern",
+    stacked: true,
+    buttons: PATTERN_KINDS.map((kind) => ({
+      label: `asm.pattern.short.${kind}` as TKey,
+      icon: PATTERN_ICONS[kind],
+      run: () => beginPattern(kind),
+      active: () => !!asmPattern.edit && editingPattern()?.kind === kind,
+      action: `assembly.pattern.${kind}`,
     })),
   },
   {
@@ -110,13 +125,13 @@ const GROUPS: { label?: TKey; buttons: Btn[]; stacked?: boolean }[] = [
         action: "assembly.frame",
         visible: () => hasModuleAction("frame.start"),
       },
-      { label: "asm.newSkeleton", icon: svg('<path d="M4 7h16M4 12h16M4 17h16M8 4v16M16 4v16" stroke-dasharray="2 1.5"/>'), run: () => void insertSkeleton(), action: "assembly.skeleton" },
     ],
   },
   {
     label: "asm.g.document",
     stacked: true,
     buttons: [
+      { label: "asm.rebuild", icon: svg('<path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 3v5h5"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 21v-5h-5"/>'), run: rebuildAssembly, action: "assembly.rebuild" },
       { label: "interf.check", icon: svg('<rect x="3" y="7" width="11" height="11"/><rect x="10" y="3" width="11" height="11"/><path d="M10 7h4v7h-4z" fill="currentColor" opacity=".35"/>'), run: () => void checkInterferences(), action: "assembly.interferences" },
       { label: "asm.bom", icon: svg('<rect x="4" y="3" width="16" height="18" rx="1"/><path d="M8 8h8M8 12h8M8 16h5"/>'), run: () => setWs("bomOpen", true), action: "assembly.bom" },
       { label: "proj.pub.short", icon: svg('<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>'), run: () => runModuleAction("project.publish"), visible: () => hasModuleAction("project.publish") },
@@ -131,6 +146,7 @@ const textSelected = (): boolean => !!window.getSelection()?.toString();
 const ASM_DEFAULTS: Record<string, string[]> = {
   "assembly.move": ["M"],
   "assembly.rotate": ["R"],
+  "assembly.rebuild": ["Ctrl+B"],
 };
 
 /** Registry actions derived from the buttons (declared once). */

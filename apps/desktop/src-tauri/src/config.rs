@@ -20,6 +20,15 @@ pub struct Config {
     pub updates: Updates,
     pub network: Network,
     pub ui: Ui,
+    pub exchange: Exchange,
+}
+
+/// Exchange with other CAD applications (src/convert.rs).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Exchange {
+    /// Absolute path of the external converter (cadmpeg); empty: `cadmpeg` looked up in the PATH.
+    pub converter: String,
 }
 
 /// Server of the official builds (`[library]`, read by the account module).

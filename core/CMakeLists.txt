@@ -34,11 +34,13 @@ endif()
 add_library(cadcore STATIC
   analysis/mass.cpp
   analysis/projection.cpp
+  analysis/recognize.cpp
   analysis/surface.cpp
   part/advanced.cpp
   part/bodies.cpp
   part/draft.cpp
   document/engine.cpp
+  document/query.cpp
   io/export.cpp
   mesh/mesh.cpp
   naming/naming.cpp
@@ -82,7 +84,7 @@ endif()
 if(CAD_BUILD_TESTS)
   add_library(catch2 STATIC "${CAD_THIRD_PARTY}/catch2/catch_amalgamated.cpp")
   target_include_directories(catch2 PUBLIC "${CAD_THIRD_PARTY}/catch2")
-  add_executable(cadcore_tests tests/test_engine.cpp tests/test_naming.cpp tests/test_bodies.cpp tests/test_surface.cpp tests/test_solidify.cpp tests/test_spline.cpp tests/test_loft.cpp tests/test_fill.cpp tests/test_surfedit.cpp tests/test_analysis.cpp tests/test_draft.cpp tests/fixtures.cpp)
+  add_executable(cadcore_tests tests/test_engine.cpp tests/test_naming.cpp tests/test_bodies.cpp tests/test_surface.cpp tests/test_solidify.cpp tests/test_spline.cpp tests/test_loft.cpp tests/test_fill.cpp tests/test_surfedit.cpp tests/test_analysis.cpp tests/test_draft.cpp tests/test_pattern.cpp tests/test_recognize.cpp tests/test_exchange.cpp tests/fixtures.cpp)
   target_link_libraries(cadcore_tests PRIVATE cadcore catch2)
   if(EMSCRIPTEN)
     # Node executable: `node cadcore_tests.js`.

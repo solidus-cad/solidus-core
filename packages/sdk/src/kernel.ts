@@ -98,7 +98,8 @@ export interface RecomputeResult {
   ms: number;
 }
 
-export type ExportFormat = "step" | "stl";
+/** "brep": OCCT BRep text, used to write FreeCAD files. "iges": IGES 5.3, mm. */
+export type ExportFormat = "step" | "stl" | "brep" | "iges";
 
 /** Occurrence of a placed part (assembly), for computations that involve several parts. */
 export interface PlacedPart {
@@ -164,6 +165,11 @@ export interface KernelClient {
   surfaceAnalysis?(doc: PartDocument, kind: CurvatureKind): Promise<Float32Array>;
   /** Continuity along an edge (topological name) between its two faces, at points spread along it (optional). */
   continuity?(doc: PartDocument, edge: string): Promise<ContinuitySample[]>;
+  /**
+   * Analysis request on the last recompute of `doc` (cad-core Engine::query, core/document/query.cpp): feature
+   * recognition on a STEP body. JSON in and out (optional depending on the kernel).
+   */
+  query?(doc: PartDocument, request: KernelQuery): Promise<unknown>;
   /** Frees the cached results of a closed document (optional depending on the kernel). */
   forget?(docId: string): void;
   /**
@@ -174,6 +180,9 @@ export interface KernelClient {
   featureAt?(docId: string, faceId: number, point: [number, number, number]): Promise<string | null>;
   dispose(): void;
 }
+
+/** Analysis request of `KernelClient.query`: `kind` and its parameters (see core/document/query.cpp). */
+export type KernelQuery = { kind: string } & Record<string, unknown>;
 
 export type KernelRequest =
   | { id: number; kind: "recompute"; doc: PartDocument; opts?: RecomputeOptions }
@@ -190,6 +199,7 @@ export type KernelRequestExt =
   | { id: number; kind: "camMesh"; doc: PartDocument; deflection: number }
   | { id: number; kind: "surfaceAnalysis"; doc: PartDocument; analysis: CurvatureKind }
   | { id: number; kind: "continuity"; doc: PartDocument; edge: string }
+  | { id: number; kind: "query"; doc: PartDocument; request: KernelQuery }
   | { id: number; kind: "forget"; docId: string }
   | { id: number; kind: "featureAt"; docId: string; faceId: number; point: [number, number, number] };
 

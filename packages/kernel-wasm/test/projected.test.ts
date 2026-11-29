@@ -100,6 +100,17 @@ describe("Linked sketch entities: parity", () => {
     expect(again.sketches.sk).toEqual(first.sketches.sk);
   });
 
+  it("an edited sketch with a projected edge is not taken from the cache", () => {
+    // The deferred sketch reaches the kernel without its geometry: editing it must still change the cache key.
+    const sk = edgeSketch();
+    const first = core.recompute({ ...doc([box("100"), { id: "sk", type: "sketch", params: {}, sketch: sk }]), id: "edited" });
+    expect(first.sketches.sk!.geometry.some((g) => g.id === "n")).toBe(false);
+    const edited: SketchData = { ...sk, geometry: [...sk.geometry, { id: "n", type: "point", x: 20, y: 15 }] };
+    const again = core.recompute({ ...doc([box("100"), { id: "sk", type: "sketch", params: {}, sketch: edited }]), id: "edited" });
+    expect(again.statuses.every((s) => s.ok)).toBe(true);
+    expect(again.sketches.sk!.geometry.some((g) => g.id === "n")).toBe(true);
+  });
+
   it("a dimension to a model vertex follows the model", () => {
     for (const w of ["100", "105", "130"]) {
       const [a, b] = both([box(w), { id: "sk", type: "sketch", params: {}, sketch: vertexSketch() }]);

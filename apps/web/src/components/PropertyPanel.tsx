@@ -339,7 +339,7 @@ export function PropertyPanel() {
             </div>
           )}
         </Show>
-        <Show when={def()!.refGroups?.length}>
+        <Show when={def()!.refGroups?.some((g) => paramShown(g, feature()!.params, def()!.params))}>
           <div class="field refs">
             {/* Several groups: a click on a group (title or box) makes it active; clicks in the view fill it. */}
             <For each={def()!.refGroups!.filter((g) => paramShown(g, feature()!.params, def()!.params))}>

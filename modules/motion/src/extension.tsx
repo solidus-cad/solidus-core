@@ -11,6 +11,7 @@ import { MotionRibbon } from "./ui/MotionRibbon.tsx";
 import { finishMotion, startMotion } from "./ui/session.ts";
 import { Timeline } from "./ui/Timeline.tsx";
 import { VideoDialog } from "./ui/VideoDialog.tsx";
+import { motionAiTools, safeRun } from "./ui/ai-tools.ts";
 
 /**
  * Solidus Motion module: motion studies on an assembly (tracks, keys, playback, collisions) and video export.
@@ -53,6 +54,9 @@ export default defineExtension({
     contribute("centerFooters", { id: "motion.timeline", when: () => activeKind() === "assembly" && !!ws.motion, component: Timeline });
     contribute("classes", { id: "motion.with-timeline", target: "center", name: "with-timeline", when: () => activeKind() === "assembly" && !!ws.motion });
     contribute("dialogs", { id: "motion.video", component: VideoDialog });
+
+    // Tools of the AI assistants (AI tab chat, MCP server): studies, tracks, simulation.
+    for (const tool of motionAiTools) contribute("aiTools", { id: tool.spec.name, spec: tool.spec, run: safeRun(tool) });
 
     // Back to the Assembly workbench: the displayed study is finished.
     registerContextCloser(finishMotion);

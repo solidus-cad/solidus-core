@@ -8,6 +8,7 @@ import {
   partDatumPlanes,
   planeFrame,
   sketchToWorld,
+  curveEnds,
   type Feature,
   type PartDocument,
   type Sketch3DData,
@@ -207,4 +208,120 @@ export function skeletonLines(doc: PartDocument, solved: Record<string, SketchSo
     }
   }
   return out;
+}
+
+type P3 = [number, number, number];
+
+/** Sketch of a skeleton part usable by an assembly pattern (positions or path). */
+export interface SkeletonSketch {
+  sketch: string;
+  label: string;
+  /** Isolated points (or circle centers when there is none). */
+  points: number;
+  /** Has at least one curve. */
+  curves: boolean;
+}
+
+/** Positions given by a sketch, in the part frame: isolated points (not on any curve), or else circle and arc centers. */
+export function skeletonPoints(doc: PartDocument, solved: Record<string, SketchSolveInfo>, sketchId: string): { points: P3[]; origin: P3 } | null {
+  const f = doc.features.find((x) => x.id === sketchId);
+  if (!f || f.suppressed) return null;
+  const s3 = sketch3DOf(doc, f);
+  if (s3) {
+    const used = new Set(s3.geometry.flatMap((g) => (g.type === "line" ? [g.p1, g.p2] : g.type === "spline" ? g.points : [])));
+    const points = s3.geometry.flatMap((g): P3[] => (g.type === "point" && !g.construction && !used.has(g.id) ? [[g.x, g.y, g.z]] : []));
+    return { points, origin: [0, 0, 0] };
+  }
+  const info = f.type === "sketch" ? solved[f.id] : undefined;
+  const frame = info ? frameOf(doc, f.id) : null;
+  if (!info || !frame) return null;
+  const geo = info.geometry;
+  const pts = pointMap(geo);
+  const used = new Set(geo.flatMap((g) => (g.type === "line" ? [g.p1, g.p2] : g.type === "arc" ? [g.c, g.start, g.end] : g.type === "circle" ? [g.c] : g.type === "bspline" ? g.poles : [])));
+  const world = (id: string): P3[] => {
+    const p = pts.get(id);
+    if (!p) return [];
+    const w = sketchToWorld(frame, p.x, p.y);
+    return [[w.x, w.y, w.z]];
+  };
+  let points = geo.flatMap((g) => (g.type === "point" && !g.construction && !g.external && !used.has(g.id) ? world(g.id) : []));
+  if (!points.length) {
+    const centers = [...new Set(geo.flatMap((g) => ((g.type === "circle" || g.type === "arc") && !g.construction && !g.external ? [g.c] : [])))];
+    points = centers.flatMap(world);
+  }
+  const o = frame.origin;
+  return { points, origin: [o.x, o.y, o.z] };
+}
+
+/**
+ * First chain of curves of a sketch (2D or 3D, construction excluded), sampled as a polyline in the part frame;
+ * `planeNormal` for a 2D sketch.
+ */
+export function skeletonPolyline(doc: PartDocument, solved: Record<string, SketchSolveInfo>, sketchId: string): { polyline: P3[]; closed: boolean; planeNormal?: P3 } | null {
+  const f = doc.features.find((x) => x.id === sketchId);
+  if (!f || f.suppressed) return null;
+  type Piece = { a: string | null; b: string | null; pts: P3[] };
+  const pieces: Piece[] = [];
+  let planeNormal: P3 | undefined;
+  const s3 = sketch3DOf(doc, f);
+  if (s3) {
+    const pts = new Map(s3.geometry.flatMap((g) => (g.type === "point" ? [[g.id, [g.x, g.y, g.z] as P3] as const] : [])));
+    for (const g of s3.geometry) {
+      if (g.construction) continue;
+      if (g.type === "line" && pts.has(g.p1) && pts.has(g.p2)) pieces.push({ a: g.p1, b: g.p2, pts: [pts.get(g.p1)!, pts.get(g.p2)!] });
+      else if (g.type === "spline") {
+        const through = g.points.flatMap((id) => (pts.has(id) ? [pts.get(id)!] : []));
+        if (through.length >= 2) pieces.push({ a: g.points[0]!, b: g.points[g.points.length - 1]!, pts: sampleSpline3(through) as P3[] });
+      }
+    }
+  } else {
+    const info = f.type === "sketch" ? solved[f.id] : undefined;
+    const frame = info ? frameOf(doc, f.id) : null;
+    if (!info || !frame) return null;
+    planeNormal = [frame.normal.x, frame.normal.y, frame.normal.z];
+    const pts = pointMap(info.geometry);
+    for (const g of info.geometry) {
+      if (g.type === "point" || g.construction || g.external) continue;
+      const ends = curveEnds(g);
+      const sampled = sampleCurve(g, pts, 96).map((p): P3 => {
+        const w = sketchToWorld(frame, p.x, p.y);
+        return [w.x, w.y, w.z];
+      });
+      if (sampled.length >= 2) pieces.push({ a: ends?.[0] ?? null, b: ends?.[1] ?? null, pts: sampled });
+    }
+  }
+  if (!pieces.length) return null;
+  // Chain from the first curve: pieces sharing an endpoint are appended at either end (reversed if needed).
+  const first = pieces.shift()!;
+  let chain = [...first.pts];
+  let head = first.a;
+  let tail = first.b;
+  for (let grew = true; grew && head !== null && tail !== null; ) {
+    grew = false;
+    for (let i = 0; i < pieces.length; i++) {
+      const q = pieces[i]!;
+      if (q.a === null || q.b === null) continue;
+      if (q.a === tail) [chain, tail] = [[...chain, ...q.pts.slice(1)], q.b];
+      else if (q.b === tail) [chain, tail] = [[...chain, ...[...q.pts].reverse().slice(1)], q.a];
+      else if (q.b === head) [chain, head] = [[...q.pts.slice(0, -1), ...chain], q.a];
+      else if (q.a === head) [chain, head] = [[...[...q.pts].reverse().slice(0, -1), ...chain], q.b];
+      else continue;
+      pieces.splice(i, 1);
+      grew = true;
+      break;
+    }
+    if (head === tail) break;
+  }
+  const closed = head === null || head === tail;
+  return { polyline: chain, closed, planeNormal };
+}
+
+/** Sketches (2D and 3D) of a skeleton part, with what they offer to the assembly patterns. */
+export function skeletonSketches(doc: PartDocument, solved: Record<string, SketchSolveInfo>): SkeletonSketch[] {
+  return doc.features.flatMap((f) => {
+    if (f.suppressed || (f.type !== "sketch" && f.type !== "sketch3d")) return [];
+    const pts = skeletonPoints(doc, solved, f.id);
+    const path = skeletonPolyline(doc, solved, f.id);
+    return [{ sketch: f.id, label: f.name, points: pts?.points.length ?? 0, curves: !!path }];
+  });
 }

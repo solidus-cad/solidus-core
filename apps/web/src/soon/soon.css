@@ -1,0 +1,95 @@
+/* Announced features: bubble and "I'm interested" button (soon/SoonBubble.tsx). */
+.soon-bubble {
+  position: fixed;
+  z-index: 300;
+  width: 300px;
+  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
+  font-size: 12px;
+}
+.soon-bubble p {
+  margin: 0;
+  line-height: 1.4;
+}
+.soon-interest {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.soon-vote {
+  padding: 5px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
+.soon-vote.done,
+.soon-vote:disabled {
+  background: none;
+  color: var(--accent);
+  cursor: default;
+  opacity: 1;
+}
+.soon-interest.compact .soon-vote {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+.soon-count,
+.soon-note {
+  opacity: 0.75;
+}
+.soon-error {
+  color: var(--danger, #c0392b);
+}
+.soon-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.soon-mail {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+}
+.soon-mail input {
+  flex: 1;
+  min-width: 0;
+}
+/* Announced tabs and tools stay greyed, but can be clicked (bubble). */
+.ribbon-tabs button.soon,
+.ribbon-btn.soon {
+  cursor: pointer;
+}
+/* Module tiles "Coming soon" (first-start wizard, File > Plugins): only the contents are greyed, not the button, and
+   the hidden checkbox (absolute, covering the tile) no longer catches the clicks meant for the button. No :has(),
+   so that it also holds in older webviews. */
+.module-tiles .module-tile.soon {
+  opacity: 1;
+}
+.module-tiles .module-tile.soon > :not(.soon-interest) {
+  opacity: 0.45;
+}
+.module-tiles .module-tile.soon input {
+  pointer-events: none;
+}
+.module-tiles .module-tile.soon .soon-interest {
+  position: relative;
+  z-index: 1;
+  margin-top: 4px;
+}

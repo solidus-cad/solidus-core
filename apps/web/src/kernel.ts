@@ -1,5 +1,6 @@
 import type {
   ContinuitySample,
+  KernelQuery,
   CurvatureKind,
   ExportFormat,
   FlatPattern,
@@ -97,6 +98,10 @@ class FallbackKernelClient implements KernelClient {
 
   continuity(doc: PartDocument, edge: string): Promise<ContinuitySample[]> {
     return this.target.then((k) => (k.continuity ? k.continuity(doc, edge) : Promise.reject(new Error("Analyse de continuité non disponible avec ce noyau"))));
+  }
+
+  query(doc: PartDocument, request: KernelQuery): Promise<unknown> {
+    return this.target.then((k) => (k.query ? k.query(doc, request) : Promise.reject(new Error("Analyse non disponible avec ce noyau"))));
   }
 
   forget(docId: string): void {

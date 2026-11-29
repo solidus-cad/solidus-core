@@ -16,6 +16,8 @@ const PASS_PX = 60;
 const inZone = (target: EventTarget | null): boolean => {
   const el = target as Element | null;
   if (!el?.closest?.(".viewport, .drawing-area")) return false;
+  // Preview cells of the split view: the commands would act on another document.
+  if (el.closest(".split-cell.preview")) return false;
   return !el.closest("button, input, select, textarea, .sk-ui, .s3-ui");
 };
 

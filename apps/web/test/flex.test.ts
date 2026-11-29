@@ -77,3 +77,53 @@ describe("subassemblies", () => {
     expect(r.failing).toEqual(["butee"]);
   });
 });
+
+describe("component patterns", () => {
+  /** Seed held 10 mm above a fixed base (distance between its bottom face and the top of the base); linear pattern along X. */
+  const withPattern = (): AssemblyDocument => ({
+    format: "cad.assembly",
+    formatVersion: 1,
+    id: "pat",
+    name: "Pattern",
+    groups: [],
+    components: [
+      { id: "B", name: "Base", partId: "pB", matrix: at(0), fixed: true },
+      { id: "S", name: "Vis", partId: "pS", matrix: at(0, 0, 3) },
+      { id: "p~S~1", name: "Vis (2)", partId: "pS", matrix: at(50, 0, 3), pattern: { id: "p", seed: "S", index: 1 } },
+    ],
+    mates: [
+      {
+        id: "d",
+        type: "distance",
+        value: "10",
+        a: { component: "B", kind: "plane", p: [0, 0, 0], d: [0, 0, 1] },
+        b: { component: "S", kind: "plane", p: [0, 0, 0], d: [0, 0, -1] },
+      },
+    ],
+    patterns: [{ id: "p", name: "L", kind: "linear", seeds: ["S"], ref: { kind: "base", name: "X" }, count: "2", spacing: "50" }],
+  });
+
+  it("the copies follow the solved seed", () => {
+    const r = solveAssembly(withPattern(), () => undefined);
+    const seed = r.updates.find((u) => u.id === "S")!.matrix;
+    const copy = r.updates.find((u) => u.id === "p~S~1")!.matrix;
+    expect(seed[14]).toBeCloseTo(10, 5);
+    expect(copy[12]).toBeCloseTo(seed[12]! + 50, 5);
+    expect(copy[14]).toBeCloseTo(10, 5);
+  });
+
+  it("a part constrained on a copy follows it (second pass)", () => {
+    const a = withPattern();
+    a.components.push({ id: "N", name: "Écrou", partId: "pN", matrix: at(0, 0, 40) });
+    // Nut: its bottom face 5 mm above the top face (z = 0 local) of the copy, centered on its axis.
+    a.mates.push(
+      { id: "n1", type: "distance", value: "5", a: { component: "p~S~1", kind: "plane", p: [0, 0, 0], d: [0, 0, 1] }, b: { component: "N", kind: "plane", p: [0, 0, 0], d: [0, 0, -1] } },
+      { id: "n2", type: "concentric", a: { component: "p~S~1", kind: "axis", p: [0, 0, 0], d: [0, 0, 1] }, b: { component: "N", kind: "axis", p: [0, 0, 0], d: [0, 0, 1] } },
+    );
+    const r = solveAssembly(a, () => undefined);
+    const nut = r.updates.find((u) => u.id === "N")!.matrix;
+    const copy = r.updates.find((u) => u.id === "p~S~1")!.matrix;
+    expect(nut[12]).toBeCloseTo(copy[12]!, 4);
+    expect(nut[14]).toBeCloseTo(copy[14]! + 5, 4);
+  });
+});

@@ -118,6 +118,10 @@ public:
   /// evenly spread along it. Throws std::runtime_error.
   std::vector<ContinuitySample> continuity(std::string_view docId, std::string_view edgeName) const;
 
+  /// Analysis request on the last recompute of the document (core/document/query.cpp), JSON in and out: feature
+  /// recognition on a STEP body. Throws std::runtime_error.
+  Json query(std::string_view docId, const Json& request) const;
+
   /// Sheet metal: flat pattern of the part (last recompute of the document). Throws if the part is not sheet metal.
   FlatPatternData flatPattern(std::string_view docId) const;
 
@@ -172,6 +176,9 @@ private:
     std::shared_ptr<const SheetState> sheet;
     /// Used by a feature (thickened surface…): outside the part as seen from outside, hidden by default.
     bool consumed = false;
+    /// Created by a STEP import (importStep), or split from such a body: feature recognition only accepts these
+    /// (see analysis/recognize.hpp).
+    bool step = false;
     bool solid() const { return body->kind == BodyKind::Solid; }
   };
   struct DocState {

@@ -36,6 +36,9 @@ function onRound(g: SkCircle | SkArc, p: Pt, pts: Map<string, Pt>): boolean {
   return norm(Math.atan2(p.y - c.y, p.x - c.x) - a0) <= span + 1e-9;
 }
 
+/** Distance under which two curves are considered tangent (relative to their size). */
+const tangencyTol = (size: number) => 1e-6 * Math.max(1, size);
+
 function circleOf(g: SkCircle | SkArc, pts: Map<string, Pt>): { c: Pt; r: number } {
   const c = pts.get(g.c)!;
   if (g.type === "circle") return { c, r: g.r };
@@ -76,10 +79,13 @@ function splineIntersections(sp: SkBSpline, other: SkCurve, pts: Map<string, Pt>
   }
   let f: (q: Pt) => number;
   let inside: (q: Pt) => boolean;
+  let size = 1;
   if (other.type === "line") {
     const a = pts.get(other.p1)!;
     const b = pts.get(other.p2)!;
-    f = (q) => (b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x);
+    const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    f = (q) => ((b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x)) / len;
+    size = len;
     inside = (q) => {
       const t = lineParam(a, b, q);
       return t >= -1e-9 && t <= 1 + 1e-9;
@@ -87,6 +93,7 @@ function splineIntersections(sp: SkBSpline, other: SkCurve, pts: Map<string, Pt>
   } else {
     const { c, r } = circleOf(other, pts);
     f = (q) => Math.hypot(q.x - c.x, q.y - c.y) - r;
+    size = r;
     inside = (q) => onRound(other, q, pts);
   }
   const values = ts.map((u) => f(evaluate(s, u)));
@@ -110,6 +117,26 @@ function splineIntersections(sp: SkBSpline, other: SkCurve, pts: Map<string, Pt>
     }
     const p = evaluate(s, (lo + hi) / 2);
     if (inside(p)) push(p);
+  }
+  // Tangency: the distance touches zero without changing sign (local minimum of |f| refined by golden section).
+  const tol = tangencyTol(size);
+  for (let i = 1; i + 1 < ts.length; i++) {
+    const [fa, fm, fb] = [values[i - 1]!, values[i]!, values[i + 1]!];
+    if (fa * fm <= 0 || fm * fb <= 0 || Math.abs(fm) > Math.abs(fa) || Math.abs(fm) > Math.abs(fb)) continue;
+    let lo = ts[i - 1]!;
+    let hi = ts[i + 1]!;
+    const g = (u: number) => Math.abs(f(evaluate(s, u)));
+    for (let k = 0; k < 80; k++) {
+      const m1 = lo + (hi - lo) * 0.382;
+      const m2 = lo + (hi - lo) * 0.618;
+      if (g(m1) < g(m2)) hi = m2;
+      else lo = m1;
+    }
+    const u = (lo + hi) / 2;
+    if (g(u) <= tol) {
+      const p = evaluate(s, u);
+      if (inside(p)) push(p);
+    }
   }
   return out;
 }
@@ -146,7 +173,16 @@ export function intersect(c1: SkGeometry, c2: SkGeometry, pts: Map<string, Pt>):
     const B = 2 * (fx * dx + fy * dy);
     const C = fx * fx + fy * fy - r * r;
     const disc = B * B - 4 * A * C;
-    if (disc < 0 || A < EPS) return [];
+    if (A < EPS) return [];
+    // Tangency (within computation precision: the solver leaves a tiny gap or overlap): a single point, the foot of
+    // the perpendicular from the centre.
+    const dist = Math.abs(dx * fy - dy * fx) / Math.sqrt(A);
+    if (Math.abs(dist - r) <= tangencyTol(r)) {
+      const t = -B / (2 * A);
+      const p = { x: a.x + t * dx, y: a.y + t * dy };
+      return t >= -EPS && t <= 1 + EPS && onRound(r2, p, pts) ? [p] : [];
+    }
+    if (disc < 0) return [];
     const sq = Math.sqrt(disc);
     return [(-B - sq) / (2 * A), (-B + sq) / (2 * A)]
       .filter((t, i, arr) => t >= -EPS && t <= 1 + EPS && (i === 0 || Math.abs(t - arr[0]!) > 1e-12))
@@ -159,7 +195,18 @@ export function intersect(c1: SkGeometry, c2: SkGeometry, pts: Map<string, Pt>):
   const k1 = circ(g1);
   const k2 = circ(g2);
   const d = Math.hypot(k2.c.x - k1.c.x, k2.c.y - k1.c.y);
-  if (d < EPS || d > k1.r + k2.r + EPS || d < Math.abs(k1.r - k2.r) - EPS) return [];
+  if (d < EPS) return [];
+  // Tangent circles (outside or inside): a single point on the line of centres.
+  const ttol = tangencyTol(k1.r + k2.r);
+  const ux = (k2.c.x - k1.c.x) / d;
+  const uy = (k2.c.y - k1.c.y) / d;
+  const tangentAt = (sign: number) => {
+    const p = { x: k1.c.x + sign * k1.r * ux, y: k1.c.y + sign * k1.r * uy };
+    return onRound(g1, p, pts) && onRound(g2, p, pts) ? [p] : [];
+  };
+  if (Math.abs(d - (k1.r + k2.r)) <= ttol) return tangentAt(1);
+  if (Math.abs(d - Math.abs(k1.r - k2.r)) <= ttol) return tangentAt(k1.r >= k2.r ? 1 : -1);
+  if (d > k1.r + k2.r || d < Math.abs(k1.r - k2.r)) return [];
   const a = (k1.r * k1.r - k2.r * k2.r + d * d) / (2 * d);
   const h = Math.sqrt(Math.max(k1.r * k1.r - a * a, 0));
   const mx = k1.c.x + (a * (k2.c.x - k1.c.x)) / d;
@@ -214,7 +261,10 @@ function trimRaw(sketch: SketchData, curveId: string, at: Pt, newId: NewId): Ske
   const pts = pointMap(s.geometry);
   const curve = s.geometry.find((g) => g.id === curveId);
   if (!curve || curve.type === "point") return null;
-  const others = s.geometry.filter((g) => g.id !== curveId && g.type !== "point" && !g.construction);
+  // A trimmed projected curve no longer follows its edge: the kernel would put its ends back on those of the whole
+  // edge at the next recompute, undoing the trim and opening the contour (the trim of a circle already drops it).
+  delete curve.projected;
+  const others =s.geometry.filter((g) => g.id !== curveId && g.type !== "point" && !g.construction);
   const hits: { p: Pt; with: string }[] = others.flatMap((o) => intersect(curve, o, pts).map((p) => ({ p, with: o.id })));
   const tol = coincidenceTol(pts);
   const newPoint = (p: Pt, onCurve: string): string => {
@@ -428,6 +478,8 @@ export function filletCorner(sketch: SketchData, pointId: string, radius: number
     [lines[1]!, t2],
   ] as const) {
     const g = s.geometry.find((x) => x.id === l.id) as SkLine;
+    // Shortened: a projected line would be stretched back to its whole edge by the kernel (see trimRaw).
+    delete g.projected;
     if (g.p1 === pointId) g.p1 = t;
     else g.p2 = t;
   }

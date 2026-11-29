@@ -57,6 +57,10 @@ Liberation Sans 1.07.4, Regular and Bold (apps/web/src/assets/fonts, sketch text
   Use     : separate font files, read at run time; texts designed with them are not covered by the GPL.
   "LIBERATION" is a trademark of Red Hat, Inc.
 
+OpenDyslexic 0.910.12, Regular and Bold, Latin (apps/web/src/assets/fonts, Easy reading theme)
+  License : SIL Open Font License 1.1 (LICENSES/OFL-1.1-OpenDyslexic.txt), Reserved Font Name "OpenDyslexic"
+  Source  : https://github.com/antijingoist/opendyslexic, WOFF2 files of the @fontsource/opendyslexic 5.3.0 package (unmodified)
+
 
 4. Desktop application (Tauri)
 ------------------------------

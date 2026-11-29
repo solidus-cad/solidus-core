@@ -44,6 +44,8 @@ export interface NativeKernel {
   surfaceAnalysis(docId: string, kind: string): Float32Array;
   /** Continuity along an edge (topological name) of the document. */
   continuity(docId: string, edge: string): ContinuitySample[];
+  /** Analysis request (Engine::query): JSON strings in and out. */
+  query(docId: string, request: string): string;
   /** Interferences between occurrences of already recomputed documents. */
   interferences(parts: NativePlaced[]): Interference[];
   /** Views of a scene of already recomputed documents. */

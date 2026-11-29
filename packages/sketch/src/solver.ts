@@ -82,7 +82,9 @@ export class SketchSolver {
       if (g.type === "point") fixed.add(g.id);
       else if (g.type === "line") fixed.add(g.p1).add(g.p2);
       else if (g.type === "circle") fixed.add(g.c);
-      else if (g.type === "arc") fixed.add(g.c).add(g.start).add(g.end);
+      // Arc: centre and start fixed, the end is held on its radius (below); fixing the three points would give the
+      // arc rules 4 equations for 3 unknowns (radius, angles), reported as redundant.
+      else if (g.type === "arc") fixed.add(g.c).add(g.start);
       else if (g.type === "bspline") for (const p of g.poles) fixed.add(p);
     }
     const dimensionErrors: Record<string, string> = {};
@@ -100,6 +102,16 @@ export class SketchSolver {
       return g?.type === "point" ? g : point(id);
     };
     const kind = (id: string) => (id === SKETCH_AXIS_H || id === SKETCH_AXIS_V ? "line" : byId.get(id)?.type);
+    const heldOn = (point: string, curve: string) => sketch.constraints.some((k) => k.type === "pointOnCurve" && k.point === point && k.curve === curve);
+    /** Point where two curves touch: shared end, or end of one held on the other. */
+    const contactPoint = (a: string, b: string): string | undefined => {
+      const ga = byId.get(a);
+      const gb = byId.get(b);
+      if (!ga || !gb || ga.type === "point" || gb.type === "point") return undefined;
+      const ea: string[] = curveEnds(ga) ?? [];
+      const eb: string[] = curveEnds(gb) ?? [];
+      return ea.find((q) => eb.includes(q)) ?? ea.find((q) => heldOn(q, b)) ?? eb.find((q) => heldOn(q, a));
+    };
 
     // Geometry: points first (the others reference them), then curves.
     for (const g of sketch.geometry) {
@@ -129,6 +141,12 @@ export class SketchSolver {
           end_id: g.end,
         } as Prim);
         prims.push({ id: `${g.id}:rules`, type: "arc_rules", a_id: g.id } as Prim);
+        if (g.projected && !fixed.has(g.end)) {
+          // Projected arc: its end stays on the line from the centre through its stored position (the arc does not move).
+          const ref = `${g.id}:endref`;
+          prims.push({ id: ref, type: "point", x: e.x, y: e.y, fixed: true } as Prim);
+          prims.push({ id: `${g.id}:endline`, type: "point_on_line_ppp", p_id: g.end, lp1_id: g.c, lp2_id: ref } as Prim);
+        }
       }
     }
     // Splines: their poles are points of the sketch. The spline itself is only needed by "point on curve".
@@ -183,7 +201,16 @@ export class SketchSolver {
           const [a, b] = kind(c.a) === "line" ? [c.a, c.b] : kind(c.b) === "line" ? [c.b, c.a] : [c.a, c.b];
           const ka = kind(a);
           const kb = kind(b);
-          if (ka === "line" && kb === "circle") prims.push({ ...p, type: "tangent_lc", l_id: a, c_id: b } as Prim);
+          // Curves touching at a known point (shared end, or end held on the other curve, e.g. after a trim): tangency
+          // written at that point. The edge tangency plus the contact would be reported as redundant.
+          const at = ka !== "bspline" && kb !== "bspline" ? contactPoint(a, b) : undefined;
+          const ga = byId.get(a);
+          const gb = byId.get(b);
+          if (at && ga?.type === "line" && (gb?.type === "circle" || gb?.type === "arc"))
+            prims.push({ ...p, type: "perpendicular_pppp", l1p1_id: ga.p1, l1p2_id: ga.p2, l2p1_id: gb.c, l2p2_id: at } as Prim);
+          else if (at && (ga?.type === "circle" || ga?.type === "arc") && (gb?.type === "circle" || gb?.type === "arc"))
+            prims.push({ ...p, type: "point_on_line_ppp", p_id: at, lp1_id: ga.c, lp2_id: gb.c } as Prim);
+          else if (ka === "line" && kb === "circle") prims.push({ ...p, type: "tangent_lc", l_id: a, c_id: b } as Prim);
           else if (ka === "line" && kb === "arc") prims.push({ ...p, type: "tangent_la", l_id: a, a_id: b } as Prim);
           else if (ka === "circle" && kb === "circle") prims.push({ ...p, type: "tangent_cc", c1_id: a, c2_id: b } as Prim);
           else if (ka === "circle" && kb === "arc") prims.push({ ...p, type: "tangent_ca", c_id: a, a_id: b } as Prim);

@@ -204,6 +204,8 @@ void handle(cad::Engine& engine, const Json& req) {
       out.push_back(std::move(o));
     }
     writeFrame({{"type", "result"}, {"value", out}});
+  } else if (kind == "query") {
+    writeFrame({{"type", "result"}, {"value", engine.query(req.at("docId").get<std::string>(), req.at("request"))}});
   } else if (kind == "resolveName") {
     writeFrame({{"type", "result"}, {"value", engine.resolveName(req.at("name").get<std::string>(), req.at("docId").get<std::string>())}});
   } else if (kind == "forget") {

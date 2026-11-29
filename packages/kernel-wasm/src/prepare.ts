@@ -107,7 +107,12 @@ export interface PreparedFeature {
   /** Imported file (importStep). */
   imported?: ImportedBody;
   /** Deferred preparation: completed by the client at construction time (`edges`: projected edges to resolve). */
-  deferred?: { edges?: { id: string; ref: GeomRef }[] };
+  /**
+   * `inputs`: fingerprint of what the completion depends on besides the body (sketch geometry, constraints,
+   * plane): the kernel ignores it, but it enters the cache key, otherwise an edited sketch with projected edges
+   * would be taken from the cache with its previous geometry.
+   */
+  deferred?: { edges?: { id: string; ref: GeomRef }[]; inputs?: string };
   /** Error detected before the kernel: the feature is reported in error without being built. */
   error?: string;
   /** Target body (multi-body). */
@@ -453,6 +458,8 @@ function applyEdges(geometry: SkGeometry[], frame: Frame, edges: ProjectedEdge[]
 interface PendingSketch {
   /** References to resolve by the kernel: sketch element → designated edge. */
   refs: { id: string; ref: GeomRef }[];
+  /** What the resolution depends on besides the projected edges (cache key of the kernel). */
+  inputs: string;
   complete(edges: ProjectedEdge[]): SketchOutcome;
 }
 
@@ -495,6 +502,7 @@ export class SketchPreparer {
       return {
         pending: {
           refs: projected.map((g) => ({ id: g.id, ref: g.projected as GeomRef })),
+          inputs: JSON.stringify([sketch, frameJson(frame), input]),
           complete: (edges) => this.solveMemo(scopeKey, sketch, frame, applyEdges(input, frame, edges), scope),
         },
       };
@@ -654,7 +662,7 @@ export function prepareDocument(doc: PartDocument, sketches: SketchPreparer, opt
         const s = sketches.prepare(f, scope, scopeKey, (id) => datums.get(id)?.frame, solved);
         if ("pending" in s) {
           // Projected edges of the body: the kernel resolves them on the current body, then calls `complete` back.
-          out.deferred = { edges: s.pending.refs };
+          out.deferred = { edges: s.pending.refs, inputs: s.pending.inputs };
           const key = `${docId}/${f.id}`;
           const last = sketches.lastDeferred.get(key);
           if (last) {

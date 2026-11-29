@@ -129,6 +129,17 @@ public:
     throwJs(error);
   }
 
+  /// Analysis request (Engine::query): JSON in and out.
+  std::string query(const std::string& docId, const std::string& request) {
+    std::string error;
+    try {
+      return engine_.query(docId, cad::Json::parse(request)).dump();
+    } catch (...) {
+      error = cad::describeCurrentException();
+    }
+    throwJs(error);
+  }
+
   /// Continuity along the edge `edge` (topological name): [{ p, g0, g1, g2 }] (ContinuitySample of @solidus-cad/sdk).
   val continuity(const std::string& docId, const std::string& edge) {
     std::string error;
@@ -277,6 +288,7 @@ EMSCRIPTEN_BINDINGS(cad_kernel) {
       .function("surfaceAnalysis", &Kernel::surfaceAnalysis)
       .function("memory", &Kernel::memory)
       .function("continuity", &Kernel::continuity)
+      .function("query", &Kernel::query)
       .function("interferences", &Kernel::interferences)
       .function("projectScene", &Kernel::projectScene)
       .function("forget", &Kernel::forget)

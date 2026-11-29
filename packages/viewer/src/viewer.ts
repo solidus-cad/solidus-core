@@ -13,9 +13,10 @@ import { AssemblyLayer, type AsmItem } from "./assembly-layer.ts";
 import { GhostLayer, type GhostFace, type GhostItem } from "./ghost-layer.ts";
 import { inLamp, isExcluded, LAMP_SIDES, lampPlanes, SectionCaps, sectionPlane, type SectionSettings } from "./section.ts";
 import { circleAt, circlePoints, snapAt, type CirclePick, type SnapPoint, type SnapTarget } from "./snap.ts";
-import { edgePoints, mateEntityAt, type MatePick } from "./mate-pick.ts";
+import { edgePoints, mateEntityAt, type MatePick, type MatePickOptions } from "./mate-pick.ts";
 import { buildAnalysis, disposeObject, moveParticles, type AnalysisOverlay } from "./analysis-layer.ts";
 import { analysisMaterial, applyValues, type ShadingAnalysis } from "./shading-analysis.ts";
+import { renderMeshes, type RenderSnapshot, type RenderSource } from "./render-snapshot.ts";
 
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
@@ -54,6 +55,9 @@ export interface FacePick {
   /** Identifier provided by the kernel. */
   id: number;
 }
+
+/** Viewers alive (split view: several at once). */
+let liveViewers = 0;
 
 export interface ViewerEvents {
   hover?(face: FacePick | null): void;
@@ -176,7 +180,7 @@ export class Viewer {
   private datumPick: { role: DatumRole; onPick: (ref: DatumRef) => void } | null = null;
   private datumMarks: THREE.Object3D | null = null;
   /** Assembly constraint in progress: pickable elements, hovered element and elements already chosen. */
-  private matePick: { accept: (key: string, kind: MateRefKind) => boolean; onPick: (p: MatePick) => void } | null = null;
+  private matePick: { accept: (key: string, kind: MateRefKind) => boolean; onPick: (p: MatePick) => void; opts?: MatePickOptions } | null = null;
   private mateHover: { pick: MatePick; obj: THREE.Object3D } | null = null;
   private mateMarks: MatePick[] = [];
   private mateMarkObj: THREE.Object3D | null = null;
@@ -234,6 +238,7 @@ export class Viewer {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.autoClear = false;
     container.appendChild(this.renderer.domElement);
+    liveViewers++;
 
     this.camera.up.set(0, 0, 1);
     this.camera.position.set(200, -200, 200);
@@ -252,6 +257,7 @@ export class Viewer {
     // Left drag = pan (a click without moving stays a selection), middle = rotate.
     this.controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.PAN };
     this.controls.addEventListener("change", () => this.requestRender());
+    freeRotation(this.controls, this.camera);
 
     this.viewCube = new ViewCube((dir, up) => this.animateTo(dir, up));
     this.assembly = new AssemblyLayer(this.scene, this.camera, this.renderer.domElement, this.controls, () => this.requestRender(), (k, m, final) =>
@@ -542,8 +548,8 @@ export class Viewer {
    * Picking of the elements of an assembly constraint (vertex, edge, face): only those accepted by `accept`
    * are highlighted on hover and pickable. null: exits the mode.
    */
-  setMatePicking(accept: ((key: string, kind: MateRefKind) => boolean) | null, onPick?: (p: MatePick) => void): void {
-    this.matePick = accept && onPick ? { accept, onPick } : null;
+  setMatePicking(accept: ((key: string, kind: MateRefKind) => boolean) | null, onPick?: (p: MatePick) => void, opts?: MatePickOptions): void {
+    this.matePick = accept && onPick ? { accept, onPick, ...(opts ? { opts } : {}) } : null;
     this.setMateHover(null);
     this.assembly.setHover(null);
   }
@@ -634,7 +640,7 @@ export class Viewer {
     if (!c || !this.matePick) return null;
     const targets = c.targets.filter((t): t is SnapTarget & { key: string } => t.key !== null);
     const hit = c.hit && c.hit.key !== null ? { key: c.hit.key, point: c.hit.point, triangle: c.hit.triangle } : null;
-    return mateEntityAt(targets, this.camera, c.width, c.height, c.sx, c.sy, this.raycaster.ray, hit, c.slack, this.matePick.accept);
+    return mateEntityAt(targets, this.camera, c.width, c.height, c.sx, c.sy, this.raycaster.ray, hit, c.slack, this.matePick.accept, this.matePick.opts);
   }
 
   /** Structures and FEM workbenches: replaces the display of the analysis (null: nothing). */
@@ -909,6 +915,34 @@ export class Viewer {
   setAssemblyMatrices(matrices: Record<string, number[]>): void {
     this.sectionDirty = true;
     this.assembly.setMatrices(matrices);
+  }
+
+  /**
+   * Visible bodies of the part or of the assembly, with plain materials, and the current view: input of an offline
+   * renderer (path tracing). The caller owns the result (`disposeRenderSnapshot`).
+   */
+  renderSnapshot(): RenderSnapshot {
+    const sources: RenderSource[] = [];
+    if (this.assembly.active) sources.push(...this.assembly.renderSources());
+    else if (this.mesh && this.bodyVisible) {
+      this.mesh.updateMatrixWorld(true);
+      const material = this.finish?.material ?? this.material;
+      sources.push({ geometry: this.mesh.geometry, payload: this.payload, matrixWorld: this.mesh.matrixWorld.clone(), material, finish: this.finish?.kind ?? null, colors: this.faceColors });
+    }
+    const objects = new THREE.Group();
+    for (const s of sources) objects.add(...renderMeshes(s));
+    const bounds = new THREE.Box3();
+    for (const o of objects.children) {
+      const mesh = o as THREE.Mesh;
+      mesh.geometry.computeBoundingBox();
+      bounds.union(mesh.geometry.boundingBox!.clone().applyMatrix4(mesh.matrixWorld));
+    }
+    const { width, height } = this.size();
+    return {
+      objects,
+      bounds,
+      view: { position: this.camera.position.clone(), target: this.controls.target.clone(), up: this.camera.up.clone(), height: height / this.camera.zoom, aspect: width / height },
+    };
   }
 
   /** Current view state (orthographic camera: the zoom is part of the framing). */
@@ -1214,7 +1248,8 @@ export class Viewer {
     this.material.dispose();
     this.flatMaterial.dispose();
     this.finish?.material.dispose();
-    disposeFinishTextures();
+    // Patterns shared by all the viewers (split view): released with the last one.
+    if (--liveViewers === 0) disposeFinishTextures();
     this.envMap?.dispose();
     this.controls.dispose();
     this.viewCube.dispose();
@@ -1257,6 +1292,15 @@ export class Viewer {
     this.renderer.render(this.scene, this.camera);
     this.lastRender = { calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles };
     if (withViewCube) this.viewCube.render(this.renderer, this.camera, width, height);
+  }
+
+  /**
+   * Copies the current view (with the view cube) into a 2D canvas, for screen recording: the view is rendered
+   * again right before, the WebGL buffer being cleared once displayed.
+   */
+  drawTo(ctx: CanvasRenderingContext2D): void {
+    if (!this.capture) this.renderFrame();
+    ctx.drawImage(this.renderer.domElement, 0, 0, ctx.canvas.width, ctx.canvas.height);
   }
 
   /**
@@ -1314,6 +1358,7 @@ export class Viewer {
     this.assembly.setSolo(section ? (k) => isExcluded(section, k) : null);
     set(this.root, on);
     set(this.assembly.root, on);
+    for (const g of this.analysisLayers.values()) if (g.userData.section) set(g, on);
     if (this.sectionDirty) {
       this.sectionDirty = false;
       if (!this.section || (this.section.lamp && !lamp)) {
@@ -1985,4 +2030,32 @@ export class Viewer {
     const g = this.payload?.faceGroups;
     this.events.select?.(this.selected.map((index) => ({ index, id: g ? g[index * 3 + 2]! : 0 })));
   };
+}
+
+/**
+ * Free rotation (no stop at the poles): OrbitControls keeps the camera on a sphere around the "up" axis fixed at
+ * construction and clamps the polar angle to [0, π], so the view gets stuck when passing over or under the part,
+ * and rotates around the wrong axis after a view-cube view whose up is not Z. Here a horizontal drag turns around
+ * the screen's vertical axis and a vertical drag around its horizontal axis; camera.up follows the rotation.
+ * OrbitControls still handles pan and zoom (its update() then keeps the position, up to its 1e-6 pole margin).
+ */
+function freeRotation(controls: OrbitControls, camera: THREE.Camera): void {
+  const offset = new THREE.Vector3();
+  const axis = new THREE.Vector3();
+  const q = new THREE.Quaternion();
+  const turn = (angle: number, about: "up" | "right"): void => {
+    if (!angle) return;
+    offset.copy(camera.position).sub(controls.target);
+    if (about === "up") axis.copy(camera.up);
+    else axis.crossVectors(camera.up, offset).normalize(); // = camera right (up × back)
+    if (axis.lengthSq() < 1e-12) return;
+    q.setFromAxisAngle(axis.normalize(), -angle);
+    offset.applyQuaternion(q);
+    camera.up.applyQuaternion(q).normalize();
+    camera.position.copy(controls.target).add(offset);
+    camera.lookAt(controls.target);
+  };
+  const c = controls as unknown as { _rotateLeft(a: number): void; _rotateUp(a: number): void };
+  c._rotateLeft = (a) => turn(a, "up");
+  c._rotateUp = (a) => turn(a, "right");
 }

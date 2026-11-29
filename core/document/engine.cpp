@@ -329,6 +329,7 @@ RecomputeOutput Engine::recompute(const Json& input, const Resolver& resolver) {
         // The active body is the last solid created or modified: a surface does not become the default target.
         if (target < 0 || body->created) {
           bodies.push_back({f.id, ptr, body->sheet});
+          bodies.back().step = f.type == "importStep";
           if (body->kind == BodyKind::Solid) active = f.id;
         } else {
           bodies[target].body = ptr;
@@ -338,13 +339,16 @@ RecomputeOutput Engine::recompute(const Json& input, const Resolver& resolver) {
       } else if (const BodyChanges* c = std::get_if<BodyChanges>(result.get())) {
         if (target < 0 && (c->target || c->removeTarget)) throw FeatureError("Aucun corps");
         const std::string targetId = target >= 0 ? bodies[target].id : std::string();
+        const bool fromStep = target >= 0 && bodies[target].step;
         if (c->target) {
           bodies[target].body = std::shared_ptr<const Body>(result, &*c->target);
           if (c->target->tool) tools[f.id] = c->target->tool;
         }
         if (!c->created.empty() && c->created.front().tool) tools[f.id] = c->created.front().tool;
-        for (size_t k = 0; k < c->created.size(); k++)
+        for (size_t k = 0; k < c->created.size(); k++) {
           bodies.push_back({k == 0 ? f.id : f.id + "#" + std::to_string(k + 1), std::shared_ptr<const Body>(result, &c->created[k]), nullptr});
+          bodies.back().step = fromStep;
+        }
         std::erase_if(bodies, [&](const BodyEntry& b) {
           return (c->removeTarget && b.id == targetId) || std::find(c->removed.begin(), c->removed.end(), b.id) != c->removed.end();
         });

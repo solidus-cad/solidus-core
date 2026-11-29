@@ -275,7 +275,8 @@ function Bodies() {
 }
 
 function Parameters() {
-  const [open, setOpen] = createSignal(true);
+  // Folded by default: the tree comes first.
+  const [open, setOpen] = createSignal(false);
   const values = () => parameterScope();
   // Parameters driven by the active configuration of the family.
   const driven = () => {

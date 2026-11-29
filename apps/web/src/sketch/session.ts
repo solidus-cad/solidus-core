@@ -42,7 +42,7 @@ import { textContours, type TextStyle } from "./text.ts";
  * history specific to the sketch. The changes are applied to the feature being edited.
  */
 
-export type Tool = "select" | "line" | "rect" | "rectCenter" | "circle" | "arc" | "spline" | "point" | "dimension" | "constraint" | "trim" | "fillet" | "project" | "text";
+export type Tool = "select" | "line" | "rect" | "rectCenter" | "circle" | "arc" | "spline" | "point" | "dimension" | "constraint" | "trim" | "fillet" | "project" | "text" | "mirror";
 
 /** Point designated by the user: existing point (id) or new position. */
 export interface PickPoint {
@@ -94,6 +94,9 @@ interface Session {
   constraintCmd: ConstraintCommand | null;
   /** Construction mode: the drawing tools create construction geometry. */
   construction: boolean;
+  /** Mirror tool: axis line (sketch line, sketch axis or external line) and step being picked. */
+  mirrorAxis: string | null;
+  mirrorStep: "items" | "axis";
 }
 
 export const [session, setSession] = createStore<Session>({
@@ -118,6 +121,8 @@ export const [session, setSession] = createStore<Session>({
   dimKind: null,
   constraintCmd: null,
   construction: false,
+  mirrorAxis: null,
+  mirrorStep: "items",
 });
 
 let solver: SketchSolver | null = null;
@@ -134,7 +139,8 @@ const clone = <T>(v: T): T => JSON.parse(JSON.stringify(unwrap(v))) as T;
 export function startSession(): void {
   past.length = future.length = 0;
   setSession({
-    tool: state.editing?.isNew ? "line" : "select",
+    // New sketch: line, or point when it is drawn for a hole (hole centres).
+    tool: state.editing?.isNew ? (state.sketchFor?.type === "hole" ? "point" : "line") : "select",
     selection: [],
     hover: null,
     pending: null,
@@ -210,7 +216,7 @@ export function sketchRedo(): void {
 }
 
 export function setTool(tool: Tool, dimKind: DimensionTool = null, constraintCmd: ConstraintCommand | null = null): void {
-  setSession({ tool, pending: null, message: "", dimKind, constraintCmd });
+  setSession({ tool, pending: null, message: "", dimKind, constraintCmd, mirrorAxis: null });
   pruneNow();
 }
 
@@ -435,15 +441,16 @@ export function deleteSelection(): void {
 }
 
 /**
- * Construction button: turns the construction mode off when it is on; otherwise switches the selected
- * curves (select tool), or turns the mode on (kept from one drawing tool to the next).
+ * Construction button. With curves selected: all of them become construction geometry, or, when they all already are,
+ * all of them become normal geometry again (a mixed selection is first put entirely in construction). Without a
+ * selection: turns the construction mode on or off (kept from one drawing tool to the next).
  */
 export function toggleConstruction(): void {
-  if (session.construction) return setSession("construction", false);
-  const ids = session.tool === "select" ? session.selection.filter((id) => ["line", "circle", "arc", "bspline"].includes(kindOf(id) ?? "")) : [];
-  if (ids.length === 0) return setSession("construction", true);
+  const ids = session.selection.filter((id) => ["line", "circle", "arc", "bspline"].includes(kindOf(id) ?? "") && !geo(id)?.external);
+  if (ids.length === 0) return setSession("construction", !session.construction);
+  const target = ids.some((id) => !geo(id)?.construction);
   sketchOp((s) => {
-    for (const g of s.geometry) if (ids.includes(g.id)) g.construction = !g.construction;
+    for (const g of s.geometry) if (ids.includes(g.id)) g.construction = target;
   });
 }
 
@@ -644,6 +651,8 @@ export function addDimension(type: DimensionKind, a: string, b?: string): void {
       if (x) x.driving = false;
     }, { recompute: false });
     solveNow();
+    // The recompute of sketchOp was made with the over-constraining dimension: the part follows the driven one.
+    recompute();
     message(t("sk.e.overDim"));
   } else {
     setSession("editingDim", d.id);
@@ -711,61 +720,110 @@ export function moveDimensionLabel(id: string, offset: { x: number; y: number })
 
 // --- Sketch symmetry---------------------------------------------------------------------------
 
-/** Symmetric copy of the selected elements about the last selected line. */
+const MIRRORABLE = ["line", "circle", "arc", "bspline", "point"];
+
+/** Element that the mirror tool can copy (own geometry of the sketch, not an axis or the origin). */
+export function mirrorable(id: string): boolean {
+  const g = geo(id);
+  return !!g && !g.external && MIRRORABLE.includes(g.type);
+}
+
+/** Straight line usable as a mirror axis: sketch line (external included) or sketch axis. */
+export function isMirrorAxis(id: string): boolean {
+  return kindOf(id) === "line";
+}
+
+/**
+ * Mirror tool (Tools › Mirror): the elements already selected are the ones copied; the axis is then picked in the view
+ * (the elements can still be completed by clicking or with a selection rectangle), with a preview.
+ */
 export function mirrorSelection(): void {
-  const sel = [...session.selection];
-  const axis = [...sel].reverse().find((id) => kindOf(id) === "line");
-  const items = sel.filter((id) => id !== axis && ["line", "circle", "arc", "point"].includes(kindOf(id) ?? ""));
-  if (!axis || items.length === 0) return message(t("sk.e.mirror"));
-  const sk = editingSketch()!;
-  const axisLine = axis === SKETCH_AXIS_H ? { p1: SKETCH_ORIGIN, p2: "O:H" } : axis === SKETCH_AXIS_V ? { p1: SKETCH_ORIGIN, p2: "O:V" } : (geo(axis) as { p1: string; p2: string });
-  const ref = (id: string) => (id === "O:H" ? { x: 1, y: 0 } : id === "O:V" ? { x: 0, y: 1 } : pointPos(id)!);
-  const a = ref(axisLine.p1);
-  const b = ref(axisLine.p2);
+  const items = session.selection.filter(mirrorable);
+  setTool("mirror");
+  setSession({ selection: items, mirrorAxis: null, mirrorStep: items.length ? "axis" : "items" });
+}
+
+/** Axis picked by the mirror tool (a straight line). */
+export function setMirrorAxis(id: string | null): void {
+  if (id && !isMirrorAxis(id)) return message(t("sk.e.mirrorAxis"));
+  // The axis is not copied: removed from the elements if it was selected.
+  setSession({ mirrorAxis: id, message: "", selection: session.selection.filter((x) => x !== id), ...(id ? { mirrorStep: "items" as const } : {}) });
+  pruneNow();
+}
+
+/** Ends of the mirror axis (sketch coordinates), or null. */
+export function mirrorAxisLine(id: string | null = session.mirrorAxis): { a: { x: number; y: number }; b: { x: number; y: number } } | null {
+  if (!id) return null;
+  if (id === SKETCH_AXIS_H) return { a: { x: 0, y: 0 }, b: { x: 1, y: 0 } };
+  if (id === SKETCH_AXIS_V) return { a: { x: 0, y: 0 }, b: { x: 0, y: 1 } };
+  const g = geo(id);
+  if (g?.type !== "line") return null;
+  const a = pointPos(g.p1);
+  const b = pointPos(g.p2);
+  return a && b && Math.hypot(b.x - a.x, b.y - a.y) > 1e-9 ? { a, b } : null;
+}
+
+/** Reflection about the line (a, b). */
+export function reflectAbout(line: { a: { x: number; y: number }; b: { x: number; y: number } }): (p: { x: number; y: number }) => { x: number; y: number } {
+  const { a, b } = line;
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const len2 = dx * dx + dy * dy;
-  const reflect = (p: { x: number; y: number }) => {
+  return (p) => {
     const t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2;
-    const fx = a.x + t * dx;
-    const fy = a.y + t * dy;
-    return { x: 2 * fx - p.x, y: 2 * fy - p.y };
+    return { x: 2 * (a.x + t * dx) - p.x, y: 2 * (a.y + t * dy) - p.y };
+  };
+}
+
+/** Applies the mirror tool: symmetric copies of the selected elements, tied to the originals by symmetry constraints. */
+export function applyMirror(): void {
+  const axis = session.mirrorAxis;
+  const items = session.selection.filter((id) => id !== axis && mirrorable(id));
+  const line = mirrorAxisLine(axis);
+  if (!axis || !line || items.length === 0) return message(t("sk.e.mirror"));
+  const reflect = reflectAbout(line);
+  const sk = editingSketch()!;
+  const source = unwrap(sk).geometry;
+  const pos = (id: string) => (id === SKETCH_ORIGIN ? { x: 0, y: 0 } : (source.find((g) => g.id === id) as { x: number; y: number }));
+  const onAxis = (id: string) => {
+    const p = pos(id);
+    const q = reflect(p);
+    return Math.hypot(q.x - p.x, q.y - p.y) < 2e-6;
   };
   sketchOp((s) => {
     const map = new Map<string, string>();
-    const onAxis = (id: string) => {
-      const p = ref(id);
-      const t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2;
-      return Math.hypot(a.x + t * dx - p.x, a.y + t * dy - p.y) < 1e-6;
-    };
     const mirrorPoint = (id: string): string => {
-      if (id === SKETCH_ORIGIN && onAxis(id)) return id;
       const done = map.get(id);
       if (done) return done;
       if (onAxis(id)) return id; // a point on the axis is its own mirror image
       const nid = newId();
-      const q = reflect(ref(id));
-      s.geometry.push({ id: nid, type: "point", x: q.x, y: q.y });
+      const q = reflect(pos(id));
+      const src = source.find((g) => g.id === id);
+      s.geometry.push({ id: nid, type: "point", x: q.x, y: q.y, ...(src?.construction ? { construction: true } : {}) });
       s.constraints.push({ id: newId(), type: "symmetric", a: id, b: nid, axis });
       map.set(id, nid);
       return nid;
     };
-    const source = unwrap(sk).geometry;
     for (const id of items) {
       const g = source.find((x) => x.id === id);
       if (!g) continue;
+      const construction = g.construction;
       if (g.type === "point") mirrorPoint(g.id);
-      else if (g.type === "line") s.geometry.push({ id: newId(), type: "line", p1: mirrorPoint(g.p1), p2: mirrorPoint(g.p2), construction: g.construction });
+      else if (g.type === "line") s.geometry.push({ id: newId(), type: "line", p1: mirrorPoint(g.p1), p2: mirrorPoint(g.p2), construction });
       else if (g.type === "circle") {
         const nid = newId();
-        s.geometry.push({ id: nid, type: "circle", c: mirrorPoint(g.c), r: g.r, construction: g.construction });
+        s.geometry.push({ id: nid, type: "circle", c: mirrorPoint(g.c), r: g.r, construction });
         s.constraints.push({ id: newId(), type: "equal", a: g.id, b: nid });
       } else if (g.type === "arc") {
         // Symmetry reverses the direction of travel: start and end are swapped.
-        s.geometry.push({ id: newId(), type: "arc", c: mirrorPoint(g.c), start: mirrorPoint(g.end), end: mirrorPoint(g.start), construction: g.construction });
+        s.geometry.push({ id: newId(), type: "arc", c: mirrorPoint(g.c), start: mirrorPoint(g.end), end: mirrorPoint(g.start), construction });
+      } else if (g.type === "bspline") {
+        const copy = JSON.parse(JSON.stringify(g)) as typeof g;
+        s.geometry.push({ ...copy, id: newId(), poles: copy.poles.map(mirrorPoint) });
       }
     }
   });
+  setTool("select");
   setSession("selection", []);
 }
 
@@ -1060,7 +1118,7 @@ function pruneExternals(s: SketchData, keep: Iterable<string>): void {
 function pruneNow(): void {
   const sk = editingSketch();
   if (!sk?.geometry.some((g) => g.external)) return;
-  const keep = [...session.selection, ...(session.pending?.tool === "dimension" ? [session.pending.first] : [])];
+  const keep = [...session.selection, ...(session.pending?.tool === "dimension" ? [session.pending.first] : []), ...(session.mirrorAxis ? [session.mirrorAxis] : [])];
   const before = sk.geometry.length;
   updateSketch((s) => pruneExternals(s, keep), { recompute: false });
   if (editingSketch()!.geometry.length !== before) solveNow();

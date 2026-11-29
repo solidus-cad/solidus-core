@@ -4,16 +4,23 @@
 // Naming: face F of copy k is "<id>/copy<k>(F)" (k >= 1; the original keeps its names).
 #include "part/features.hpp"
 
+#include <BRepAdaptor_CompCurve.hxx>
+#include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
+#include <Bnd_Box.hxx>
+#include <GCPnts_AbscissaPoint.hxx>
 #include <TopExp.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <gp_Ax1.hxx>
 #include <gp_Ax2.hxx>
+#include <gp_Quaternion.hxx>
 #include <gp_Trsf.hxx>
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 #include <optional>
+#include <sstream>
 
 namespace cad {
 namespace {
@@ -58,6 +65,23 @@ int count(const BuildContext& ctx, std::string_view key) {
   const int n = static_cast<int>(std::floor(ctx.num(key) + 0.5));
   if (n < 1 || n > 500) throw FeatureError("Le nombre d'occurrences doit être compris entre 1 et 500");
   return n;
+}
+
+/// Centre of the bounding box of the repeated tool (or of the whole body).
+gp_Pnt sourceCentre(const BuildContext& ctx) {
+  Bnd_Box box;
+  BRepBndLib::Add(source(ctx)->shape, box);
+  if (box.IsVoid()) throw FeatureError("Fonction à répéter vide");
+  double x0, y0, z0, x1, y1, z1;
+  box.Get(x0, y0, z0, x1, y1, z1);
+  return gp_Pnt((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+}
+
+std::string mm(double v) {
+  std::ostringstream o;
+  o.precision(4);
+  o << v;
+  return o.str();
 }
 
 gp_XYZ xyz(const Json& j) { return gp_XYZ(j.at(0).get<double>(), j.at(1).get<double>(), j.at(2).get<double>()); }
@@ -110,6 +134,103 @@ FeatureOutput buildCircularPattern(const BuildContext& ctx) {
   for (int k = 1; k < n; k++) {
     gp_Trsf t;
     t.SetRotation(gp_Ax1(gp::Origin(), ax), step * k);
+    copies.push_back(t);
+  }
+  return repeat(ctx, copies);
+}
+
+/// Copies at each isolated point of a sketch, by translation from a reference point: centre of the feature projected
+/// onto the sketch plane, first point of the sketch or origin of the sketch. A point at the reference is skipped
+/// (the original is already there).
+FeatureOutput buildSketchPattern(const BuildContext& ctx) {
+  const SketchProfile& s = ctx.sketch("sketch");
+  if (s.isolated.empty()) throw FeatureError("Placez des points isolés dans l'esquisse pour positionner les copies");
+  if (s.isolated.size() > 500) throw FeatureError("Le nombre d'occurrences doit être compris entre 1 et 500");
+  const std::string ref = ctx.str("reference");
+  gp_Pnt base;
+  if (ref == "first") base = s.toWorld(s.isolated.front().p);
+  else if (ref == "origin") base = s.frame.Location();
+  else {
+    // Centre of the feature, brought back into the sketch plane: copies stay at the height of the original.
+    const gp_Pnt c = sourceCentre(ctx);
+    const gp_Vec n(s.frame.Direction());
+    base = c.Translated(n * -gp_Vec(s.frame.Location(), c).Dot(n));
+  }
+  std::vector<gp_Trsf> copies;
+  for (const SketchProfile::Point& pt : s.isolated) {
+    const gp_Pnt p = s.toWorld(pt.p);
+    if (p.Distance(base) < 1e-6) continue;
+    gp_Trsf t;
+    t.SetTranslation(gp_Vec(base, p));
+    copies.push_back(t);
+  }
+  if (copies.empty()) throw FeatureError("Aucun point de l'esquisse ne diffère de la position d'origine");
+  return repeat(ctx, copies);
+}
+
+/// Copies spread along the first chain of a sketch (2D or 3D): evenly over its length, or at a given pitch from
+/// its start (or its end). The original is at the start of the curve; each copy is translated by the move of the
+/// point of the curve, and turned like its tangent if the orientation follows the curve.
+FeatureOutput buildCurvePattern(const BuildContext& ctx) {
+  const SketchProfile& path = ctx.sketch("path");
+  if (path.wires.empty()) throw FeatureError("L'esquisse ne contient aucune courbe à suivre");
+  const BRepAdaptor_CompCurve c(path.wires.front());
+  const double len = GCPnts_AbscissaPoint::Length(c);
+  if (len < 1e-6) throw FeatureError("Courbe de longueur nulle");
+  const int n = count(ctx, "count");
+  if (n < 2) throw FeatureError("La répétition doit contenir au moins deux occurrences");
+  const double u0 = c.FirstParameter();
+  const double u1 = c.LastParameter();
+  const bool closed = c.Value(u0).Distance(c.Value(u1)) < 1e-6;
+  double step;
+  if (ctx.str("spacingMode") == "pitch") {
+    step = ctx.positive("spacing");
+    if (step * (n - 1) > len + 1e-6)
+      throw FeatureError("Les copies dépassent la courbe : " + std::to_string(n) + " occurrences au pas de " + mm(step) +
+                         " mm demandent " + mm(step * (n - 1)) + " mm, la courbe en mesure " + mm(len));
+  } else {
+    // Closed curve: the last copy would land on the original, the turn is shared out in n.
+    step = closed ? len / n : len / (n - 1);
+  }
+  const bool reverse = ctx.str("reverse") == "yes";
+  const bool follow = ctx.str("orientation") == "tangent";
+  auto at = [&](double s, gp_Pnt& p, gp_Vec& t) {
+    s = std::clamp(s, 0.0, len);
+    const double from = reverse ? len - s : s;
+    double u = from <= 0 ? u0 : (from >= len ? u1 : u0);
+    if (from > 0 && from < len) {
+      GCPnts_AbscissaPoint ap(c, from, u0);
+      if (!ap.IsDone()) throw FeatureError("Position sur la courbe introuvable");
+      u = ap.Parameter();
+    }
+    c.D1(u, p, t);
+    if (reverse) t.Reverse();
+  };
+  gp_Pnt p0;
+  gp_Vec t0;
+  at(0, p0, t0);
+  std::vector<gp_Trsf> copies;
+  for (int k = 1; k < n; k++) {
+    gp_Pnt pk;
+    gp_Vec tk;
+    at(k * step, pk, tk);
+    gp_Trsf t;
+    if (follow && t0.Magnitude() > 1e-9 && tk.Magnitude() > 1e-9) {
+      gp_Trsf rot;
+      if (path.space) {
+        rot.SetRotation(gp_Quaternion(t0, tk));
+      } else {
+        // Plane curve: turn about the sketch normal (also for a half turn, where the shortest rotation is undefined).
+        const gp_Dir nz = path.frame.Direction();
+        rot.SetRotation(gp_Ax1(gp::Origin(), nz), t0.AngleWithRef(tk, gp_Vec(nz)));
+      }
+      gp_Trsf toOrigin, toPoint;
+      toOrigin.SetTranslation(gp_Vec(p0.XYZ()).Reversed());
+      toPoint.SetTranslation(gp_Vec(pk.XYZ()));
+      t = toPoint * rot * toOrigin;
+    } else {
+      t.SetTranslation(gp_Vec(p0, pk));
+    }
     copies.push_back(t);
   }
   return repeat(ctx, copies);

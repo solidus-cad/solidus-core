@@ -1,5 +1,6 @@
 import type {
   ContinuitySample,
+  KernelQuery,
   CurvatureKind,
   FlatPattern,
   ExportFormat,
@@ -97,6 +98,10 @@ export class WasmKernelClient implements KernelClient {
 
   continuity(doc: PartDocument, edge: string): Promise<ContinuitySample[]> {
     return this.request({ kind: "continuity", doc: JSON.parse(JSON.stringify(doc)) as PartDocument, edge }) as Promise<ContinuitySample[]>;
+  }
+
+  query(doc: PartDocument, request: KernelQuery): Promise<unknown> {
+    return this.request({ kind: "query", doc: JSON.parse(JSON.stringify(doc)) as PartDocument, request });
   }
 
   forget(docId: string): void {

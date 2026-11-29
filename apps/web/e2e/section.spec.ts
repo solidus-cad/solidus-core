@@ -88,7 +88,7 @@ test("section view: part, then assembly with a non-sectioned part", async ({ pag
 
   // The section is specific to each document: the part is not sectioned.
   await page.getByRole("tab", { name: "Documents", exact: true }).click();
-  await page.locator(".doc-entry", { hasText: "Pièce1" }).click();
+  await page.locator(".doc-list li", { hasText: "Pièce1" }).getByRole("button", { name: "Ouvrir", exact: true }).click();
   await expect(panel).toHaveCount(0);
   expect(errors).toEqual([]);
 });

@@ -70,30 +70,32 @@ export function AppearanceDialog() {
               </For>
             </div>
           </div>
-          <div class="field">
-            <span>{t("appearance.accent")}</span>
-            <div class="accent-swatches">
-              <For each={ACCENTS()}>
-                {(a) => (
-                  <button
-                    type="button"
-                    class="accent-swatch"
-                    classList={{ active: accent() === a.id && !accentLocked(a.id), locked: accentLocked(a.id) }}
-                    style={{ background: theme() === "dark" ? a.dark : a.light }}
-                    title={accentLabel(a) + (accentLocked(a.id) ? ` — ${themeProvider()?.accentLockHint?.() ?? ""}` : "")}
-                    aria-label={accentLabel(a)}
-                    aria-pressed={accent() === a.id}
-                    aria-disabled={accentLocked(a.id) ? "true" : undefined}
-                    onClick={() => (accentLocked(a.id) ? offerPremium() : setAccent(a.id))}
-                  >
-                    <Show when={accentLocked(a.id)}>
-                      <span class="lock" innerHTML={LOCK_ICON} />
-                    </Show>
-                  </button>
-                )}
-              </For>
+          <Show when={!skinOf(themeChoice())?.ownAccent}>
+            <div class="field">
+              <span>{t("appearance.accent")}</span>
+              <div class="accent-swatches">
+                <For each={ACCENTS()}>
+                  {(a) => (
+                    <button
+                      type="button"
+                      class="accent-swatch"
+                      classList={{ active: accent() === a.id && !accentLocked(a.id), locked: accentLocked(a.id) }}
+                      style={{ background: theme() === "dark" ? a.dark : a.light }}
+                      title={accentLabel(a) + (accentLocked(a.id) ? ` — ${themeProvider()?.accentLockHint?.() ?? ""}` : "")}
+                      aria-label={accentLabel(a)}
+                      aria-pressed={accent() === a.id}
+                      aria-disabled={accentLocked(a.id) ? "true" : undefined}
+                      onClick={() => (accentLocked(a.id) ? offerPremium() : setAccent(a.id))}
+                    >
+                      <Show when={accentLocked(a.id)}>
+                        <span class="lock" innerHTML={LOCK_ICON} />
+                      </Show>
+                    </button>
+                  )}
+                </For>
+              </div>
             </div>
-          </div>
+          </Show>
           <For each={contributions("appearanceFields")}>{(f) => <Dynamic component={f.component} />}</For>
           <div class="dialog-actions">
             <button type="button" class="btn primary" onClick={close} autofocus>

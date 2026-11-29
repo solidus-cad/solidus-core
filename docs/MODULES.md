@@ -46,6 +46,8 @@ export default defineExtension({
 | Left panel (replaces the tree while `when()` is true) | `contribute("leftPanels", { id, when, component })` |
 | Banner above the assembly tree | `contribute("assemblyBanners", …)` |
 | 3D toolbar button / 3D floating panel | `contribute("viewportTools" \| "viewportOverlays", …)` |
+| Button or indicator in the status bar (bottom) | `contribute("statusItems", { id, order, component })` |
+| User documentation (docs/user, for a help assistant) | `userDocs()` (`@app/help/docs.ts`) |
 | Dialog window | `contribute("dialogs", { id, component })` |
 | Footer of the central area (timeline), extra column to the right of the view, exclusive right panel | `contribute("centerFooters" | "stages" | "rightPanels", { id, when, component })` |
 | CSS class of the workspace / of the central area | `contribute("classes", { id, target, name, when })` |

@@ -21,7 +21,10 @@ const HISTORY = [
   { id: "common.redo", icon: '<path d="m15 14 5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/>' },
 ];
 
-const enabled = (id: string) => commandById.get(id)!.enabled?.() ?? true;
+const enabled = (id: string) => {
+  const c = commandById.get(id);
+  return !!c && (c.enabled?.() ?? true);
+};
 
 /** Menu entry of a command; `short`: submenu label ("STEP" under "Export as"). */
 function CommandButton(props: { id: string; run: (id: string) => void; short?: boolean }) {
@@ -128,12 +131,16 @@ export function MenuBar(props: { searchRef: (el: HTMLInputElement) => void }) {
                             </span>
                           </button>
                           <ul class="menu-popup submenu">
-                            <For each={entry.items}>
-                              {(id) => (
-                                <li>
-                                  <CommandButton id={id} run={run} short />
-                                </li>
-                              )}
+                            <For each={entry.items.filter((id) => id === "-" || commandById.get(id))}>
+                              {(id) =>
+                                id === "-" ? (
+                                  <li class="sep" />
+                                ) : (
+                                  <li>
+                                    <CommandButton id={id} run={run} short />
+                                  </li>
+                                )
+                              }
                             </For>
                           </ul>
                         </li>
@@ -145,9 +152,6 @@ export function MenuBar(props: { searchRef: (el: HTMLInputElement) => void }) {
             </div>
           )}
         </For>
-        <div class="menu">
-          <button onClick={() => { setOpen(null); runCommand("settings.plugins"); }}>{t("cmd.pluginsMenu")}</button>
-        </div>
       </nav>
       <div class="history-btns">
         <button
