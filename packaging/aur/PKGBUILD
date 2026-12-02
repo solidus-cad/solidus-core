@@ -1,0 +1,25 @@
+# Maintainer: Copo Software <solidus at solidus-cad dot org>
+# Repackages the .deb of the full version published on GitHub (v<version>-full).
+pkgname=solidus-bin
+pkgver=2026.2.1
+pkgrel=1
+pkgdesc="Parametric 3D CAD for mechanical design (OpenCascade): parts, sheet metal, assemblies, drawings, motion"
+arch=('x86_64')
+url="https://solidus-cad.com"
+license=('LicenseRef-Solidus-EULA' 'AGPL-3.0-only')
+depends=('webkit2gtk-4.1' 'gtk3' 'glib2' 'cairo' 'gdk-pixbuf2' 'libsoup3' 'gstreamer' 'dbus' 'hicolor-icon-theme' 'libgcc' 'libstdc++' 'glibc')
+provides=('solidus')
+conflicts=('solidus')
+options=('!strip' '!debug')
+source=("Solidus_${pkgver}_amd64.deb::https://github.com/solidus-cad/solidus-core/releases/download/v${pkgver}-full/Solidus_${pkgver}_amd64.deb")
+sha256sums=('ea6e55ceb89fe4373769593bffa5409fdc8c808b4d60efde7367361ad02d7ee7')
+
+package() {
+  bsdtar -xf data.tar.gz -C "$pkgdir"
+  # Updates come from pacman: the built-in updater of the application stays off.
+  install -Dm644 /dev/stdin "$pkgdir/usr/share/solidus/package-manager" <<< "aur"
+  install -dm755 "$pkgdir/usr/share/licenses/$pkgname"
+  for f in LICENSE CLUF.txt THIRD_PARTY_LICENSES THIRD_PARTY_OFFICIAL.txt; do
+    ln -s "/usr/share/doc/solidus/$f" "$pkgdir/usr/share/licenses/$pkgname/$f"
+  done
+}

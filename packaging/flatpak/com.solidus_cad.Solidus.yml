@@ -1,0 +1,40 @@
+# Flathub manifest: repackages the .deb of the full version published on GitHub (v<version>-full).
+# Test: flatpak-builder --user --install --force-clean build com.solidus_cad.Solidus.yml
+# The application identifier (com.solidus-cad.solidus) differs from the Flatpak ID: Tauri does not allow "_".
+id: com.solidus_cad.Solidus
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: cad-desktop
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # CAD documents reference other files (parts of an assembly, drawings): access to the home folder.
+  - --filesystem=home
+modules:
+  - name: solidus
+    buildsystem: simple
+    sources:
+      - type: file
+        dest-filename: solidus.deb
+        url: https://github.com/solidus-cad/solidus-core/releases/download/v2026.2.1-full/Solidus_2026.2.1_amd64.deb
+        sha256: ea6e55ceb89fe4373769593bffa5409fdc8c808b4d60efde7367361ad02d7ee7
+        only-arches: [x86_64]
+      - type: file
+        path: com.solidus_cad.Solidus.metainfo.xml
+    build-commands:
+      - ar -x solidus.deb && tar -xf data.tar.gz
+      - install -Dm755 -t /app/bin usr/bin/cad-desktop usr/bin/cad-kernel
+      - mkdir -p /app/lib && cp -a usr/lib/Solidus /app/lib/Solidus
+      - install -Dm644 usr/share/applications/Solidus.desktop /app/share/applications/${FLATPAK_ID}.desktop
+      - desktop-file-edit --set-icon=${FLATPAK_ID} --remove-key=Categories --set-key=Categories --set-value='Graphics;Engineering;3DGraphics;' /app/share/applications/${FLATPAK_ID}.desktop
+      - install -Dm644 usr/share/icons/hicolor/32x32/apps/cad-desktop.png /app/share/icons/hicolor/32x32/apps/${FLATPAK_ID}.png
+      - install -Dm644 usr/share/icons/hicolor/128x128/apps/cad-desktop.png /app/share/icons/hicolor/128x128/apps/${FLATPAK_ID}.png
+      - install -Dm644 usr/share/icons/hicolor/256x256@2/apps/cad-desktop.png /app/share/icons/hicolor/256x256/apps/${FLATPAK_ID}.png
+      - sed 's|<icon name="cad-desktop"/>|<icon name="'${FLATPAK_ID}'"/>|' usr/share/mime/packages/solidus.xml > ${FLATPAK_ID}.xml
+      - install -Dm644 -t /app/share/mime/packages ${FLATPAK_ID}.xml
+      - install -Dm644 -t /app/share/metainfo ${FLATPAK_ID}.metainfo.xml
+      - install -Dm644 -t /app/share/licenses/${FLATPAK_ID} usr/share/doc/solidus/*

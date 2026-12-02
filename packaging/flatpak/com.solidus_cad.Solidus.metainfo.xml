@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.solidus_cad.Solidus</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-proprietary=https://solidus-cad.com/cluf.html</project_license>
+  <name>Solidus</name>
+  <summary>Parametric 3D CAD for mechanical design</summary>
+  <developer id="com.solidus_cad">
+    <name>Copo Software</name>
+  </developer>
+  <description>
+    <p>
+      Solidus is a parametric 3D CAD application for mechanical design, built on the OpenCascade kernel.
+      Its open core is published under the AGPL; this package is the full version, free for non-commercial use.
+    </p>
+    <ul>
+      <li>Constrained sketches, extrusions, revolutions, sweeps, holes, fillets, chamfers, shells, patterns</li>
+      <li>Sheet metal with flat patterns</li>
+      <li>Assemblies with mates, degrees of freedom and a library of standard parts</li>
+      <li>Motion studies: drive mates over time, detect collisions, record videos</li>
+      <li>2D drawings with dimensions, tolerances and bills of materials</li>
+      <li>STEP, IGES, STL, 3MF and DXF exchange</li>
+      <li>Connects to AI assistants such as Claude through MCP</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">com.solidus_cad.Solidus.desktop</launchable>
+  <icon type="stock">com.solidus_cad.Solidus</icon>
+  <url type="homepage">https://solidus-cad.com</url>
+  <url type="bugtracker">https://github.com/solidus-cad/solidus-core/issues</url>
+  <url type="vcs-browser">https://github.com/solidus-cad/solidus-core</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Motion study of an excavator arm</caption>
+      <image>https://raw.githubusercontent.com/solidus-cad/solidus-core/main/docs/media/excavator-arm-motion.jpg</image>
+    </screenshot>
+  </screenshots>
+  <categories>
+    <category>Graphics</category>
+    <category>Engineering</category>
+  </categories>
+  <keywords>
+    <keyword>CAD</keyword>
+    <keyword>3D</keyword>
+    <keyword>parametric</keyword>
+    <keyword>mechanical</keyword>
+    <keyword>STEP</keyword>
+    <keyword>OpenCascade</keyword>
+  </keywords>
+  <provides>
+    <binary>cad-desktop</binary>
+    <mediatype>application/x-solidus-part</mediatype>
+    <mediatype>application/x-solidus-assembly</mediatype>
+    <mediatype>application/x-solidus-drawing</mediatype>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <requires>
+    <display_length compare="ge">1024</display_length>
+  </requires>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="2026.2.1" date="2026-12-02">
+      <description>
+        <p>Extrusion up to a face, patterns on points and along a curve, associative assembly patterns, split 3D view,
+          snapping to other features in sketches, FreeCAD exchange, comments tab, screen recording, accessibility themes.</p>
+      </description>
+    </release>
+  </releases>
+</component>
