@@ -1,0 +1,33 @@
+# Builds the Snap of the full version (packaging/snap/snapcraft.yaml, from the .deb of the GitHub release) and, when
+# asked, publishes it to the Snap Store. Publishing needs the SNAPCRAFT_STORE_CREDENTIALS secret
+# (`snapcraft export-login --snaps=solidus --acls=package_access,package_push,package_update,package_release -`).
+name: Snap
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Snap Store channel to release to (empty: build only)"
+        required: false
+        default: ""
+permissions:
+  contents: read
+jobs:
+  snap:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: snapcore/action-build@v1
+        id: build
+        with:
+          path: packaging/snap
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snap
+          path: ${{ steps.build.outputs.snap }}
+      - if: ${{ inputs.release != '' }}
+        uses: snapcore/action-publish@v1
+        env:
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+        with:
+          snap: ${{ steps.build.outputs.snap }}
+          release: ${{ inputs.release }}
