@@ -4,9 +4,10 @@
 
 use tauri::{AppHandle, Manager};
 
-/// Former identifiers, most recent first: `fr.coposoftware.cad` (first 2026.1.6 build), `fr.industriapp.cad` (up to
-/// 2026.1.5). The first one found is moved; an older one left beside it stays as it is.
-const FORMER_IDENTIFIERS: [&str; 2] = ["fr.coposoftware.cad", "fr.industriapp.cad"];
+/// Former identifiers, most recent first: `fr.coposoftware.solidus` (2026.1.6 to the first 2026.2.1 builds),
+/// `fr.coposoftware.cad` (first 2026.1.6 build), `fr.industriapp.cad` (up to 2026.1.5). The first one found is moved;
+/// an older one left beside it stays as it is.
+const FORMER_IDENTIFIERS: [&str; 3] = ["fr.coposoftware.solidus", "fr.coposoftware.cad", "fr.industriapp.cad"];
 
 pub fn former_identifier(app: &AppHandle) {
     let current = app.config().identifier.clone();

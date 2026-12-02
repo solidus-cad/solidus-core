@@ -63,6 +63,25 @@ pub struct Updates {
     pub check_on_startup: bool,
 }
 
+/// Package manager that installed the application and updates it (Flatpak, Snap, or a distribution package that ships
+/// `/usr/share/solidus/package-manager`, e.g. AUR): the built-in updater then stays off.
+#[cfg_attr(not(feature = "official"), allow(dead_code))]
+pub fn package_manager() -> Option<String> {
+    if std::env::var_os("FLATPAK_ID").is_some() {
+        return Some("flatpak".into());
+    }
+    if std::env::var_os("SNAP").is_some() {
+        return Some("snap".into());
+    }
+    if cfg!(target_os = "linux") {
+        if let Ok(text) = std::fs::read_to_string("/usr/share/solidus/package-manager") {
+            let name = text.lines().next().unwrap_or_default().trim();
+            return Some(if name.is_empty() { "package".into() } else { name.into() });
+        }
+    }
+    None
+}
+
 #[cfg(feature = "official")]
 impl Default for Updates {
     fn default() -> Self {
@@ -110,7 +129,12 @@ impl Config {
         #[cfg(feature = "official")]
         {
             v["library"] = json!({ "url": self.library.url, "id": self.library.id, "retries": self.library.retries, "authUrl": self.library.auth_url });
-            v["updates"] = json!({ "enabled": self.updates.enabled, "checkOnStartup": self.updates.check_on_startup });
+            let managed_by = package_manager();
+            v["updates"] = json!({
+                "enabled": self.updates.enabled && managed_by.is_none(),
+                "checkOnStartup": self.updates.check_on_startup,
+                "managedBy": managed_by,
+            });
         }
         v
     }
