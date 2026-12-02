@@ -30,6 +30,18 @@
   <url type="vcs-browser">https://github.com/solidus-cad/solidus-core</url>
   <screenshots>
     <screenshot type="default">
+      <caption>Part design: a flange with holes, pattern, fillet and chamfer</caption>
+      <image>https://raw.githubusercontent.com/solidus-cad/solidus-core/main/packaging/flatpak/screenshots/1-part.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Assembly with mates and degrees of freedom</caption>
+      <image>https://raw.githubusercontent.com/solidus-cad/solidus-core/main/packaging/flatpak/screenshots/2-assembly.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Sheet metal enclosure with flanges, closed corners and vents</caption>
+      <image>https://raw.githubusercontent.com/solidus-cad/solidus-core/main/packaging/flatpak/screenshots/3-sheet-metal.png</image>
+    </screenshot>
+    <screenshot>
       <caption>Motion study of an excavator arm</caption>
       <image>https://raw.githubusercontent.com/solidus-cad/solidus-core/main/docs/media/excavator-arm-motion.jpg</image>
     </screenshot>
