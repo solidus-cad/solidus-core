@@ -4,6 +4,7 @@ name: solidus
 base: core24
 version: '2026.2.1'
 title: Solidus
+icon: solidus.png
 summary: Parametric 3D CAD for mechanical design
 description: |
   Solidus is a parametric 3D CAD application for mechanical design, built on the OpenCascade kernel.
