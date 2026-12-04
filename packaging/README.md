@@ -8,7 +8,7 @@ by the PKGBUILD, see apps/desktop/src-tauri/src/config.rs).
 |---|---|---|
 | Flathub | `flatpak/com.solidus_cad.Solidus.yml`, `flatpak/com.solidus_cad.Solidus.metainfo.xml` | `com.solidus_cad.Solidus` |
 | AUR | `aur/PKGBUILD`, `aur/.SRCINFO` | `solidus-bin` |
-| Snap Store | `snap/snapcraft.yaml` | `solidus` |
+| Snap Store | `snap/snapcraft.yaml` | `solidus-cad` (the name `solidus` belongs to another account) |
 
 The Flatpak ID differs from the application identifier (`com.solidus-cad.solidus`): Tauri does not allow `_`, and Flathub
 replaces the `-` of the domain with `_`. Inside the sandbox, data lives in `~/.var/app/com.solidus_cad.Solidus/`.
@@ -39,6 +39,6 @@ Test: `makepkg -si` on Arch (or in an `archlinux` container), `namcap PKGBUILD`.
 
 ## Snap Store
 
-1. Account on https://snapcraft.io, then `snapcraft login` and `snapcraft register solidus`.
+1. Account on https://snapcraft.io, then `snapcraft login` and `snapcraft register solidus-cad` (done on 2026-12-04).
 2. Build: `cd packaging/snap && snapcraft pack` (LXD or Multipass), test with `sudo snap install --dangerous solidus_*.snap`.
-3. `snapcraft upload --release=stable solidus_<version>_amd64.snap`
+3. `snapcraft upload --release=stable solidus-cad_<version>_amd64.snap`

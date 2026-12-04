@@ -1,6 +1,6 @@
 # Snap Store: repackages the .deb of the full version published on GitHub (v<version>-full).
 # Build: snapcraft pack (LXD or Multipass), then: sudo snap install --dangerous solidus_*.snap
-name: solidus
+name: solidus-cad
 base: core24
 version: '2026.2.1'
 title: Solidus
@@ -27,7 +27,7 @@ platforms:
   amd64:
 
 apps:
-  solidus:
+  solidus-cad:
     command: usr/bin/cad-desktop
     desktop: usr/share/applications/solidus.desktop
     extensions: [gnome]
@@ -38,7 +38,7 @@ apps:
       - opengl
 
 parts:
-  solidus:
+  solidus-cad:
     plugin: dump
     source: https://github.com/solidus-cad/solidus-core/releases/download/v2026.2.1-full/Solidus_2026.2.1_amd64.deb
     source-type: deb

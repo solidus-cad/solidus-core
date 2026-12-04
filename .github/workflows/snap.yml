@@ -1,6 +1,6 @@
 # Builds the Snap (on each change of the recipe, or by hand) of the full version (packaging/snap/snapcraft.yaml, from the .deb of the GitHub release) and, when
 # asked, publishes it to the Snap Store. Publishing needs the SNAPCRAFT_STORE_CREDENTIALS secret
-# (`snapcraft export-login --snaps=solidus --acls=package_access,package_push,package_update,package_release -`).
+# (`snapcraft export-login --snaps=solidus-cad --acls=package_access,package_push,package_update,package_release -`).
 name: Snap
 on:
   push:
