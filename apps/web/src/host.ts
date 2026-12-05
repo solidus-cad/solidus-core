@@ -153,6 +153,8 @@ export interface AiToolSpec {
   name: string;
   description: string;
   input_schema: { type: "object"; properties: Record<string, unknown>; required?: string[] };
+  /** MCP annotations (title, read-only, destructive, idempotent, external world): sent to MCP clients only. */
+  annotations?: { title?: string; readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean; openWorldHint?: boolean };
 }
 
 /** Result of an AI tool: text (often JSON) and images (base64). */

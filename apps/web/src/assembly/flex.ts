@@ -67,6 +67,8 @@ export interface Leaf {
   name: string;
   hidden: boolean;
   skeleton: boolean;
+  /** Occurrence color (that of the outermost colored occurrence on the path); absent: the part's. */
+  color?: string;
 }
 
 /**
@@ -75,7 +77,7 @@ export interface Leaf {
  */
 export function leavesOf(c: AssemblyComponent, getAsm: (id: string) => AssemblyDocument | undefined, world: Mat = c.matrix, prefix = "", depth = 0): Leaf[] {
   const key = prefix ? `${prefix}/${c.id}` : c.id;
-  if (!c.assemblyId) return [{ key, partId: c.partId, matrix: world, name: c.name, hidden: !!c.hidden, skeleton: !!c.skeleton }];
+  if (!c.assemblyId) return [{ key, partId: c.partId, matrix: world, name: c.name, hidden: !!c.hidden, skeleton: !!c.skeleton, ...(c.color ? { color: c.color } : {}) }];
   const sub = getAsm(c.assemblyId);
   if (!sub || depth > 16) return [];
   return sub.components.flatMap((child) =>
@@ -83,6 +85,7 @@ export function leavesOf(c: AssemblyComponent, getAsm: (id: string) => AssemblyD
       ...l,
       name: `${c.name} / ${l.name}`,
       hidden: l.hidden || !!c.hidden,
+      ...(c.color ? { color: c.color } : {}),
     })),
   );
 }

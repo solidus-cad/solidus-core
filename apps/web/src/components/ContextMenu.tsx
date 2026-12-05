@@ -7,8 +7,18 @@ export interface MenuItem {
   label: string;
   run: () => void;
   danger?: boolean;
+  /** Icon (SVG markup): the entry is shown as an icon button in the row at the top of the menu. */
+  icon?: string;
+  /** Tooltip of the icon button (describes the action; defaults to the label). */
+  title?: string;
   /** Colour choices shown after the label (clicking the label runs `run`). */
   swatches?: { color: string; title: string; active?: boolean; run: () => void }[];
+  /** Swatches on their own line under the label (long label, many colours). */
+  swatchesBelow?: boolean;
+  /** Separator line above the entry. */
+  separator?: boolean;
+  /** Title line at the top of the menu (not clickable, `run` unused). */
+  header?: boolean;
 }
 
 const [menu, setMenu] = createSignal<{ x: number; y: number; items: MenuItem[] } | null>(null);
@@ -47,9 +57,29 @@ export function ContextMenu() {
           }
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <For each={m().items}>
+          <For each={m().items.filter((i) => i.header)}>{(item) => <li class="menu-header">{item.label}</li>}</For>
+          <Show when={m().items.some((i) => i.icon)}>
+            <li class="menu-icons">
+              <For each={m().items.filter((i) => i.icon)}>
+                {(item) => (
+                  <button
+                    class="menu-icon"
+                    classList={{ danger: !!item.danger }}
+                    title={item.title ?? item.label}
+                    aria-label={item.label}
+                    innerHTML={item.icon}
+                    onClick={() => {
+                      setMenu(null);
+                      item.run();
+                    }}
+                  />
+                )}
+              </For>
+            </li>
+          </Show>
+          <For each={m().items.filter((i) => !i.icon && !i.header)}>
             {(item) => (
-              <li classList={{ "has-swatches": !!item.swatches }}>
+              <li classList={{ "has-swatches": !!item.swatches, "swatches-below": !!item.swatchesBelow, "menu-sep": !!item.separator }}>
                 <button
                   classList={{ danger: !!item.danger }}
                   onClick={() => {

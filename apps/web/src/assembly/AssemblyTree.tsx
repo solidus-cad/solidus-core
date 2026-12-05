@@ -44,6 +44,7 @@ import {
   newPart,
   openParts,
   pickComponent,
+  armLocate,
   redesignMate,
   renameAssembly,
   renameGroup,
@@ -308,8 +309,15 @@ export function AssemblyTree() {
       onClick={(e) => pickComponent(p.c.id, e.ctrlKey || e.metaKey || e.shiftKey)}
       onDblClick={() => editPartInContext(p.c.id)}
       onContextMenu={(e) => menu(e, p.c)}
-      onMouseEnter={() => hoverOccurrences([p.c.id])}
-      onMouseLeave={() => hoverOccurrences([])}
+      onMouseEnter={() => {
+        hoverOccurrences([p.c.id]);
+        armLocate(p.c.id);
+      }}
+      onMouseLeave={() => {
+        hoverOccurrences([]);
+        armLocate(null);
+      }}
+      onPointerDown={() => armLocate(null)}
     >
       <Show when={hasChildren(p.c)} fallback={<span class="twisty" />}>
         <button
@@ -418,8 +426,15 @@ export function AssemblyTree() {
                   title={lost(p.c.assemblyId!, child) ? missingTitle(p.c.assemblyId!, child) : undefined}
                   onClick={(e) => pickComponent(key(), e.ctrlKey || e.metaKey || e.shiftKey)}
                   onDblClick={() => editPartInContext(`${p.c.id}/${child.id}`)}
-                  onMouseEnter={() => hoverOccurrences([`${p.c.id}/${child.id}`])}
-                  onMouseLeave={() => hoverOccurrences([])}
+                  onMouseEnter={() => {
+                    hoverOccurrences([`${p.c.id}/${child.id}`]);
+                    armLocate(`${p.c.id}/${child.id}`);
+                  }}
+                  onMouseLeave={() => {
+                    hoverOccurrences([]);
+                    armLocate(null);
+                  }}
+                  onPointerDown={() => armLocate(null)}
                   onContextMenu={(e) => {
                     e.stopPropagation();
                     openContextMenu(e, componentMenuItems(`${p.c.id}/${child.id}`));

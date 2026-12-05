@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { IDENTITY, type AssemblyDocument } from "@solidus-cad/sdk";
-import { solveAssembly } from "../src/assembly/flex.ts";
+import { leavesOf, solveAssembly } from "../src/assembly/flex.ts";
 
 const at = (x: number, y = 0, z = 0) => {
   const m = [...IDENTITY];
@@ -125,5 +125,20 @@ describe("component patterns", () => {
     const copy = r.updates.find((u) => u.id === "p~S~1")!.matrix;
     expect(nut[12]).toBeCloseTo(copy[12]!, 4);
     expect(nut[14]).toBeCloseTo(copy[14]! + 5, 4);
+  });
+});
+
+describe("occurrence color", () => {
+  const sub: AssemblyDocument = { ...cylinder, id: "sub", components: [{ ...cylinder.components[0]!, color: "#00ff00" }, cylinder.components[1]!] };
+  const get = (id: string) => (id === "sub" ? sub : undefined);
+  it("a part occurrence carries its own color", () => {
+    expect(leavesOf({ id: "a", name: "A", partId: "p", matrix: at(0), color: "#ff0000" }, get)[0]!.color).toBe("#ff0000");
+    expect(leavesOf({ id: "a", name: "A", partId: "p", matrix: at(0) }, get)[0]!.color).toBeUndefined();
+  });
+  it("a colored sub-assembly occurrence overrides the colors of its parts", () => {
+    const plain = leavesOf({ id: "s", name: "S", partId: "", assemblyId: "sub", matrix: at(0) }, get);
+    expect(plain.map((l) => l.color)).toEqual(["#00ff00", undefined]);
+    const colored = leavesOf({ id: "s", name: "S", partId: "", assemblyId: "sub", matrix: at(0), color: "#0000ff" }, get);
+    expect(colored.map((l) => l.color)).toEqual(["#0000ff", "#0000ff"]);
   });
 });

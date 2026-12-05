@@ -9,6 +9,7 @@ import { openExternal } from "../desktop.ts";
 import { canRecord, elapsed, fmtElapsed, recording, toggleRecording } from "../screenRecord.ts";
 
 const YOUTUBE_URL = "https://www.youtube.com/@Solidus_CAD";
+const DISCORD_URL = "https://discord.com/invite/GQGWv9vSWd";
 
 const n = (v: number, digits = 2) => v.toLocaleString(undefined, { maximumFractionDigits: digits });
 
@@ -97,6 +98,12 @@ export function StatusBar() {
         <svg viewBox="0 0 28 20" aria-hidden="true">
           <rect width="28" height="20" rx="5" fill="#ff0033" />
           <path d="M11 5.5v9l8-4.5z" fill="#fff" />
+        </svg>
+      </button>
+      <button type="button" class="status-flag discord" title={t("status.discord")} aria-label="Discord" onClick={() => openExternal(DISCORD_URL)}>
+        <svg viewBox="0 0 28 20" aria-hidden="true">
+          <rect width="28" height="20" rx="5" fill="#5865f2" />
+          <path d="M18.9 5.6a10.6 10.6 0 0 0-2.6-.8l-.33.68a9.8 9.8 0 0 0-2.94 0L12.7 4.8c-.9.15-1.78.42-2.6.8C8.45 8.05 8 10.44 8.23 12.8a10.7 10.7 0 0 0 3.2 1.6l.68-1.1a6.9 6.9 0 0 1-1.08-.52l.27-.2a7.6 7.6 0 0 0 6.48 0l.27.2c-.34.2-.7.38-1.08.52l.68 1.1a10.6 10.6 0 0 0 3.2-1.6c.27-2.73-.46-5.1-1.95-7.2zM11.9 11.35c-.62 0-1.13-.57-1.13-1.27s.5-1.28 1.13-1.28c.63 0 1.14.58 1.13 1.28 0 .7-.5 1.27-1.13 1.27zm4.2 0c-.62 0-1.13-.57-1.13-1.27s.5-1.28 1.13-1.28c.63 0 1.14.58 1.13 1.28 0 .7-.5 1.27-1.13 1.27z" fill="#fff" />
         </svg>
       </button>
     </footer>

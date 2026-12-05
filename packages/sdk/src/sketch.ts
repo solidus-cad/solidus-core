@@ -147,6 +147,8 @@ export type SkConstraint =
   | { id: string; type: "horizontal" | "vertical"; a: string }
   | { id: string; type: "parallel" | "perpendicular" | "equal" | "tangent" | "concentric"; a: string; b: string }
   | { id: string; type: "pointOnCurve" | "midpoint"; point: string; curve: string }
+  /** Quadrant of a circle or an arc: point on the curve, level with its centre along the sketch X (`x`) or Y (`y`) axis. */
+  | { id: string; type: "quadrant"; point: string; curve: string; axis: "x" | "y" }
   | { id: string; type: "symmetric"; a: string; b: string; axis: string }
   | { id: string; type: "fix"; point: string };
 

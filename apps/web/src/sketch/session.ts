@@ -51,6 +51,10 @@ export interface PickPoint {
   y: number;
   /** Curve (sketch axis) the new point snaps to: "point on curve" constraint at creation. */
   on?: string;
+  /** Line whose midpoint the new point snaps to: "midpoint" constraint at creation. */
+  mid?: string;
+  /** Circle or arc whose quadrant (along the sketch X or Y axis) the new point snaps to: "quadrant" constraint. */
+  quad?: { curve: string; axis: "x" | "y" };
 }
 
 export type Pending =
@@ -249,7 +253,9 @@ function ensurePoint(s: SketchData, p: PickPoint): string {
   if (p.id) return p.id;
   const id = newId();
   s.geometry.push({ id, type: "point", x: p.x, y: p.y });
-  if (p.on) s.constraints.push({ id: newId(), type: "pointOnCurve", point: id, curve: p.on });
+  if (p.mid) s.constraints.push({ id: newId(), type: "midpoint", point: id, curve: p.mid });
+  else if (p.quad) s.constraints.push({ id: newId(), type: "quadrant", point: id, curve: p.quad.curve, axis: p.quad.axis });
+  else if (p.on) s.constraints.push({ id: newId(), type: "pointOnCurve", point: id, curve: p.on });
   return id;
 }
 
@@ -409,6 +415,7 @@ function constraintRefs(c: SkConstraint): string[] {
       return [c.a, c.b];
     case "pointOnCurve":
     case "midpoint":
+    case "quadrant":
       return [c.point, c.curve];
     case "symmetric":
       return [c.a, c.b, c.axis];
@@ -523,7 +530,7 @@ const ACCEPTS: Record<ConstraintCommand, string[]> = {
   tangent: ["line", "circle", "arc", "bspline"],
   equal: ["line", "circle", "arc"],
   concentric: ["circle", "arc"],
-  midpoint: ["point", "line"],
+  midpoint: ["point", "line", "arc"],
   symmetric: ["point", "line"],
   fix: ["point"],
 };
@@ -617,8 +624,9 @@ function applyConstraint(cmd: ConstraintCommand, ids: string[]): string | null {
       if (roundCurves.length !== 2) return fail(t("sk.e.twoRound"));
       return add({ id: newId(), type: "concentric", a: roundCurves[0]!, b: roundCurves[1]! });
     case "midpoint":
-      if (points.length !== 1 || lines.length !== 1) return fail(t("sk.e.midpoint"));
-      return add({ id: newId(), type: "midpoint", point: points[0]!, curve: lines[0]! });
+      // Middle of a line or of an arc.
+      if (points.length !== 1 || curves.length !== 1 || (lines.length !== 1 && !roundCurves.some((c) => kinds[sel.indexOf(c)] === "arc"))) return fail(t("sk.e.midpoint"));
+      return add({ id: newId(), type: "midpoint", point: points[0]!, curve: curves[0]! });
     case "symmetric":
       if (points.length !== 2 || lines.length !== 1) return fail(t("sk.e.symmetric"));
       return add({ id: newId(), type: "symmetric", a: points[0]!, b: points[1]!, axis: lines[0]! });

@@ -51,8 +51,8 @@ test("inches: sketch, extrusion and measurements in inches, stored with the suff
   await depth.fill("1");
   await expect(page.locator(".property-panel .unit").first()).toHaveText("in");
   await page.getByRole("button", { name: "✓ Valider" }).click();
+  // The area is no longer in the status bar (YouTube button since 2026.2.1); fmtArea in inches: test/units.test.ts.
   await expect(status).toContainText("Volume 8 in³");
-  await expect(status).toContainText("Surface 28 in²");
 
   // Dimensions shown in the view, then in mm after the toggle (stored values "4 in", "2 in", "1 in").
   await page.locator(".tree-row", { hasText: "Extrusion1" }).click({ button: "right" });

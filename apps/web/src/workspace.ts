@@ -767,8 +767,9 @@ export function previewAssemblyItems(id: string, onReady: () => void): AsmItem[]
       mesh,
       lines,
       matrix: [...l.matrix],
-      color: doc?.appearance.color ?? "#8fa8c8",
-      faceColors: mesh ? cached?.faceColors : undefined,
+      color: l.color ?? doc?.appearance.color ?? "#8fa8c8",
+      // Occurrence color: the whole part, faces included.
+      faceColors: mesh && !l.color ? cached?.faceColors : undefined,
       ...(mesh && doc?.appearance.finish ? { finish: doc.appearance.finish } : {}),
       selected: false,
       hidden: l.hidden,
@@ -794,6 +795,31 @@ let hoveredPaths: string[] = [];
 export function hoverOccurrences(paths: readonly string[]): void {
   hoveredPaths = [...paths];
   refreshOccurrenceHover();
+}
+
+/**
+ * Locates an occurrence (or the part of a sub-assembly) lost in the assembly: framing, blinking, others faded.
+ * `camera: false`: blinking and fading only, the view does not move.
+ */
+export function locateComponent(path: string, opts: { camera?: boolean } = {}): void {
+  const keys = shownKeys.filter((k) => k === path || k.startsWith(`${path}/`));
+  if (!keys.length) return;
+  clearTimeout(locateTimer);
+  lastLocate = performance.now();
+  getViewer()?.locateComponents(keys, opts);
+}
+
+let locateTimer: ReturnType<typeof setTimeout> | undefined;
+let lastLocate = -Infinity;
+
+/**
+ * Long hover (over 1 s) of a node of the tree: its part blinks and the others fade, without moving the view
+ * (only the Locate command frames it). `null`: the pointer left the node.
+ * Not armed while a location is shown: after a click in the context menu, the pointer often lands on another node.
+ */
+export function armLocate(path: string | null): void {
+  clearTimeout(locateTimer);
+  if (path && performance.now() - lastLocate > 2500) locateTimer = setTimeout(() => locateComponent(path, { camera: false }), 1000);
 }
 
 /** Occurrence under the pointer in the view (leaf key), null: none: its node is highlighted in the tree. */
@@ -843,14 +869,15 @@ function pushItems(): void {
     const lines = l.skeleton && doc && cached?.sketches ? skeletonSegments(unwrap(doc), cached.sketches, ws.sketch3d?.featureId) : undefined;
     const m = l.skeleton ? null : (cached?.mesh ?? null);
     if (!m && !lines?.length) continue;
+    // Forced color (Measure workbench), then occurrence color: they apply to the whole part, faces included.
+    const forced = !l.skeleton ? (colorOverride?.(l.partId) ?? l.color) : undefined;
     items.push({
       key: l.key,
       mesh: m,
       lines,
       matrix: pose ? mul4(pose(l.key), l.matrix) : [...l.matrix],
-      color: (!l.skeleton ? colorOverride?.(l.partId) : undefined) ?? doc?.appearance.color ?? "#8fa8c8",
-      // Forced color (Measure workbench): it applies to the whole part, faces included.
-      faceColors: !l.skeleton && !colorOverride?.(l.partId) ? cached?.faceColors : undefined,
+      color: forced ?? doc?.appearance.color ?? "#8fa8c8",
+      faceColors: !l.skeleton && !forced ? cached?.faceColors : undefined,
       ...(!l.skeleton && !colorOverride?.(l.partId) && doc?.appearance.finish ? { finish: doc.appearance.finish } : {}),
       selected: selected(l.key),
       hidden: l.hidden || !!hiddenOverride?.(l.key),
@@ -1411,6 +1438,13 @@ export function cancelMate(): void {
   setWs("mateDraft", null);
 }
 
+/** Back to plain selection: leaves the Move / Rotate manipulator and the constraint in progress. */
+export function returnToSelection(): void {
+  if (ws.gizmo === "none" && !ws.mateDraft) return;
+  setWs({ gizmo: "none", mateDraft: null });
+  updateGizmo();
+}
+
 export function setMateDraft(patch: Partial<{ value: string; flip: boolean; lockRotation: boolean }>): void {
   if (ws.mateDraft) setWs("mateDraft", patch);
 }
@@ -1447,10 +1481,16 @@ export function pickComponent(key: string | null, additive: boolean, hit?: { fac
     if (key && hit) machinePickHandler?.(key, hit.faceIndex);
     return;
   }
-  if (ws.mateDraft) return; // the view selects the constraint elements (pickMateEntity)
+  if (ws.mateDraft) {
+    // The view selects the constraint elements (pickMateEntity); empty space or Escape ends the constraint.
+    if (!key && !additive) returnToSelection();
+    return;
+  }
   // In the view, a part of a subassembly selects its occurrence (or the part, if the subassembly is flexible).
   if (key && hit !== undefined) key = selectableOf(key);
   setWs("selection", (sel) => (!key ? (additive ? sel : []) : additive ? (sel.includes(key) ? sel.filter((k) => k !== key) : [...sel, key]) : [key]));
+  // Click in empty space (or Escape): back to plain selection.
+  if (!key && !additive) returnToSelection();
   pushItems();
 }
 
@@ -1811,6 +1851,18 @@ export function updateComponent(id: string, patch: Partial<AssemblyComponent>): 
   commitAsm((a) => {
     const c = a.components.find((x) => x.id === id);
     if (c) Object.assign(c, patch);
+  });
+}
+
+/** Color of top-level occurrences (null: back to the part's color); one history entry. */
+export function setOccurrenceColor(ids: readonly string[], color: string | null): void {
+  if (!ws.asm?.components.some((c) => ids.includes(c.id) && (c.color ?? null) !== color)) return;
+  commitAsm((a) => {
+    for (const c of a.components) {
+      if (!ids.includes(c.id)) continue;
+      if (color) c.color = color;
+      else delete c.color;
+    }
   });
 }
 

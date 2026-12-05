@@ -1,3 +1,4 @@
+import { kernelMessage } from "../kernelMessages.ts";
 import { createSignal } from "solid-js";
 import { strToU8 } from "fflate";
 import type { FlatPattern } from "@solidus-cad/sdk";
@@ -13,7 +14,7 @@ export async function openFlatPattern(): Promise<void> {
     const pattern = await computeFlatPattern(state.doc);
     setFlatView({ pattern, name: state.doc.name });
   } catch (e) {
-    setMessage((e as Error).message);
+    setMessage(kernelMessage((e as Error).message));
   }
 }
 

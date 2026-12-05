@@ -94,6 +94,8 @@ export interface FeatureDefinition {
    * or none (the feature creates its own body, such as a surface). The kernel rejects a surface as a solid target.
    */
   bodyTarget?: "solid" | "any" | "none";
+  /** "Preview result" checked when the feature opens (the view shows the body with the feature while picking). */
+  refPreview?: boolean;
 }
 
 /** Group of elements to pick in the view (FeatureDefinition.refGroups). */

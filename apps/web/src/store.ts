@@ -1,4 +1,5 @@
 import { batch, createSignal } from "solid-js";
+import { kernelMessage } from "./kernelMessages.ts";
 import { emit } from "./events.ts";
 import { writeFreecad } from "./exchange/freecad.ts";
 import { writeSolidcraft } from "./exchange/solidcraft.ts";
@@ -235,7 +236,7 @@ export function recompute(): void {
     (r) => {
       if (gen !== generation) return; // a more recent recompute has already been sent
       batch(() => {
-        setState("statuses", reconcile(Object.fromEntries(r.statuses.map((s) => [s.id, s.ok ? null : s.error]))));
+        setState("statuses", reconcile(Object.fromEntries(r.statuses.map((s) => [s.id, s.ok ? null : kernelMessage(s.error ?? "")]))));
         setState("parameterErrors", reconcile(r.parameterErrors));
         setState("sketchInfos", reconcile(r.sketches));
         setState("mass", r.mass);
@@ -261,7 +262,7 @@ export function recompute(): void {
       if (gen !== generation) return;
       batch(() => {
         setState("kernel", "ready");
-        setState("message", e.message);
+        setState("message", kernelMessage(e.message));
       });
     },
   );
@@ -916,6 +917,7 @@ export function beginFeature(type: string): void {
     setState("datumSlot", first ? null : 0);
   }
   setState("refGroup", null);
+  setState("refPreview", !!def.refPreview);
   setState("editing", { featureId: feature.id, isNew: true, before });
   setState("activeFeatureId", feature.id);
   // Inserted right after the rollback bar.
@@ -940,7 +942,16 @@ export function continueSketchFor(force = false): void {
   // Planes / faces consumed by this sketch: the next feature will ask for its plane again.
   setState("selectedPlane", null);
   viewer?.clearSelection();
-  setState("message", t(p.type === "slot" ? "sk.drawSlots" : p.type === "hole" ? "sk.drawHoles" : "sk.drawProfile"));
+  setState("message", sketchForHint(p.type));
+}
+
+const sketchForHint = (type: string) => t(type === "slot" ? "sk.drawSlots" : type === "hole" ? "sk.drawHoles" : "sk.drawProfile");
+
+/** End of the sketch drawn for a hole / slot / profile: its drawing hint leaves the status bar (another message stays). */
+function endSketchFor(): void {
+  const p = state.sketchFor;
+  setState("sketchFor", null);
+  if (p && state.message === sketchForHint(p.type)) setState("message", "");
 }
 
 /** Abandons the wait for the sketch plane (Escape). */
@@ -967,6 +978,7 @@ function openEdit(id: string): void {
   if (state.editing) confirmEdit();
   setState("datumSlot", null);
   setState("refGroup", null);
+  setState("refPreview", !!definitionOf(state.doc.features.find((x) => x.id === id)?.type ?? "")?.refPreview);
   setState("editing", { featureId: id, isNew: false, before: clone(state.doc) });
   setState("activeFeatureId", id);
   // Body from before the feature (proposed targets) and, if it picks elements, body displayed from before it: the
@@ -1086,7 +1098,7 @@ export function confirmEdit(): void {
   // Sketch drawn for a hole / slot: the feature opens on this sketch.
   const p = state.sketchFor;
   if (p?.sketchId === e.featureId) {
-    setState("sketchFor", null);
+    endSketchFor();
     if (state.doc.features.some((f) => f.id === p.sketchId)) beginFeature(p.type);
   }
 }
@@ -1099,7 +1111,7 @@ export function cancelEdit(): void {
   setState("refPreview", false);
   setState("editBodies", null);
   setState("datumSlot", null);
-  if (state.sketchFor?.sketchId === e.featureId) setState("sketchFor", null);
+  if (state.sketchFor?.sketchId === e.featureId) endSketchFor();
   replaceDoc(e.before);
 }
 

@@ -1,15 +1,15 @@
 import { For, Show } from "solid-js";
 import { t, type TKey } from "../i18n.ts";
-import { canPasteComponents, checkInterferences, copySelection, copyToClipboard, cutToClipboard, pasteFromClipboard, deleteSelection, groupSelection, insertSkeleton, mateTypeAllowed, pickComponent, rebuildAssembly, redoAsm, setGizmo, setWs, startMate, undoAsm, updateComponent, ws } from "../workspace.ts";
+import { canPasteComponents, checkInterferences, copySelection, copyToClipboard, cutToClipboard, pasteFromClipboard, deleteSelection, groupSelection, insertSkeleton, mateTypeAllowed, pickComponent, rebuildAssembly, redoAsm, returnToSelection, setGizmo, setWs, startMate, undoAsm, updateComponent, ws } from "../workspace.ts";
 import { startSketch3D } from "../sketch3d/session.ts";
 import type { MateType } from "@solidus-cad/sdk";
 import { hasModuleAction, runModuleAction } from "../host.ts";
-import { asmPlanes, beginAsmPlane } from "./planes.ts";
+import { asmPlanes, beginAsmPlane, cancelAsmPlane } from "./planes.ts";
 import { planeFeature } from "@solidus-cad/bench-part";
 import { shortcutTitle } from "../keymap/keymap.ts";
 import { previewUrl } from "../components/HoverPreview.tsx";
 import { registerActions, type ShortcutAction } from "../keymap/registry.ts";
-import { asmPattern, beginPattern, editingPattern, PATTERN_KINDS } from "./patternEdit.ts";
+import { asmPattern, beginPattern, cancelPattern, editingPattern, PATTERN_KINDS } from "./patternEdit.ts";
 import { PATTERN_ICONS } from "./patternIcons.ts";
 import { FIXED_ICON, MATE_ICONS } from "./mateIcons.ts";
 
@@ -35,8 +35,28 @@ const toggleFixed = () => {
   for (const c of sel) updateComponent(c.id, { fixed: fix });
 };
 
+/** Selection button: ends the command in progress (manipulator, constraint, pattern, plane). */
+const backToSelection = () => {
+  if (asmPattern.edit) cancelPattern();
+  if (asmPlanes.edit) cancelAsmPlane();
+  returnToSelection();
+};
+const selecting = () => ws.gizmo === "none" && !ws.mateDraft && !asmPattern.edit && !asmPlanes.edit;
+
 /** Group without a label: attached to the next group (same visual block). */
 const GROUPS: { label?: TKey; buttons: Btn[]; stacked?: boolean }[] = [
+  {
+    label: "asm.g.select",
+    buttons: [
+      {
+        label: "asm.select",
+        icon: svg('<path d="M6 3v15l4-3.6 2.6 6 2.6-1.1-2.6-5.9H18z"/>'),
+        run: backToSelection,
+        active: selecting,
+        action: "assembly.select",
+      },
+    ],
+  },
   {
     stacked: true,
     buttons: [

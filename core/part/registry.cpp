@@ -112,6 +112,7 @@ void registerPartFeatures(FeatureRegistry& r) {
   r.add("frameMembers", buildFrameMembers);
   r.add("sheetBase", buildSheetBase);
   r.add("edgeFlange", buildEdgeFlange);
+  r.add("sheetCorner", buildSheetCorner);
   r.add("sheetCut", buildSheetCut);
   r.add("sketchedBend", buildSketchedBend);
   r.add("sheetFlat", buildSheetFlat);

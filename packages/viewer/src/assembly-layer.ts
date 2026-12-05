@@ -46,6 +46,8 @@ interface Built {
   /** Own color of each face (index k into `faceGroups`), as last painted. */
   faceColors?: readonly (string | null)[];
   opacity: number;
+  /** Visibility asked by the document (the occurrence may be shown anyway while it is located). */
+  wantVisible: boolean;
 }
 
 /** Regular occurrences of the same part, drawn in two calls (faces, edges). */
@@ -66,6 +68,18 @@ interface Shared {
 const EDGE = 0x1d2430;
 const SELECT = 0x2f80ed;
 const HOVER = 0xf2a33a;
+/** Opacity of the other occurrences while a part is being located. */
+const GHOST = 0.15;
+
+/** Sets a material back to opaque (`base` < 1: transparent occurrence) or fades it to `ghost`. */
+function fade(m: THREE.Material, ghost: boolean, base = 1): void {
+  const o = ghost ? Math.min(base, GHOST) : base;
+  if (m.opacity === o && m.transparent === o < 1) return;
+  m.opacity = o;
+  m.transparent = o < 1;
+  m.depthWrite = o >= 1;
+  m.needsUpdate = true;
+}
 
 const faceMaterial = (color: THREE.ColorRepresentation) =>
   new THREE.MeshStandardMaterial({
@@ -100,6 +114,8 @@ export class AssemblyLayer {
   private marked = new Set<string>();
   /** Occurrences to draw alone (excluded from the section: their section planes differ from those of the batch). */
   private solo: ((key: string) => boolean) | null = null;
+  /** Part being located: shown (even if hidden), blinking, the other occurrences faded. */
+  private locating: { keys: Set<string>; blink: boolean; ghost: boolean; timers: ReturnType<typeof setTimeout>[] } | null = null;
   private readonly raycaster = new THREE.Raycaster();
   /** Hit filter (section: removed material cannot be picked). */
   hitFilter: ((key: string, point: THREE.Vector3) => boolean) | null = null;
@@ -135,6 +151,11 @@ export class AssemblyLayer {
   /** True during a manipulation (the click that ends it must not change the selection). */
   get dragging(): boolean {
     return this.gizmo.dragging;
+  }
+
+  /** Pointer over a handle of the manipulator (a click there is not a click in empty space). */
+  get overGizmo(): boolean {
+    return !!this.gizmoTarget && this.gizmo.axis !== null;
   }
 
   /** Visible occurrences, for an offline rendering (path tracing): world matrix, material and face colors. */
@@ -183,14 +204,13 @@ export class AssemblyLayer {
         m.decompose(b.group.position, b.group.quaternion, b.group.scale);
         b.group.updateMatrix();
       } else b.group.matrix.copy(m);
-      b.group.visible = !it.hidden;
+      b.wantVisible = !it.hidden;
+      b.group.visible = b.wantVisible || !!this.locating?.keys.has(it.key);
       b.selected = !!it.selected;
       if (b.finish !== (it.finish ?? null)) this.refinish(b, it.finish ?? null);
       b.material.color.set(it.color);
       b.opacity = it.opacity ?? 1;
-      b.material.transparent = b.opacity < 1;
-      b.material.opacity = b.opacity;
-      b.material.depthWrite = b.opacity >= 1;
+      fade(b.material, !!this.locating?.ghost && !this.locating.keys.has(it.key), b.opacity);
       this.repaint(b, it.faceColors);
       this.applyEmissive(it.key, b);
       this.updateAlone(it.key, b);
@@ -199,7 +219,96 @@ export class AssemblyLayer {
     }
     if (this.gizmoTarget && !keep.has(this.gizmoTarget)) this.attach(null);
     this.flush();
+    if (this.locating) this.applyGhost();
     this.requestRender();
+  }
+
+  /** World bounds of occurrences (hidden ones included), null: none or empty. */
+  boxOf(keys: readonly string[]): THREE.Box3 | null {
+    const box = new THREE.Box3();
+    for (const k of keys) {
+      const b = this.items.get(k);
+      if (!b) continue;
+      b.group.updateWorldMatrix(true, true);
+      const v = b.group.visible;
+      b.group.visible = true;
+      box.expandByObject(b.group);
+      b.group.visible = v;
+    }
+    return box.isEmpty() ? null : box;
+  }
+
+  /**
+   * Locates occurrences: shown even if hidden, blinking in orange (about 1.5 s), the other occurrences faded
+   * (about 2.5 s); then everything returns to normal. A new call replaces the one in progress.
+   */
+  locate(keys: readonly string[]): void {
+    this.endLocate();
+    const set = new Set(keys.filter((k) => this.items.has(k)));
+    if (set.size === 0) return;
+    const loc = { keys: set, blink: true, ghost: true, timers: [] as ReturnType<typeof setTimeout>[] };
+    this.locating = loc;
+    for (const k of set) this.items.get(k)!.group.visible = true;
+    const relight = () => {
+      for (const k of set) {
+        const b = this.items.get(k);
+        if (b) this.applyEmissive(k, b);
+      }
+      this.requestRender();
+    };
+    // Three blinks: on / off every 250 ms.
+    for (let i = 1; i <= 6; i++) {
+      loc.timers.push(
+        setTimeout(() => {
+          loc.blink = i % 2 === 0 && i < 6;
+          relight();
+        }, i * 250),
+      );
+    }
+    loc.timers.push(setTimeout(() => this.endLocate(), 2500));
+    for (const [k, b] of this.items) this.updateAlone(k, b);
+    this.flush();
+    this.applyGhost();
+    relight();
+  }
+
+  /** Ends the location in progress (visibility, glow and opacity back to normal). */
+  endLocate(): void {
+    const loc = this.locating;
+    if (!loc) return;
+    for (const t of loc.timers) clearTimeout(t);
+    loc.ghost = false;
+    this.applyGhost();
+    this.locating = null;
+    for (const k of loc.keys) {
+      const b = this.items.get(k);
+      if (!b) continue;
+      b.group.visible = b.wantVisible;
+      this.applyEmissive(k, b);
+    }
+    for (const [k, b] of this.items) this.updateAlone(k, b);
+    this.flush();
+    this.requestRender();
+  }
+
+  /** Fades (or restores) every occurrence other than the located ones, batches included. */
+  private applyGhost(): void {
+    const loc = this.locating;
+    const on = !!loc?.ghost;
+    for (const [k, b] of this.items) {
+      const ghost = on && !loc!.keys.has(k);
+      fade(b.material, ghost, b.opacity);
+      if (b.edges) fade(b.edges.material as THREE.Material, ghost);
+      if (b.paint) fade(b.paint.material as THREE.Material, ghost);
+      b.group.traverse((o) => {
+        if (o !== b.edges && (o as THREE.LineSegments).isLineSegments) fade((o as THREE.LineSegments).material as THREE.Material, ghost);
+      });
+    }
+    for (const g of this.geometries.values()) {
+      if (!g.batch) continue;
+      fade(g.batch.mesh.material as THREE.Material, on);
+      fade(g.batch.lines.material as THREE.Material, on);
+    }
   }
 
   /** Moves occurrences already displayed (animation): matrices only, without rebuilding or repainting. */
@@ -291,9 +400,10 @@ export class AssemblyLayer {
    * painted faces, which have their own material and would otherwise keep their color.
    */
   private applyEmissive(key: string, b: Built): void {
-    const lit = this.hovered === key || this.marked.has(key);
-    const hex = b.selected ? SELECT : lit ? HOVER : 0x000000;
-    const intensity = b.selected ? 0.6 : 0.35;
+    const blink = !!this.locating?.blink && this.locating.keys.has(key);
+    const lit = blink || this.hovered === key || this.marked.has(key);
+    const hex = blink ? HOVER : b.selected ? SELECT : lit ? HOVER : 0x000000;
+    const intensity = blink ? 0.9 : b.selected ? 0.6 : 0.35;
     const paint = b.paint?.material as THREE.MeshStandardMaterial | undefined;
     for (const m of paint ? [b.material, paint] : [b.material]) {
       m.emissive.setHex(hex);
@@ -332,6 +442,7 @@ export class AssemblyLayer {
   }
 
   dispose(): void {
+    this.endLocate();
     this.setItems(null);
     this.gizmo.dispose();
   }
@@ -345,7 +456,7 @@ export class AssemblyLayer {
 
   /** Switches the occurrence between its batch and its own drawing; the affected batch is marked for rebuild. */
   private updateAlone(key: string, b: Built): void {
-    const alone = !!b.mesh && (b.selected || b.opacity < 1 || this.hovered === key || this.marked.has(key) || this.gizmoTarget === key || !!this.solo?.(key));
+    const alone = !!b.mesh && (b.selected || b.opacity < 1 || this.hovered === key || this.marked.has(key) || this.gizmoTarget === key || !!this.locating?.keys.has(key) || !!this.solo?.(key));
     if (alone === b.alone) return;
     b.alone = alone;
     b.material.visible = alone;
@@ -367,6 +478,8 @@ export class AssemblyLayer {
       const g = this.geometries.get(src);
       if (g) this.fillBatch(g, list);
     }
+    // Batches created during a location are faded like the rest.
+    if (this.locating?.ghost) this.applyGhost();
   }
 
   private fillBatch(g: Shared, list: Built[]): void {
@@ -483,7 +596,7 @@ export class AssemblyLayer {
     }
     const finish = it.finish ?? null;
     const material = this.materialOf(finish, it.color);
-    const base = { group, material, finish, source: it.mesh, lines: it.lines, selected: !!it.selected, alone: true, paint: null, paintKey: "", opacity: 1 };
+    const base = { group, material, finish, source: it.mesh, lines: it.lines, selected: !!it.selected, alone: true, paint: null, paintKey: "", opacity: 1, wantVisible: !it.hidden };
     if (!it.mesh) return { ...base, mesh: null, edges: null };
     const { geo, edges } = this.shared(it.mesh);
     const mesh = new THREE.Mesh(geo, material);

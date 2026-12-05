@@ -40,7 +40,8 @@ import {
   setTargetBody,
 } from "../store.ts";
 import { openContextMenu } from "./ContextMenu.tsx";
-import { pickColor } from "./colorPick.ts";
+import { COLOR_SWATCHES, pickColor } from "./colorPick.ts";
+import { DIMS_ICON, EDIT_ICON } from "./menuIcons.ts";
 import { checkpointMenu } from "./CheckpointDialog.tsx";
 import { commit as commitDoc, hoverTreeNode } from "../store.ts";
 import { freezeLinks, linkTitle, sketchLinks } from "../assembly/external.ts";
@@ -549,20 +550,28 @@ export function FeatureTree() {
 
   const menuFor = (ev: MouseEvent, id: string, index: number) => {
     const f = state.doc.features[index]!;
+    const dims = state.dimsFeature === id;
+    // Edit and dimensions as icons (as in the assembly menu), the rest as text in groups.
     openContextMenu(ev, [
-      { label: t("tree.edit"), run: () => editFeature(id) },
-      state.dimsFeature === id ? { label: t("fdim.hide"), run: () => showFeatureDims(null) } : { label: t("fdim.show"), run: () => showFeatureDims(id) },
+      { label: t("tree.edit"), icon: EDIT_ICON, run: () => editFeature(id) },
+      { label: t(dims ? "fdim.hide" : "fdim.show"), icon: DIMS_ICON, run: () => showFeatureDims(dims ? null : id) },
       { label: t("tree.rename"), run: () => setRenaming(id) },
       { label: f.suppressed ? t("tree.unsuppress") : t("tree.suppress"), run: () => toggleSuppress(id) },
-      ...(sketchLinks(f).length ? [{ label: t("link.break"), run: () => commitDoc((d) => freezeLinks(d, id)) }] : []),
+      index + 1 === state.doc.rollback ? { label: t("tree.rollToEnd"), run: () => setRollback(state.doc.features.length) } : { label: t("tree.rollbackHere"), run: () => setRollback(index + 1) },
       ...(["sketch", "sketch3d", "plane"].includes(f.type)
         ? []
         : [
-            { label: `${t("color.feature")}…`, run: () => pickColor(ev.clientX, ev.clientY, state.doc.appearance.features?.[id] ?? state.doc.appearance.color, (c) => setFeatureColor(id, c)) },
+            {
+              label: `${t("color.feature")}…`,
+              separator: true,
+              run: () => pickColor(ev.clientX, ev.clientY, state.doc.appearance.features?.[id] ?? state.doc.appearance.color, (c) => setFeatureColor(id, c)),
+              swatches: COLOR_SWATCHES.map((c) => ({ color: c, title: c, active: state.doc.appearance.features?.[id] === c, run: () => setFeatureColor(id, c) })),
+              swatchesBelow: true,
+            },
             ...(state.doc.appearance.features?.[id] ? [{ label: t("color.featureReset"), run: () => setFeatureColor(id, null) }] : []),
           ]),
-      index + 1 === state.doc.rollback ? { label: t("tree.rollToEnd"), run: () => setRollback(state.doc.features.length) } : { label: t("tree.rollbackHere"), run: () => setRollback(index + 1) },
-      { label: t("tree.delete"), run: () => deleteFeature(id), danger: true },
+      ...(sketchLinks(f).length ? [{ label: t("link.break"), separator: true, run: () => commitDoc((d) => freezeLinks(d, id)) }] : []),
+      { label: t("tree.delete"), run: () => deleteFeature(id), danger: true, separator: true },
     ]);
   };
 

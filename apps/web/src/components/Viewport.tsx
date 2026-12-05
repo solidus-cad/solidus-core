@@ -7,7 +7,8 @@ import { t } from "../i18n.ts";
 import { theme } from "../theme.ts";
 import { unwrap } from "solid-js/store";
 import { activeDatums, attachViewer, treeHover, consumedSketches, continueSketchFor, editFeature, editingFeature, editingSketch, faceColorOf, featureAtFace, parameterScope, pickDatumRef, refTarget, selectPlane, setFaceColor, setFeatureColor, setState, showFeatureDims, state, toggleRef } from "../store.ts";
-import { pickColor } from "./colorPick.ts";
+import { COLOR_SWATCHES, pickColor } from "./colorPick.ts";
+import { DIMS_ICON, EDIT_ICON } from "./menuIcons.ts";
 import { FeatureDims } from "./FeatureDims.tsx";
 import { SheetSide } from "./SheetSide.tsx";
 import { openContextMenu } from "./ContextMenu.tsx";
@@ -20,7 +21,7 @@ import { Sketch3DEditor } from "../sketch3d/Sketch3DEditor.tsx";
 import { SectionPanel } from "./SectionPanel.tsx";
 import { ViewSelector } from "./ViewSelector.tsx";
 import { activeSection, sectionSettings, toggleSection } from "../section.ts";
-import { activeKind, canPasteComponents, pasteFromClipboard, inPlaceGhosts, leafMatrix, pickDatumForMate, mateAcceptsRef, moveComponent, pickComponent, pickMateEntity, selectableOf, setViewHover, ws } from "../workspace.ts";
+import { activeKind, canPasteComponents, pasteFromClipboard, inPlaceGhosts, leafMatrix, pickDatumForMate, mateAcceptsRef, moveComponent, pickComponent, pickMateEntity, returnToSelection, selectableOf, setViewHover, ws } from "../workspace.ts";
 import { componentMenuItems } from "../assembly/componentMenu.ts";
 import { Dynamic } from "solid-js/web";
 import { contributions, moduleHidesBody } from "../host.ts";
@@ -46,6 +47,10 @@ export function Viewport() {
         const view = ws.mateDraft ? asmDatumViews().find((x) => x.id === plane) : undefined;
         if (view) pickDatumForMate(view.id, view.frame);
         else selectAsmPlane(plane);
+      },
+      // Constraint in progress, click in empty space: back to selection.
+      emptyPick: () => {
+        if (ws.mateDraft) returnToSelection();
       },
       componentMoved: (key, matrix, final) => moveComponent(key, matrix, final),
       componentHover: (key) => setViewHover(key),
@@ -213,15 +218,32 @@ export function Viewport() {
     // Face under the pointer: with the other selected faces if it is part of them.
     const faces = !hit ? [] : state.selection.some((s) => s.index === hit.index) ? state.selection.map((s) => s.index) : [hit.index];
     const featureColor = state.doc.appearance.features?.[f.id];
+    const dims = state.dimsFeature === f.id;
+    const faceColor = faces.length ? faceColorOf(faces[0]!) : undefined;
+    // Name of the feature as the title, edit and dimensions as icons, then the face and feature colour groups.
     openContextMenu(e, [
-      state.dimsFeature === f.id ? { label: t("fdim.hide"), run: () => showFeatureDims(null) } : { label: `${t("fdim.show")} : ${f.name}`, run: () => showFeatureDims(f.id) },
-      { label: `${t("tree.edit")} : ${f.name}`, run: () => editFeature(f.id) },
+      { label: f.name, header: true, run: () => {} },
+      { label: `${t("tree.edit")} : ${f.name}`, icon: EDIT_ICON, run: () => editFeature(f.id) },
+      { label: `${t(dims ? "fdim.hide" : "fdim.show")} : ${f.name}`, icon: DIMS_ICON, run: () => showFeatureDims(dims ? null : f.id) },
       ...(faces.length
-        ? [{ label: faces.length > 1 ? t("color.faces").replace("{n}", String(faces.length)) : t("color.face"), run: () => pickColor(e.clientX, e.clientY, faceColorOf(faces[0]!) ?? featureColor ?? state.doc.appearance.color, (c) => setFaceColor(faces, c)) }]
+        ? [
+            {
+              label: faces.length > 1 ? t("color.faces").replace("{n}", String(faces.length)) : t("color.face"),
+              run: () => pickColor(e.clientX, e.clientY, faceColor ?? featureColor ?? state.doc.appearance.color, (c) => setFaceColor(faces, c)),
+              swatches: COLOR_SWATCHES.map((c) => ({ color: c, title: c, active: faceColor === c, run: () => setFaceColor(faces, c) })),
+              swatchesBelow: true,
+            },
+          ]
         : []),
       ...(faces.some((i) => faceColorOf(i)) ? [{ label: t("color.faceReset"), run: () => setFaceColor(faces, null) }] : []),
-      { label: `${t("color.feature")} : ${f.name}…`, run: () => pickColor(e.clientX, e.clientY, featureColor ?? state.doc.appearance.color, (c) => setFeatureColor(f.id, c)) },
-      ...(featureColor ? [{ label: `${t("color.featureReset")} : ${f.name}`, run: () => setFeatureColor(f.id, null) }] : []),
+      {
+        label: `${t("color.feature")}…`,
+        separator: faces.length > 0,
+        run: () => pickColor(e.clientX, e.clientY, featureColor ?? state.doc.appearance.color, (c) => setFeatureColor(f.id, c)),
+        swatches: COLOR_SWATCHES.map((c) => ({ color: c, title: c, active: featureColor === c, run: () => setFeatureColor(f.id, c) })),
+        swatchesBelow: true,
+      },
+      ...(featureColor ? [{ label: t("color.featureReset"), run: () => setFeatureColor(f.id, null) }] : []),
     ]);
   };
 

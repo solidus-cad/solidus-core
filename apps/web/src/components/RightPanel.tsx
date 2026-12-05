@@ -3,7 +3,8 @@ import { Dynamic } from "solid-js/web";
 import { t, tx, type TKey } from "../i18n.ts";
 import { FINISHES, type CustomProperty, type Finish, type TextProperty } from "@solidus-cad/sdk";
 import { clearPartialColors, faceColorOf, setColor, setDocName, setFaceColor, setFeatureColor, setCustomProperties, setFinish, setProperty, state } from "../store.ts";
-import { activate, activeKind, canDropInto, closeDocument, draggedDoc, dropInto, newAssembly, newPart, setDraggedDoc, ws } from "../workspace.ts";
+import { activate, activeKind, canDropInto, closeDocument, draggedDoc, dropInto, newAssembly, newPart, setDraggedDoc, partDoc, setOccurrenceColor, ws } from "../workspace.ts";
+import { COLOR_SWATCHES } from "./colorPick.ts";
 import { moduleEnabled } from "../plugins/modules.ts";
 import { requireFeature } from "../license.ts";
 import { contributions, docKind, docKinds } from "../host.ts";
@@ -58,7 +59,10 @@ const PROPS: { key: TextProperty; label: TKey }[] = [
   { key: "revision", label: "doc.revision" },
 ];
 
-const swatches = ["#8fa8c8", "#c0c4ca", "#5a6270", "#d9b46a", "#c8743c", "#3f7f5f", "#3b6fb6", "#b23a3a", "#e8e2d4", "#2a2a2a"];
+const swatches = COLOR_SWATCHES;
+
+/** Top-level occurrences selected in the assembly (those an occurrence color applies to). */
+const colorableOccurrences = () => (ws.asm?.components ?? []).filter((c) => ws.selection.includes(c.id) && !c.skeleton);
 
 /** Features whose faces can have a colour: those producing a body (neither sketch nor plane). */
 const NOT_COLORABLE = new Set(["sketch", "sketch3d", "plane"]);
@@ -241,8 +245,20 @@ export function RightPanel() {
           <Match when={moduleTab(tab())}>{(m) => <Dynamic component={m().component} />}</Match>
           <Match when={tab() === "right.appearance"}>
             <div class="appearance">
-              <span class="label">{t("right.color")}</span>
-              <ColorChoice value={state.doc.appearance.color} onPick={setColor} />
+              <Show when={activeKind() === "assembly"}>
+                <Show when={colorableOccurrences().length > 0} fallback={<p class="appearance-hint">{t("asm.colorHint")}</p>}>
+                  <span class="label">{t("asm.colorOf").replace("{n}", String(colorableOccurrences().length))}</span>
+                  <ColorChoice
+                    value={colorableOccurrences()[0]!.color ?? partDoc(colorableOccurrences()[0]!.partId)?.appearance.color ?? "#8fa8c8"}
+                    onPick={(c) => setOccurrenceColor(colorableOccurrences().map((o) => o.id), c)}
+                    onReset={colorableOccurrences().some((o) => o.color) ? () => setOccurrenceColor(colorableOccurrences().map((o) => o.id), null) : undefined}
+                  />
+                </Show>
+              </Show>
+              <Show when={activeKind() === "part"}>
+                <span class="label">{t("right.color")}</span>
+                <ColorChoice value={state.doc.appearance.color} onPick={setColor} />
+              </Show>
               <Show when={activeKind() === "part"}>
                 <span class="label">{t("right.finish")}</span>
                 <select

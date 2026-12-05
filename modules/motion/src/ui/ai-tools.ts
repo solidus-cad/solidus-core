@@ -22,7 +22,9 @@ const r3 = (v: number) => Math.round(v * 1000) / 1000;
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(unwrap(v))) as T;
 const str = (description: string) => ({ type: "string", description });
 const num = (description: string) => ({ type: "number", description });
-const STUDY = str("Id ou nom de l'étude (défaut : la première)");
+const STUDY = str("Study id or name (default: the first one)");
+const ro = (title: string) => ({ title, readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+const rw = (title: string, destructiveHint = false, idempotentHint = false) => ({ title, readOnlyHint: false, destructiveHint, idempotentHint, openWorldHint: false });
 
 function requireAssembly() {
   if (!ws.asm) throw new MotionToolError("le document actif n'est pas un assemblage : utiliser open_document");
@@ -99,10 +101,11 @@ const motionState: Tool = {
   spec: {
     name: "motion_state",
     description:
-      "État du mouvement de l'assemblage actif : études (durée, cadence, pistes et clés) et contraintes pilotables (id, type, genres de piste " +
-      "linear / rotary, valeur de départ). Pilotables : distance (linear, valeur en mm), angle (rotary, °), concentric ou axes coïncidents " +
-      "(rotary : rotation de B autour de l'axe ; linear : glissement le long de l'axe ; valeurs relatives à la position de départ), parallel (linear).",
+      "Motion state of the active assembly: studies (duration, frame rate, tracks and keys) and drivable mates (id, type, track kinds " +
+      "linear / rotary, start value). Drivable: distance (linear, value in mm), angle (rotary, °), concentric or coincident axes " +
+      "(rotary: rotation of B about the axis; linear: sliding along the axis; values relative to the start position), parallel (linear).",
     input_schema: { type: "object", properties: { study: STUDY } },
+    annotations: ro("Get the motion state"),
   },
   async run(a) {
     const asm = requireAssembly();
@@ -120,21 +123,22 @@ const setMotionStudy: Tool = {
   spec: {
     name: "set_motion_study",
     description:
-      "Crée ou modifie une étude de mouvement de l'assemblage actif : nom, durée (s), images par seconde, boucle, détection de collisions " +
-      "(une image sur `collisionStep`). Sans étude existante (ou avec create = true), une nouvelle étude est créée.",
+      "Creates or changes a motion study of the active assembly: name, duration (s), frames per second, loop, collision detection " +
+      "(one frame in `collisionStep`). Without an existing study (or with create = true), a new study is created.",
     input_schema: {
       type: "object",
       properties: {
         study: STUDY,
-        create: { type: "boolean", description: "Nouvelle étude (nom = study ou name)" },
-        name: str("Nouveau nom"),
-        duration: num("Durée (s)"),
-        fps: num("Images par seconde (1 à 120, défaut 30)"),
+        create: { type: "boolean", description: "New study (name = study or name)" },
+        name: str("New name"),
+        duration: num("Duration (s)"),
+        fps: num("Frames per second (1 to 120, default 30)"),
         loop: { type: "boolean" },
-        collisions: { type: "boolean", description: "Détection de collisions pendant la simulation" },
-        collisionStep: num("Une image vérifiée toutes les n (défaut 5)"),
+        collisions: { type: "boolean", description: "Collision detection during the simulation" },
+        collisionStep: num("One frame checked every n (default 5)"),
       },
     },
+    annotations: rw("Set up a motion study", true, true),
   },
   async run(a) {
     requireAssembly();
@@ -188,28 +192,29 @@ const setMotionTrack: Tool = {
   spec: {
     name: "set_motion_track",
     description:
-      "Pose (ou remplace) un moteur dans une étude : la contrainte `mate` (id de motion_state ou get_state) est pilotée par des clés temps (s) → valeur " +
-      "(mm pour linear, ° pour rotary ; interpolation linear, ease ou step jusqu'à la clé suivante). Ex. rotation continue d'un tour en 4 s : " +
-      "kind rotary, keys [{t:0, value:0}, {t:4, value:360}]. Butées min / max facultatives, reverse inverse le sens. " +
-      "Une piste par contrainte et par genre ; l'étude est créée si besoin.",
+      "Adds (or replaces) a motor in a study: the mate `mate` (id from motion_state or get_state) is driven by time (s) → value keys " +
+      "(mm for linear, ° for rotary; linear, ease or step interpolation up to the next key). E.g. one continuous turn in 4 s: " +
+      "kind rotary, keys [{t:0, value:0}, {t:4, value:360}]. Optional min / max end stops, reverse flips the direction. " +
+      "One track per mate and kind; the study is created if needed.",
     input_schema: {
       type: "object",
       properties: {
         study: STUDY,
-        mate: str("Id de la contrainte pilotée"),
-        kind: { type: "string", enum: ["linear", "rotary"], description: "Défaut : le premier genre accepté par la contrainte" },
+        mate: str("Id of the driven mate"),
+        kind: { type: "string", enum: ["linear", "rotary"], description: "Default: the first kind the mate accepts" },
         keys: {
           type: "array",
-          description: "Clés {t (s), value (mm ou °), ease: linear | ease | step}",
+          description: "Keys {t (s), value (mm or °), ease: linear | ease | step}",
           items: { type: "object", properties: { t: { type: "number" }, value: { type: "number" }, ease: { type: "string", enum: EASES } }, required: ["t", "value"] },
         },
-        min: num("Butée basse"),
-        max: num("Butée haute"),
+        min: num("Lower end stop"),
+        max: num("Upper end stop"),
         reverse: { type: "boolean" },
-        muted: { type: "boolean", description: "Piste désactivée" },
+        muted: { type: "boolean", description: "Track switched off" },
       },
       required: ["mate", "keys"],
     },
+    annotations: rw("Add a motor", true, true),
   },
   async run(a) {
     const asm = requireAssembly();
@@ -247,8 +252,9 @@ const setMotionTrack: Tool = {
 const deleteMotionTrack: Tool = {
   spec: {
     name: "delete_motion_track",
-    description: "Retire une piste (moteur) d'une étude de mouvement.",
-    input_schema: { type: "object", properties: { study: STUDY, track: str("Id de la piste") }, required: ["track"] },
+    description: "Removes a track (motor) from a motion study.",
+    input_schema: { type: "object", properties: { study: STUDY, track: str("Track id") }, required: ["track"] },
+    annotations: rw("Remove a motor", true),
   },
   async run(a) {
     const s = findStudy(a.study);
@@ -288,19 +294,20 @@ const simulateMotion: Tool = {
   spec: {
     name: "simulate_motion",
     description:
-      "Calcule une étude de mouvement image par image (les contraintes sont résolues à chaque image, les pièces non pilotées suivent) : " +
-      "renvoie les intervalles de temps où une contrainte n'est pas satisfaite (mécanisme bloqué), où une butée est atteinte, les collisions " +
-      "entre pièces (si demandé), et la position des occurrences à quelques instants (`samples`). `captureTimes` renvoie aussi des images de la vue à ces instants.",
+      "Computes a motion study frame by frame (the mates are solved at each frame, the parts not driven follow): " +
+      "returns the time intervals where a mate is not satisfied (mechanism locked), where an end stop is reached, the collisions " +
+      "between parts (if asked), and the position of the components at a few times (`samples`). `captureTimes` also returns images of the view at these times.",
     input_schema: {
       type: "object",
       properties: {
         study: STUDY,
-        samples: num("Nombre d'instants régulièrement répartis où donner la position des pièces (0 à 20, défaut 5)"),
-        collisions: { type: "boolean", description: "Vérifier les collisions (une image sur collisionStep de l'étude, défaut 5) ; plus long" },
-        captureTimes: { type: "array", items: { type: "number" }, description: "Instants (s) à capturer en image (au plus 6)" },
-        view: { type: "string", enum: ["iso", "front", "back", "top", "bottom", "left", "right"], description: "Vue des captures (défaut : vue actuelle)" },
+        samples: num("Number of evenly spread times at which to give the position of the parts (0 to 20, default 5)"),
+        collisions: { type: "boolean", description: "Check collisions (one frame in collisionStep of the study, default 5); slower" },
+        captureTimes: { type: "array", items: { type: "number" }, description: "Times (s) to capture as images (6 at most)" },
+        view: { type: "string", enum: ["iso", "front", "back", "top", "bottom", "left", "right"], description: "View of the captures (default: current view)" },
       },
     },
+    annotations: rw("Simulate the motion"),
   },
   async run(a) {
     requireAssembly();

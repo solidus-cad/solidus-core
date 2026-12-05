@@ -114,15 +114,15 @@ test("sketch: with a drawing tool, a click on a curve switches back to the selec
   await expect(lineBtn).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".sk-curve")).toHaveCount(2);
 
-  // Click on the middle of a line: selection tool, line selected, nothing drawn.
-  await page.mouse.click(o.x + 110, o.y - 40);
+  // Click on a line (away from its midpoint, which starts a drawing): selection tool, line selected, nothing drawn.
+  await page.mouse.click(o.x + 85, o.y - 40);
   await expect(selectBtn).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".sk-curve.selected")).toHaveCount(1);
   await expect(page.locator(".sk-curve")).toHaveCount(2);
 
   // Same with the circle tool on the vertical line.
   await page.getByRole("button", { name: "Cercle", exact: true }).click();
-  await page.mouse.click(o.x + 160, o.y - 80);
+  await page.mouse.click(o.x + 160, o.y - 60);
   await expect(selectBtn).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".sk-curve.selected")).toHaveCount(1);
   expect(errors).toEqual([]);

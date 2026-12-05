@@ -1804,7 +1804,8 @@ kbd {
   flex: none;
 }
 
-.status-flag.youtube svg {
+.status-flag.youtube svg,
+.status-flag.discord svg {
   width: 20px;
   height: 14px;
 }
@@ -3391,6 +3392,21 @@ kbd {
   fill: #c47a1a;
   stroke: #fff;
   stroke-width: 1.5;
+}
+
+/* Midpoint of the line under the cursor (drawing tools); filled when the point snaps to it */
+.sk-mid-mark,
+.sk-quad-mark {
+  fill: none;
+  stroke: #c47a1a;
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
+.sk-mid-mark.on,
+.sk-quad-mark.on {
+  fill: #c47a1a;
+  stroke: #fff;
 }
 
 .flex-badge {
@@ -5817,6 +5833,58 @@ kbd {
 
 .menu-popup li.has-swatches > button {
   flex: 1;
+}
+
+/* Title line at the top of a context menu (name of the feature under the pointer) */
+.menu-popup li.menu-header {
+  padding: 4px 10px 6px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Separator line above an entry */
+.menu-popup li.menu-sep {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+/* Swatches on a line of their own under the label */
+.menu-popup li.swatches-below {
+  display: block;
+}
+
+.menu-popup li.swatches-below > button {
+  width: 100%;
+}
+
+.menu-popup li.swatches-below .menu-swatches {
+  flex-wrap: wrap;
+  padding: 2px 10px 6px;
+}
+
+/* Icon row at the top of a context menu (frequent actions) */
+.menu-popup li.menu-icons {
+  display: flex;
+  gap: 2px;
+  padding: 0 2px 4px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.menu-popup .menu-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 30px;
+  padding: 0;
+}
+
+.menu-popup .menu-icon svg {
+  width: 20px;
+  height: 20px;
 }
 
 .menu-swatches {

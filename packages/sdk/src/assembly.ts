@@ -27,6 +27,11 @@ export interface AssemblyComponent {
   matrix: Matrix4;
   fixed?: boolean;
   hidden?: boolean;
+  /**
+   * Color of this occurrence (#rrggbb): replaces the part's color, colored faces included, for this occurrence only.
+   * On a sub-assembly, applies to all its parts (the outermost occurrence wins).
+   */
+  color?: string;
   /** Part group (tree folder). */
   group?: string;
   /** Skeleton part: reference sketches for constraints; fixed, excluded from the BOM, interferences and drawings. */

@@ -1,6 +1,6 @@
 {
   "name": "@solidus-cad/desktop",
-  "version": "2026.2.1",
+  "version": "2026.2.2",
   "private": true,
   "license": "AGPL-3.0-only WITH AdditionRef-Solidus-Plugin-Exception",
   "type": "module",

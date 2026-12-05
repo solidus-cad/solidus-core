@@ -64,6 +64,8 @@ export interface ViewerEvents {
   select?(faces: FacePick[]): void;
   /** Click on a reference plane (when no face is under the pointer). */
   planePick?(plane: string): void;
+  /** Click on empty space (no part, no plane) while assembly elements are being picked. */
+  emptyPick?(): void;
   /** Assembly: click on an occurrence (null: click on empty space). */
   componentPick?(key: string | null, additive: boolean, hit: { faceIndex: number; point: [number, number, number] } | null): void;
   /** Assembly: occurrence moved with the gizmo (`final` on release). */
@@ -136,6 +138,8 @@ export class Viewer {
   private lastRender = { calls: 0, triangles: 0 };
   private frame = 0;
   private animation: { from: THREE.Vector3; to: THREE.Vector3; up0: THREE.Vector3; up1: THREE.Vector3; t0: number } | null = null;
+  /** Camera flight towards a located part: target and zoom, the view direction is kept. */
+  private flight: { target0: THREE.Vector3; target1: THREE.Vector3; zoom0: number; zoom1: number; t0: number } | null = null;
   private down: { x: number; y: number } | null = null;
   private pickingEnabled = true;
   private readonly planes = new THREE.Group();
@@ -896,6 +900,50 @@ export class Viewer {
     this.requestRender();
   }
 
+  /**
+   * Locates assembly occurrences (part lost in the assembly): the camera glides (0.4 s) so that they fill about a
+   * third of the view, keeping its orientation, and the rotation center moves onto them; they blink in orange,
+   * shown even if hidden, while the other parts are faded for a moment. `camera: false`: highlight only, the view
+   * does not move (long hover in the tree).
+   */
+  locateComponents(keys: readonly string[], { camera = true }: { camera?: boolean } = {}): void {
+    const box = this.assembly.boxOf(keys);
+    if (!box) return;
+    if (!camera) {
+      this.assembly.locate(keys);
+      this.requestRender();
+      return;
+    }
+    const sphere = box.getBoundingSphere(new THREE.Sphere());
+    const { width, height } = this.size();
+    const r = Math.max(sphere.radius, 1e-3);
+    this.animation = null;
+    this.flight = {
+      target0: this.controls.target.clone(),
+      target1: sphere.center.clone(),
+      zoom0: this.camera.zoom,
+      zoom1: Math.min(width, height) / 3 / (2 * r),
+      t0: performance.now(),
+    };
+    this.assembly.locate(keys);
+    this.requestRender();
+  }
+
+  private stepFlight(): void {
+    const f = this.flight!;
+    const t = Math.min((performance.now() - f.t0) / 400, 1);
+    const k = t * t * (3 - 2 * t);
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    this.controls.target.lerpVectors(f.target0, f.target1, k);
+    this.camera.position.copy(this.controls.target).add(offset);
+    // Geometric interpolation of the zoom: steady feeling of speed whatever the ratio.
+    this.camera.zoom = f.zoom0 * Math.pow(f.zoom1 / f.zoom0, k);
+    this.camera.updateProjectionMatrix();
+    this.controls.update();
+    if (t >= 1) this.flight = null;
+    this.requestRender();
+  }
+
   /** Assembly occurrences highlighted like the hovered one (node hovered in the tree); [] removes them. */
   highlightComponents(keys: readonly string[]): void {
     this.assembly.setMarked(keys);
@@ -954,6 +1002,7 @@ export class Viewer {
   /** Places the camera (without animation). */
   setCameraState(s: CameraState): void {
     this.animation = null;
+    this.flight = null;
     this.camera.up.set(...s.up);
     this.camera.position.set(...s.position);
     this.controls.target.set(...s.target);
@@ -1278,6 +1327,7 @@ export class Viewer {
     // Video capture in progress: the view is not redrawn (size and framing are those of the video).
     if (this.capture) return;
     if (this.animation) this.stepAnimation();
+    if (this.flight) this.stepFlight();
     if (!this.needsRender) return;
     this.needsRender = false;
     this.renderFrame();
@@ -1313,6 +1363,10 @@ export class Viewer {
     if (this.animation) {
       this.animation.t0 = -Infinity;
       this.stepAnimation();
+    }
+    if (this.flight) {
+      this.flight.t0 = -Infinity;
+      this.stepFlight();
     }
     const gridShown = this.grid.visible;
     if (!grid) this.grid.visible = false;
@@ -1409,6 +1463,7 @@ export class Viewer {
 
   private animateTo(dir: THREE.Vector3, up: THREE.Vector3): void {
     const from = this.camera.position.clone().sub(this.controls.target).normalize();
+    this.flight = null;
     this.animation = { from, to: dir.clone().normalize(), up0: this.camera.up.clone(), up1: up.clone(), t0: performance.now() };
   }
 
@@ -1921,6 +1976,14 @@ export class Viewer {
     this.setHover(refused ? null : hover);
   };
 
+  /** Displayed plane (base or reference) under the pointer. */
+  private planeAt(ev: PointerEvent): string | null {
+    if (!this.planes.children.length) return null;
+    this.raycaster.setFromCamera(this.ndc(ev), this.camera);
+    const q = this.raycaster.intersectObjects(this.planes.children, true).find((h) => h.object.userData.plane);
+    return q ? (q.object.userData.plane as string) : null;
+  }
+
   private onPointerDown = (ev: PointerEvent): void => {
     this.down = { x: ev.clientX, y: ev.clientY };
   };
@@ -1954,19 +2017,17 @@ export class Viewer {
     if (this.assembly.active && this.matePick) {
       const p = this.mateEv(ev);
       if (p) this.matePick.onPick(p);
+      else if (!ev.ctrlKey && !ev.metaKey && !ev.shiftKey && !this.assembly.pick(this.ndc(ev)) && !this.planeAt(ev)) this.events.emptyPick?.();
       return;
     }
     if (this.assembly.active) {
-      if (this.assembly.dragging) return;
+      if (this.assembly.dragging || this.assembly.overGizmo) return;
       const hit = this.assembly.pick(this.ndc(ev));
-      if (!hit && this.planes.children.length) {
-        // Click on empty space over a displayed plane (base or reference): selects the plane.
-        this.raycaster.setFromCamera(this.ndc(ev), this.camera);
-        const q = this.raycaster.intersectObjects(this.planes.children, true).find((h) => h.object.userData.plane);
-        if (q) {
-          this.events.planePick?.(q.object.userData.plane as string);
-          return;
-        }
+      // Click on empty space over a displayed plane (base or reference): selects the plane.
+      const plane = hit ? null : this.planeAt(ev);
+      if (plane) {
+        this.events.planePick?.(plane);
+        return;
       }
       this.events.componentPick?.(hit?.key ?? null, ev.ctrlKey || ev.metaKey || ev.shiftKey, hit ? { faceIndex: hit.faceIndex, point: hit.point.toArray() as [number, number, number] } : null);
       return;

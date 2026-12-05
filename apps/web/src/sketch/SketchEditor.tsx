@@ -67,6 +67,7 @@ const GLYPHS: Record<SkConstraint["type"], string> = {
   concentric: "◎",
   pointOnCurve: "•",
   midpoint: "M",
+  quadrant: "⊕",
   symmetric: "⇋",
   fix: "⚓",
 };
@@ -78,6 +79,31 @@ function distToSegment(p: S, a: S, b: S): number {
   const dy = b.y - a.y;
   const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
   return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+/** Middle of an arc, counter-clockwise from `s` to `e` around `c` (orientation of the sketch arcs). */
+function arcMiddle(c: S, s: S, e: S): S {
+  const a0 = Math.atan2(s.y - c.y, s.x - c.x);
+  let a1 = Math.atan2(e.y - c.y, e.x - c.x);
+  if (a1 <= a0) a1 += 2 * Math.PI;
+  const r = Math.hypot(s.x - c.x, s.y - c.y);
+  const m = (a0 + a1) / 2;
+  return { x: c.x + r * Math.cos(m), y: c.y + r * Math.sin(m) };
+}
+
+/** Point at half the length of a polyline. */
+function halfway(pts: S[]): S {
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i]!.x - pts[i - 1]!.x, pts[i]!.y - pts[i - 1]!.y);
+  let left = total / 2;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1]!;
+    const b = pts[i]!;
+    const l = Math.hypot(b.x - a.x, b.y - a.y);
+    if (l >= left && l > 0) return { x: a.x + ((b.x - a.x) * left) / l, y: a.y + ((b.y - a.y) * left) / l };
+    left -= l;
+  }
+  return pts[pts.length - 1]!;
 }
 
 /** Centre of a polyline lying on a circle (through three of its points), otherwise null (segment, ellipse, spline). */
@@ -371,10 +397,132 @@ export function SketchEditor(props: { viewer: Viewer }) {
   /** Element of another feature the last picked point snapped to (highlighted while drawing). */
   let snapped: ExtCandidate | null = null;
 
+  /** Midpoint of the line or arc under the cursor while drawing (screen); `on`: the picked point snaps to it. */
+  let midMark: { s: S; on: boolean } | null = null;
+  const [midShown, setMidShown] = createSignal<{ s: S; on: boolean } | null>(null);
+
+  /**
+   * Line or arc under the cursor whose midpoint can be picked: curve of the sketch (external references included),
+   * otherwise line or arc of another sketch, straight or circular edge of the body (`ext`, referenced on commit).
+   */
+  function lineUnder(sx: number, sy: number, ext: ExtCandidate | null): { mid: S; own?: string; ext?: ExtCandidate } | null {
+    const c = { x: sx, y: sy };
+    const midOf = (s: S[]) => ({ x: (s[0]!.x + s[s.length - 1]!.x) / 2, y: (s[0]!.y + s[s.length - 1]!.y) / 2 });
+    /** Middle (screen) of a line or an arc of a sketch, `p`: its points; null for the other curves. */
+    const middle = (g: SkGeometry, p: Map<string, Pt>, screen: S[]): S | null => {
+      if (g.type === "line") return screen.length >= 2 ? midOf(screen) : null;
+      if (g.type !== "arc") return null;
+      const [o, a, e] = [p.get(g.c), p.get(g.start), p.get(g.end)];
+      return o && a && e ? toScreen(arcMiddle(o, a, e)) : null;
+    };
+    let best: { mid: S; own: string } | null = null;
+    let bestD = CURVE_TOL;
+    for (const k of screenCurves()) {
+      if (k.g.type !== "line" && k.g.type !== "arc") continue;
+      const d = distToPolyline(c, k.s);
+      const mid = d < bestD ? middle(k.g, pts(), k.s) : null;
+      if (mid) {
+        bestD = d;
+        best = { mid, own: k.g.id };
+      }
+    }
+    if (best) return best;
+    if (!ext?.path || ext.dot || ext.path.length < 2) return null;
+    const pk = ext.pick;
+    if (pk.kind === "sketch") {
+      const g = pk.geometry.find((x) => x.id === pk.entity);
+      const mid = g ? middle(g, pointMap(pk.geometry), ext.path) : null;
+      return mid ? { mid, ext } : null;
+    }
+    if (pk.kind !== "edge") return null;
+    const a = pk.points[0]!;
+    const b = pk.points[pk.points.length - 1]!;
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    // Straight edge: all its points on the chord; circular edge (not closed): middle of the arc, half its length.
+    if (len > 1e-9 && pk.points.every((p) => Math.abs((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / len <= 1e-6 * Math.max(1, len))) return { mid: midOf(ext.path), ext };
+    if (len > 1e-6 && circleCenter(pk.points)) return { mid: toScreen(halfway(pk.points)), ext };
+    return null;
+  }
+
+  /** Quadrants of the circle or arc under the cursor while drawing (screen); `on`: index of the one snapped to. */
+  let quadMark: { s: S[]; on: number } | null = null;
+  const [quadShown, setQuadShown] = createSignal<{ s: S[]; on: number } | null>(null);
+
+  /**
+   * Circle or arc under the cursor whose quadrants (X+, Y+, X−, Y− of the sketch around its centre) can be picked:
+   * curve of the sketch, otherwise circle or arc of another sketch, circular edge of the body (`ext`). An arc only
+   * offers the quadrants it goes through.
+   */
+  function circleUnder(sx: number, sy: number, ext: ExtCandidate | null): { quads: { p: S; axis: "x" | "y" }[]; own?: string; ext?: ExtCandidate } | null {
+    const c = { x: sx, y: sy };
+    const DIRS = [
+      { dx: 1, dy: 0, axis: "x" as const },
+      { dx: 0, dy: 1, axis: "y" as const },
+      { dx: -1, dy: 0, axis: "x" as const },
+      { dx: 0, dy: -1, axis: "y" as const },
+    ];
+    /** Quadrants (sketch) of a circle / arc around `o`; `keep`: is this quadrant on the curve. */
+    const around = (o: S, r: number, keep: (q: S) => boolean) => DIRS.map((d) => ({ p: { x: o.x + d.dx * r, y: o.y + d.dy * r }, axis: d.axis })).filter((q) => keep(q.p));
+    const ofGeometry = (g: SkGeometry, p: Map<string, Pt>) => {
+      const o = g.type === "circle" || g.type === "arc" ? p.get(g.c) : undefined;
+      if (!o) return null;
+      if (g.type === "circle") return around(o, g.r, () => true);
+      const [a, e] = [p.get((g as Extract<SkGeometry, { type: "arc" }>).start), p.get((g as Extract<SkGeometry, { type: "arc" }>).end)];
+      if (!a || !e) return null;
+      // Counter-clockwise from start to end.
+      const a0 = Math.atan2(a.y - o.y, a.x - o.x);
+      const span = (((Math.atan2(e.y - o.y, e.x - o.x) - a0) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+      const r = Math.hypot(a.x - o.x, a.y - o.y);
+      const inside = (q: S) => ((((Math.atan2(q.y - o.y, q.x - o.x) - a0) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) <= span + 1e-9;
+      // Ends and middle of the arc: already snap points of their own.
+      const m = arcMiddle(o, a, e);
+      const taken = (q: S) => [a, e, m].some((t) => Math.hypot(q.x - t.x, q.y - t.y) < r * 1e-6);
+      return around(o, r, (q) => inside(q) && !taken(q));
+    };
+    let best: { quads: { p: S; axis: "x" | "y" }[]; own: string } | null = null;
+    let bestD = CURVE_TOL;
+    for (const k of screenCurves()) {
+      if (k.g.type !== "circle" && k.g.type !== "arc") continue;
+      const d = distToPolyline(c, k.s);
+      const quads = d < bestD ? ofGeometry(k.g, pts()) : null;
+      if (quads?.length) {
+        bestD = d;
+        best = { quads, own: k.g.id };
+      }
+    }
+    if (best) return best;
+    if (!ext?.path || ext.dot || ext.path.length < 2) return null;
+    const pk = ext.pick;
+    if (pk.kind === "sketch") {
+      const g = pk.geometry.find((x) => x.id === pk.entity);
+      const quads = g ? ofGeometry(g, pointMap(pk.geometry)) : null;
+      return quads?.length ? { quads, ext } : null;
+    }
+    if (pk.kind !== "edge") return null;
+    const o = circleCenter(pk.points);
+    if (!o) return null;
+    const r = Math.hypot(pk.points[0]!.x - o.x, pk.points[0]!.y - o.y);
+    const quads = around(o, r, (q) => distToPolyline(q, pk.points) < Math.max(r * 0.02, 1e-6));
+    return quads.length ? { quads, ext } : null;
+  }
+
+  /** True when (sx, sy) is on the midpoint or a quadrant of a curve of the sketch (a drawing tool then starts there). */
+  const onOwnMidpoint = (sx: number, sy: number) => {
+    const m = lineUnder(sx, sy, null);
+    if (m && Math.hypot(m.mid.x - sx, m.mid.y - sy) < POINT_TOL + 2) return true;
+    const q = circleUnder(sx, sy, null);
+    return !!q && q.quads.some((k) => {
+      const s = toScreen(k.p);
+      return Math.hypot(s.x - sx, s.y - sy) < POINT_TOL + 2;
+    });
+  };
+
   /** Picked point: existing point under the cursor, otherwise position (with horizontal/vertical inference). */
   const [inference, setInference] = createSignal<"H" | "V" | null>(null);
   function pick(sx: number, sy: number, from?: PickPoint, commit = false): PickPoint | null {
     snapped = null;
+    midMark = null;
+    quadMark = null;
     const hit = hitTest(sx, sy, true);
     if (hit) {
       const p = hit === SKETCH_ORIGIN ? { x: 0, y: 0 } : (geometry().find((g) => g.id === hit) as Pt);
@@ -390,6 +538,51 @@ export function SketchEditor(props: { viewer: Viewer }) {
         snapped = ext;
         setInference(null);
         return commit ? { id: addExternal(ext.pick) ?? undefined, x: q.x, y: q.y } : { x: q.x, y: q.y };
+      }
+    }
+    // Midpoint of a line or an arc (of the sketch, of another sketch, edge of the body): shown while the cursor
+    // is on the curve, the point snaps to it near it ("midpoint" constraint).
+    const line = lineUnder(sx, sy, ext);
+    if (line) {
+      midMark = { s: line.mid, on: false };
+      if (Math.hypot(line.mid.x - sx, line.mid.y - sy) < POINT_TOL + 2) {
+        const q = toSketch(line.mid.x, line.mid.y);
+        if (q) {
+          midMark.on = true;
+          snapped = line.ext ?? null;
+          setInference(null);
+          if (!commit) return q;
+          const id = line.own ?? (line.ext ? addExternal(line.ext.pick) : null);
+          return id ? { ...q, mid: id } : q;
+        }
+      }
+    }
+    // Quadrants of a circle or an arc (X+, Y+, X−, Y− around its centre): shown while the cursor is on the curve,
+    // the point snaps to the nearest one near it ("quadrant" constraint).
+    const circle = circleUnder(sx, sy, ext);
+    if (circle) {
+      const screen = circle.quads.map((k) => toScreen(k.p));
+      quadMark = { s: screen, on: -1 };
+      let i = -1;
+      let bestD = POINT_TOL + 2;
+      screen.forEach((s, j) => {
+        const d = Math.hypot(s.x - sx, s.y - sy);
+        if (d < bestD) {
+          bestD = d;
+          i = j;
+        }
+      });
+      if (i >= 0) {
+        const k = circle.quads[i]!;
+        quadMark.on = i;
+        snapped = circle.ext ?? null;
+        setInference(null);
+        if (!commit) return { x: k.p.x, y: k.p.y };
+        const id = circle.own ?? (circle.ext ? addExternal(circle.ext.pick) : null);
+        const g = id ? geometry().find((x) => x.id === id) : undefined;
+        // An external edge projected as something other than a circle / arc: point on it only.
+        if (id && (g?.type === "circle" || g?.type === "arc")) return { x: k.p.x, y: k.p.y, quad: { curve: id, axis: k.axis } };
+        return id ? { x: k.p.x, y: k.p.y, on: id } : { x: k.p.x, y: k.p.y };
       }
     }
     // Edge of the body or curve of another sketch, outside the sketch's own curves: the point is placed on it
@@ -511,9 +704,13 @@ export function SketchEditor(props: { viewer: Viewer }) {
         return;
       }
     }
+    midMark = null;
+    quadMark = null;
     const cursor = picksExternal() ? toSketch(p.x, p.y) : pick(p.x, p.y, pendingFrom());
     const hover = hitTest(p.x, p.y);
     setSession({ cursor, hover });
+    setMidShown(!ev.buttons && DRAWING_TOOLS.has(session.tool) ? midMark : null);
+    setQuadShown(!ev.buttons && DRAWING_TOOLS.has(session.tool) ? quadMark : null);
     setExtHover(ev.buttons ? null : picksExternal() ? externalOver(hover, p.x, p.y) : DRAWING_TOOLS.has(session.tool) ? snapped : null);
   }
 
@@ -542,7 +739,7 @@ export function SketchEditor(props: { viewer: Viewer }) {
     const pend = session.pending;
     // Drawing tool with nothing being drawn: a click on a curve of the sketch switches back to the selection tool and
     // selects it. A point stays a starting point of the drawing; axes and external references are not concerned.
-    if (DRAWING_TOOLS.has(session.tool) && !pend && !session.textAt && !hitTest(sx, sy, true)) {
+    if (DRAWING_TOOLS.has(session.tool) && !pend && !session.textAt && !hitTest(sx, sy, true) && !onOwnMidpoint(sx, sy)) {
       const own = hitTest(sx, sy);
       const g = own ? geometry().find((x) => x.id === own) : undefined;
       if (own && g && g.type !== "point" && !g.external) {
@@ -959,6 +1156,16 @@ export function SketchEditor(props: { viewer: Viewer }) {
           }}
         </For>
         {/* Two Show: one ternary over the accessor let the circle read `dot` of an edge for one update (crash). */}
+        <Show when={quadShown()}>
+          {(m) => (
+            <For each={m().s}>
+              {(s, i) => <path d={`M${s.x},${s.y - 5}L${s.x + 5},${s.y}L${s.x},${s.y + 5}L${s.x - 5},${s.y}Z`} class="sk-quad-mark" classList={{ on: i() === m().on }} />}
+            </For>
+          )}
+        </Show>
+        <Show when={midShown()}>
+          {(m) => <path d={`M${m().s.x - 5},${m().s.y + 4}L${m().s.x},${m().s.y - 5}L${m().s.x + 5},${m().s.y + 4}Z`} class="sk-mid-mark" classList={{ on: m().on }} />}
+        </Show>
         <Show when={extHover()?.dot}>{(d) => <circle cx={d().x} cy={d().y} r={4.5} class="sk-ext-hover dot" />}</Show>
         <Show when={extHover() && !extHover()!.dot && extHover()!.path}>{(p) => <path d={pathOf(p())} class="sk-ext-hover" />}</Show>
         <Show when={mirrorPreview()}>

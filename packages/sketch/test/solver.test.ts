@@ -161,3 +161,81 @@ describe("projected geometry", () => {
     expect(pt(free.geometry, "c").x).toBeCloseTo(30, 6); // only the free line moves
   });
 });
+
+describe("midpoint of an arc", () => {
+  type Pt = { x: number; y: number };
+  /** Arc centred on the origin, radius 10, counter-clockwise from 0° to `deg` (centre and start fixed), point `m` near its middle. */
+  function arcSketch(deg: number, near: { x: number; y: number }): SketchData {
+    const s = emptySketch();
+    const a = (deg * Math.PI) / 180;
+    s.geometry = [
+      { id: "c", type: "point", x: 0, y: 0 },
+      { id: "s", type: "point", x: 10, y: 0 },
+      { id: "e", type: "point", x: 10 * Math.cos(a), y: 10 * Math.sin(a) },
+      { id: "m", type: "point", ...near },
+      { id: "arc", type: "arc", c: "c", start: "s", end: "e" },
+    ];
+    s.constraints = [
+      { id: "fc", type: "fix", point: "c" },
+      { id: "fs", type: "fix", point: "s" },
+      { id: "mid", type: "midpoint", point: "m", curve: "arc" },
+    ];
+    return s;
+  }
+
+  it("puts the point at the middle of the arc, without redundancy; the point adds no degree of freedom", () => {
+    for (const [deg, near, at] of [
+      [90, { x: 6, y: 8 }, 45],
+      [270, { x: -6, y: 7 }, 135],
+    ] as const) {
+      const s = arcSketch(deg, near);
+      const r = solver.solve(s);
+      expect(r.ok).toBe(true);
+      expect(r.redundant).toEqual([]);
+      expect(r.conflicting).toEqual([]);
+      // Without the point: the arc alone (end free on its radius).
+      const alone = solver.solve({ ...s, geometry: s.geometry.filter((g) => g.id !== "m"), constraints: s.constraints.filter((c) => c.id !== "mid") });
+      expect(r.dof).toBe(alone.dof);
+      // On the circle, equidistant from the ends, on the arc side (near the expected middle, not opposite).
+      const [m, c, a, e] = ["m", "c", "s", "e"].map((id) => pt(r.geometry, id)) as [Pt, Pt, Pt, Pt];
+      const d = (p: Pt, q: Pt) => Math.hypot(p.x - q.x, p.y - q.y);
+      expect(d(m, c)).toBeCloseTo(d(a, c), 6);
+      expect(d(m, a)).toBeCloseTo(d(m, e), 6);
+      const t = (at * Math.PI) / 180;
+      expect(d(m, { x: 10 * Math.cos(t), y: 10 * Math.sin(t) })).toBeLessThan(2);
+    }
+  });
+});
+
+describe("quadrant of a circle", () => {
+  it("puts the point on the circle level with its centre (X+, Y−), it follows the circle; no redundancy, no added freedom", () => {
+    for (const [axis, near, at] of [
+      ["x", { x: 33, y: 22 }, { x: 35, y: 20 }],
+      ["y", { x: 9, y: 6 }, { x: 10, y: 5 }],
+    ] as const) {
+      const s = emptySketch();
+      s.geometry = [
+        { id: "c", type: "point", x: 10, y: 20 },
+        { id: "k", type: "circle", c: "c", r: 15 },
+        { id: "q", type: "point", ...near },
+      ];
+      s.constraints = [
+        { id: "fc", type: "fix", point: "c" },
+        { id: "quad", type: "quadrant", point: "q", curve: "k", axis },
+      ];
+      const r = solver.solve(s);
+      expect(r.ok).toBe(true);
+      expect(r.redundant).toEqual([]);
+      expect(r.conflicting).toEqual([]);
+      const alone = solver.solve({ ...s, geometry: s.geometry.filter((g) => g.id !== "q"), constraints: s.constraints.filter((c) => c.id !== "quad") });
+      expect(r.dof).toBe(alone.dof);
+      // On the circle (free radius), level with the centre, on the side of the starting position.
+      const q = r.geometry.find((g) => g.id === "q") as { x: number; y: number };
+      const k = r.geometry.find((g) => g.id === "k") as { r: number };
+      expect(Math.hypot(q.x - 10, q.y - 20)).toBeCloseTo(k.r, 6);
+      if (axis === "x") expect(q.y).toBeCloseTo(20, 6);
+      else expect(q.x).toBeCloseTo(10, 6);
+      expect(Math.sign(axis === "x" ? q.x - 10 : q.y - 20)).toBe(Math.sign(axis === "x" ? at.x - 10 : at.y - 20));
+    }
+  });
+});

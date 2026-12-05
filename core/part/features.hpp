@@ -49,6 +49,7 @@ FeatureOutput buildFrameMembers(const BuildContext& ctx);
 // Sheet metal (sheetmetal.cpp)
 FeatureOutput buildSheetBase(const BuildContext& ctx);
 FeatureOutput buildEdgeFlange(const BuildContext& ctx);
+FeatureOutput buildSheetCorner(const BuildContext& ctx);
 FeatureOutput buildSheetCut(const BuildContext& ctx);
 FeatureOutput buildSketchedBend(const BuildContext& ctx);
 FeatureOutput buildSheetFlat(const BuildContext& ctx);

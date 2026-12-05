@@ -8,6 +8,7 @@
 #include "part/sheet.hpp"
 
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
@@ -704,6 +705,163 @@ FeatureOutput buildEdgeFlange(const BuildContext& ctx) {
   for (const Body& b : parts) ptrs.push_back(&b);
   const Body tool = booleanNamed(ctx, ptrs, false, "flange");
   Body result = booleanNamed(ctx, {&body, &tool}, false, "flange");
+  nameMissing(ctx, result, "sheet");
+  result.sheet = std::make_shared<const SheetState>(std::move(s));
+  result.tool = std::make_shared<const Tool>(Tool{tool.shape, tool.names, false});
+  return result;
+}
+
+/**
+ * Closed corner: the end face (across the thickness) of a flat part of the sheet is extended in its plane up to the
+ * neighbouring perpendicular part, which closes the corner between two walls folded from different features (e.g. the
+ * side of an open-profile base flange and an edge flange). "overlap": the extended wall covers the edge of the other
+ * one, which is shortened (gap on its side); "butt": the extended wall stops against the inner face of the other one,
+ * at the gap. The extensions are carried over into the flat pattern. No face designated: every corner found.
+ * Corner relief ("rect"): where the bend of the extended wall meets the bend of the other wall, the end of the other
+ * bend is removed over the band of the first one (square relief in the flat pattern, no bend end sticking out).
+ */
+FeatureOutput buildSheetCorner(const BuildContext& ctx) {
+  const Body* prev = ctx.prev();
+  if (!ctx.sheet() || !prev) throw FeatureError("Créez d'abord une tôle de base");
+  if (ctx.sheet()->flattened) throw FeatureError("La tôle est mise à plat : placez le coin fermé avant la mise à plat");
+  std::string mode = ctx.str("mode");
+  if (mode.empty()) mode = "overlap";
+  const double gap = ctx.str("gap").empty() ? 0 : ctx.num("gap");
+  if (gap < 0) throw FeatureError("Le jeu ne peut pas être négatif");
+  SheetState s = *ctx.sheet();
+  const double T = s.thickness, R = s.radius;
+  if (gap >= T) throw FeatureError("Le jeu doit être inférieur à l'épaisseur");
+  std::string relief = ctx.str("relief");
+  if (relief.empty()) relief = "rect";
+  const double tol = std::max(refTolerance(prev), T * 0.02);
+  const bool designated = hasRefs(ctx, TopAbs_FACE);
+  struct Corner {
+    TopoDS_Face face;  // end face of the plate (in the plate solid, not merged with the neighbouring faces)
+    size_t plate;
+    V c, d, np;    // face centre, outward normal of the face, normal of its plate
+    double reach;  // extension length
+    double outer;  // distance from the face to the outer face of the neighbouring wall
+  };
+  // Candidates: the planar end faces (across the thickness) of every plate, with the wall they meet when extended.
+  std::vector<Corner> candidates;
+  for (size_t i = 0; i < s.plates.size(); i++) {
+    const auto& p = s.plates[i];
+    const TopoDS_Shape pf = moved(p.flat, p.fold);
+    const V np = applyDir(p.fold, s.n);
+    for (TopExp_Explorer fx(pf, TopAbs_FACE); fx.More(); fx.Next()) {
+      const TopoDS_Face face = TopoDS::Face(fx.Current());
+      const BRepAdaptor_Surface surf(face);
+      if (surf.GetType() != GeomAbs_Plane) continue;
+      V d = surf.Plane().Axis().Direction().XYZ();
+      if (face.Orientation() == TopAbs_REVERSED) d = -d;
+      if (std::abs(np.Dot(d)) > 1e-6) continue;
+      GProp_GProps g;
+      BRepGProp::SurfaceProperties(face, g);
+      const V c = g.CentreOfMass().XYZ();
+      const auto e = extentIn(face, c, unit(d.Crossed(np)), d, np);
+      if (!e || std::abs(e->second.Z() - e->first.Z() - T) > tol) continue;
+      std::optional<double> best;
+      for (size_t j = 0; j < s.plates.size(); j++) {
+        if (j == i) continue;
+        const auto& q = s.plates[j];
+        const V nq = applyDir(q.fold, s.n);
+        if (std::abs(std::abs(nq.Dot(d)) - 1) > 1e-6) continue;
+        const double delta = (apply(q.fold, s.mid) - c).Dot(d);
+        if (delta <= T / 2 - tol) continue;
+        if (distanceTo(c + d * delta, moved(q.flat, q.fold)) > tol) continue;
+        if (!best || delta < *best) best = delta;
+      }
+      if (!best) continue;
+      const double reach = mode == "butt" ? *best - T / 2 - gap : *best + T / 2;
+      candidates.push_back({face, i, c, d, np, reach, *best + T / 2});
+    }
+  }
+  std::vector<Corner> corners;
+  if (designated) {
+    // Designated face of the body: the candidate in the same plane, facing the same way, that it touches.
+    for (const TopoDS_Shape& shape : resolveRefs(ctx, *prev, TopAbs_FACE)) {
+      const TopoDS_Face face = TopoDS::Face(shape);
+      const BRepAdaptor_Surface surf(face);
+      if (surf.GetType() != GeomAbs_Plane) throw FeatureError("Coin fermé : choisissez une face plane en bout de paroi (sur l'épaisseur)");
+      // Normal of the plane only (the orientation of the face in the body is not needed: coplanar and touching).
+      const V d = surf.Plane().Axis().Direction().XYZ();
+      const V o = surf.Plane().Location().XYZ();
+      const auto it = std::find_if(candidates.begin(), candidates.end(), [&](const Corner& k) {
+        if (std::abs(k.d.Dot(d)) < 1 - 1e-6 || std::abs((k.c - o).Dot(d)) > tol) return false;
+        BRepExtrema_DistShapeShape dist(face, k.face);
+        return dist.IsDone() && dist.Value() <= tol;
+      });
+      if (it == candidates.end()) throw FeatureError("Coin fermé : aucune paroi perpendiculaire en face de cette face");
+      if (it->reach <= 1e-6) throw FeatureError("Coin fermé : le coin est déjà fermé");
+      if (std::none_of(corners.begin(), corners.end(), [&](const Corner& k) { return k.face.IsSame(it->face); })) corners.push_back(*it);
+    }
+  } else {
+    // Automatic: only the walls close to the face (corners left open by the bends).
+    for (const Corner& k : candidates)
+      if (k.reach > 1e-6 && k.reach <= R + 2 * T + tol) corners.push_back(k);
+  }
+  if (corners.empty()) throw FeatureError("Coin fermé : aucun coin ouvert trouvé entre deux parois");
+
+  Body body = *prev;
+  body.tool = nullptr;
+  body.sheet = nullptr;
+  std::vector<Body> parts;
+  const double eps = std::max(T * 0.01, 1e-3);
+  for (size_t k = 0; k < corners.size(); k++) {
+    const Corner& co = corners[k];
+    const V u = unit(co.d.Crossed(co.np));
+    const auto e = *extentIn(co.face, co.c, u, co.d, co.np);
+    if (relief != "none") {
+      // Bend that carries the plate: zone along the corner direction, touching the plate.
+      const TopoDS_Shape pf = moved(s.plates[co.plate].flat, s.plates[co.plate].fold);
+      const SheetState::Zone* bend = nullptr;
+      for (const auto& z : s.zones)
+        if (std::abs(std::abs(z.geo.u.Dot(co.d)) - 1) < 1e-6) {
+          BRepExtrema_DistShapeShape dist(z.folded, pf);
+          if (dist.IsDone() && dist.Value() <= tol) {
+            bend = &z;
+            break;
+          }
+        }
+      if (bend) {
+        // Frame: d (towards the corner), np (plate normal), b (in the plate plane, towards its bend).
+        V b = unit(co.d.Crossed(co.np));
+        if ((centroid(bend->folded) - co.c).Dot(b) < 0) b = -b;
+        const auto pe = *extentIn(pf, co.c, b, co.d, co.np);
+        const double start = pe.second.X();  // edge of the plate on the bend side
+        // Inner side of the bend: towards its centre of curvature.
+        const double side = (bend->geo.c - co.c).Dot(co.np) > 0 ? 1 : -1;
+        const double n0 = side * (T / 2 + R), n1 = -side * (T / 2 + eps);
+        const TopoDS_Shape box = slab(co.c + b * start + co.np * std::min(n0, n1), co.d * (co.outer + eps), co.np * std::abs(n1 - n0),
+                                      b * (R + 2 * T + eps));
+        if (volume(boolean(Op::Common, prev->shape, box)) > 1e-9) {
+          cutSheet(s, box);
+          Body cut;
+          cut.shape = box;
+          body = booleanNamed(ctx, {&body, &cut}, true, "relief");
+        }
+      }
+    }
+    if (mode != "butt") {
+      // Overlap: the neighbouring wall is shortened under the extension, plus the gap on both sides.
+      const V o = co.c + u * e.first.X() + co.d * eps + co.np * (e.first.Z() - gap);
+      const TopoDS_Shape cutter = slab(o, u * (e.second.X() - e.first.X()), co.d * (co.reach + eps), co.np * (e.second.Z() - e.first.Z() + 2 * gap));
+      cutSheet(s, cutter);
+      Body cut;
+      cut.shape = cutter;
+      body = booleanNamed(ctx, {&body, &cut}, true, "corner");
+    }
+    const TopoDS_Shape ext = prism(co.face, co.d * co.reach);
+    SheetState::Plate& p = s.plates[co.plate];
+    const TopoDS_Shape extFlat = moved(ext, p.fold.Inverted());
+    p.flat = fuseAll({p.flat, extFlat});
+    s.flat = fuseAll({s.flat, extFlat});
+    addPiece(ctx, parts, ext, "corner(" + std::to_string(k) + ")");
+  }
+  std::vector<const Body*> ptrs;
+  for (const Body& b : parts) ptrs.push_back(&b);
+  const Body tool = booleanNamed(ctx, ptrs, false, "corner");
+  Body result = booleanNamed(ctx, {&body, &tool}, false, "corner");
   nameMissing(ctx, result, "sheet");
   result.sheet = std::make_shared<const SheetState>(std::move(s));
   result.tool = std::make_shared<const Tool>(Tool{tool.shape, tool.names, false});

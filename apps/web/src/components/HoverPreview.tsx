@@ -33,6 +33,7 @@ const previews: Record<string, string> = {
   // Sheet metal.
   "sheetmetal.sheetBase": "sm-base.webm",
   "sheetmetal.edgeFlange": "sm-edge-flange.webm",
+  "sheetmetal.sheetCorner": "sm-corner.webm",
   "sheetmetal.sheetCut": "sm-cut.webm",
   "sheetmetal.sketchedBend": "sm-sketched-bend.webm",
   "sheetmetal.sheetFlat": "sm-flat.webm",

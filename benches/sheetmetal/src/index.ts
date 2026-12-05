@@ -12,6 +12,7 @@ const ICONS = {
   base: svg('<path d="M3 15l9-4 9 4-9 4z"/><path d="M3 15v1.5l9 4 9-4V15"/>'),
   flange: svg('<path d="M3 17l9-4 6 2.7"/><path d="M18 15.7V6l3-1.3v9.7z"/><path d="M3 17v1.5l9-4"/>'),
   cut: svg('<path d="M3 15l9-4 9 4-9 4z"/><ellipse cx="12" cy="15" rx="3" ry="1.3"/><path d="M12 4v7" stroke-dasharray="2 1.5"/>'),
+  corner: svg('<path d="M4 18V8l7-3v10z"/><path d="M11 15l9 3V8l-9-3"/><path d="M11 5v10" stroke-dasharray="2 1.5"/><circle cx="11" cy="15" r="2.2"/>'),
   lineBend: svg('<path d="M3 16l7-3 4 1.8"/><path d="M14 14.8 20 9l1 .4-6 5.8"/><path d="M10 13l4 1.8" stroke-dasharray="1.5 1.5"/><path d="M3 16v1.3l7-3"/>'),
   flat: svg('<path d="M3 16l9-4 9 4-9 4z"/><path d="M8.5 13.5l7 3.2" stroke-dasharray="2 1.5"/><path d="M14 5v4m-2-2 2 2 2-2"/>'),
   dxf: svg('<path d="M5 3h10l4 4v14H5z"/><path d="M15 3v4h4"/><path d="M8 17l8-6M8 11l8 6" stroke-dasharray="2 1.5"/>'),
@@ -113,6 +114,44 @@ const features: FeatureDefinition[] = [
         en: "Click one or more straight edges on the top or bottom of the sheet.",
       },
     },
+    refPreview: true,
+  },
+  {
+    type: "sheetCorner",
+    label: { fr: "Coin fermé", en: "Closed corner" },
+    icon: ICONS.corner,
+    params: [
+      {
+        key: "mode",
+        label: { fr: "Fermeture", en: "Corner type" },
+        kind: "enum",
+        default: "overlap",
+        options: [
+          { value: "overlap", label: { fr: "Recouvrement (la paroi prolongée couvre l'autre)", en: "Overlap (the extended wall covers the other)" } },
+          { value: "butt", label: { fr: "Bout à bout (contre la face intérieure de l'autre)", en: "Butt (against the inner face of the other)" } },
+        ],
+      },
+      { key: "gap", label: { fr: "Jeu", en: "Gap" }, kind: "length", default: "0.2" },
+      {
+        key: "relief",
+        label: { fr: "Grugeage (dégagement de coin)", en: "Corner relief" },
+        kind: "enum",
+        default: "rect",
+        options: [
+          { value: "rect", label: { fr: "Rectangulaire", en: "Rectangular" } },
+          { value: "none", label: { fr: "Aucun", en: "None" } },
+        ],
+      },
+    ],
+    refs: {
+      kind: "face",
+      label: { fr: "Faces en bout de paroi", en: "Wall end faces" },
+      hint: {
+        fr: "Cliquez la face d'épaisseur au bout d'une paroi : elle est prolongée jusqu'à la paroi voisine. Aucune face : tous les coins ouverts.",
+        en: "Click the thickness face at the end of a wall: it is extended up to the neighbouring wall. No face: every open corner.",
+      },
+    },
+    refPreview: true,
   },
   {
     type: "sheetCut",
@@ -161,11 +200,11 @@ export const sheetMetalBench: Bench = {
   features,
   ribbon: [
     { label: { fr: "Esquisse", en: "Sketch" }, commands: [{ id: "sheetmetal.sketch", label: { fr: "Esquisse", en: "Sketch" }, icon: svg('<path d="M4 18h16M4 18V6"/><path d="m14 4 6 6-8 8H6v-6z"/>'), run: (ctx) => ctx.beginFeature("sketch") }] },
-    { label: { fr: "Tôle", en: "Sheet" }, commands: features.slice(0, 4).map(command) },
+    { label: { fr: "Tôle", en: "Sheet" }, commands: features.slice(0, 5).map(command) },
     {
       label: { fr: "Développé", en: "Flat pattern" },
       commands: [
-        command(features[4]!),
+        command(features[5]!),
         { id: "sheetmetal.exportDxf", label: { fr: "Développé DXF", en: "Flat pattern DXF" }, icon: ICONS.dxf, run: (ctx) => ctx.invoke?.("sheetmetal.exportFlatDxf") },
       ],
     },

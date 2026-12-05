@@ -245,6 +245,21 @@ export class SketchSolver {
         case "midpoint": {
           const l = byId.get(c.curve);
           if (l?.type === "line") prims.push({ ...p, type: "p2p_symmetric_ppp", p1_id: l.p1, p2_id: l.p2, p_id: c.point } as Prim);
+          else if (l?.type === "arc") {
+            // Middle of an arc: on the arc, and on the bisector of its chord (centre -> point perpendicular to start -> end).
+            // The arc rules already keep the centre equidistant from the ends: one equation each, nothing redundant.
+            prims.push({ ...p, type: "point_on_arc", p_id: c.point, a_id: l.id } as Prim);
+            prims.push({ id: `${c.id}:bisector`, type: "perpendicular_pppp", l1p1_id: l.c, l1p2_id: c.point, l2p1_id: l.start, l2p2_id: l.end } as Prim);
+          }
+          break;
+        }
+        case "quadrant": {
+          // On the circle / arc, and level with its centre (horizontal or vertical centre -> point).
+          const k = kind(c.curve);
+          const o = center(c.curve);
+          if (!o || (k !== "circle" && k !== "arc")) break;
+          prims.push(k === "circle" ? ({ ...p, type: "point_on_circle", p_id: c.point, c_id: c.curve } as Prim) : ({ ...p, type: "point_on_arc", p_id: c.point, a_id: c.curve } as Prim));
+          prims.push({ id: `${c.id}:axis`, type: c.axis === "x" ? "horizontal_pp" : "vertical_pp", p1_id: o, p2_id: c.point } as Prim);
           break;
         }
         case "symmetric":
