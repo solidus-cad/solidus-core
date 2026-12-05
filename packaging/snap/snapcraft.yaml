@@ -2,7 +2,7 @@
 # Build: snapcraft pack (LXD or Multipass), then: sudo snap install --dangerous solidus_*.snap
 name: solidus-cad
 base: core24
-version: '2026.2.1'
+version: '2026.2.2'
 title: Solidus
 icon: solidus.png
 summary: Parametric 3D CAD for mechanical design
@@ -40,9 +40,9 @@ apps:
 parts:
   solidus-cad:
     plugin: dump
-    source: https://github.com/solidus-cad/solidus-core/releases/download/v2026.2.1-full/Solidus_2026.2.1_amd64.deb
+    source: https://github.com/solidus-cad/solidus-core/releases/download/v2026.2.2-full/Solidus_2026.2.2_amd64.deb
     source-type: deb
-    source-checksum: sha256/ea6e55ceb89fe4373769593bffa5409fdc8c808b4d60efde7367361ad02d7ee7
+    source-checksum: sha256/79f6aaf4a6b1046d1a3764668d537012ad15a847da3942483f63b38554132499
     override-prime: |
       craftctl default
       # Desktop entry: icon inside the snap, lower-case name, engineering categories.
