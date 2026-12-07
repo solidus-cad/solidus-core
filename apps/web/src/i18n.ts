@@ -1428,6 +1428,7 @@ const dict = {
   "ex.cardan": { fr: "Cardan double", en: "Double universal joint" },
   "ex.press": { fr: "Presse à excentrique", en: "Eccentric press" },
   "ex.geneva": { fr: "Croix de Malte", en: "Geneva drive" },
+  "ex.gantry": { fr: "Portique avec chaînes porte-câbles", en: "Gantry with cable chains" },
   "ex.open": { fr: "Ouvrir l'assemblage (ses pièces s'ouvrent depuis son arbre)", en: "Open the assembly (its parts open from its tree)" },
   "ex.opening": { fr: "Ouverture…", en: "Opening…" },
   "ex.error": { fr: "Impossible d'ouvrir l'exemple. Vérifiez la connexion et réessayez.", en: "The example could not be opened. Check the connection and try again." },

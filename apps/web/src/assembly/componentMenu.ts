@@ -2,7 +2,7 @@ import type { MenuItem } from "../components/ContextMenu.tsx";
 import { t } from "../i18n.ts";
 import { activeSection, toggleCut } from "../section.ts";
 import { startSketch3D } from "../sketch3d/session.ts";
-import { hasModuleAction, runModuleAction } from "../host.ts";
+import { contributions, hasModuleAction, runModuleAction } from "../host.ts";
 import { canPasteComponents, componentAt, copySelection, copyToClipboard, cutToClipboard, deleteSelection, editInPlace, editPartInContext, locateComponent, partDoc, pasteFromClipboard, pickComponent, setFlexible, setOccurrenceColor, updateComponent, ws } from "../workspace.ts";
 import { openReplaceDialog } from "./ReplaceDialog.tsx";
 import { COLOR_SWATCHES, pickColor } from "../components/colorPick.ts";
@@ -35,6 +35,7 @@ export function componentMenuItems(path: string, rename?: () => void): MenuItem[
   if (top && !c.skeleton) items.push({ label: `${t("asm.replace")}…`, run: () => openReplaceDialog(c.id) });
   if (!top) return items;
 
+  for (const m of contributions("componentMenuItems")) items.push(...m.items(c.id));
   if (c.assemblyId) items.push({ label: c.flexible ? t("asm.makeRigid") : t("asm.makeFlexible"), run: () => setFlexible(c.id, !c.flexible) });
   if (rename) items.push({ label: t("tree.rename"), run: rename });
   if (!c.assemblyId) items.push({ label: c.skeleton ? t("asm.unskeleton") : t("asm.markSkeleton"), run: () => updateComponent(c.id, c.skeleton ? { skeleton: false } : { skeleton: true, fixed: true }) });

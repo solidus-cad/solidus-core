@@ -3103,6 +3103,25 @@ kbd {
 .ribbon-btn.locked .icon {
   opacity: 0.6;
 }
+/* Feature granted for a limited time (e.g. without an account during the first days): "i" with a tooltip. */
+.feature-note {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 11px;
+  height: 11px;
+  margin-left: 3px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  font: italic 700 8px/1 Georgia, serif;
+  vertical-align: 1px;
+  opacity: 0.65;
+  cursor: help;
+}
+.ribbon-btn:hover .feature-note {
+  opacity: 1;
+  color: var(--accent);
+}
 
 /* --- Checkpoints ------------------------------------------------------------------------ */
 

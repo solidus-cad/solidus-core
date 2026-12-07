@@ -15,6 +15,7 @@ import { inLamp, isExcluded, LAMP_SIDES, lampPlanes, SectionCaps, sectionPlane, 
 import { circleAt, circlePoints, snapAt, type CirclePick, type SnapPoint, type SnapTarget } from "./snap.ts";
 import { edgePoints, mateEntityAt, type MatePick, type MatePickOptions } from "./mate-pick.ts";
 import { buildAnalysis, disposeObject, moveParticles, type AnalysisOverlay } from "./analysis-layer.ts";
+import { buildInstances, moveInstances, type InstanceSpec } from "./instance-layer.ts";
 import { analysisMaterial, applyValues, type ShadingAnalysis } from "./shading-analysis.ts";
 import { renderMeshes, type RenderSnapshot, type RenderSource } from "./render-snapshot.ts";
 
@@ -196,6 +197,10 @@ export class Viewer {
   private readonly symbolTextures = new Map<"cog" | "cov", THREE.Texture>();
   /** Structures and FEM workbenches: model, loads and displayed results. */
   private readonly analysisLayers = new Map<string, THREE.Group>();
+  /** Rigid copies moved by modules (`setInstances`), by key. */
+  private readonly instanceLayers = new Map<string, THREE.Group>();
+  /** Listeners of the displayed occurrence matrices (`onAssemblyPose`). */
+  private readonly poseListeners = new Set<(matrices: Record<string, number[]> | null, all: boolean) => void>();
   /** Structures and FEM workbenches: clicks (and hovers) pick nodes or bars, identified by the caller. */
   private analysisPick: { click: (x: number, y: number) => void; move?: (x: number, y: number) => void } | null = null;
 
@@ -884,6 +889,7 @@ export class Viewer {
     this.sectionDirty = true;
     const first = !this.assembly.active && !!items?.length;
     this.assembly.setItems(items);
+    this.emitPose(items ? Object.fromEntries(items.map((i) => [i.key, i.matrix])) : null, true);
     // The occurrences may have moved: the highlighted elements follow.
     this.setMateHover(null);
     if (this.mateMarks.length) this.refreshMateMarks();
@@ -963,6 +969,43 @@ export class Viewer {
   setAssemblyMatrices(matrices: Record<string, number[]>): void {
     this.sectionDirty = true;
     this.assembly.setMatrices(matrices);
+    this.emitPose(matrices, false);
+  }
+
+  /**
+   * Subscribes to the matrices of the displayed occurrences: the whole assembly (`all`, after `setAssembly`; null when
+   * it is removed) or the occurrences moved by an animation (`setAssemblyMatrices`, Motion frame by frame).
+   * Lets a module make its own geometry follow the machine (cable chain…).
+   */
+  onAssemblyPose(cb: (matrices: Record<string, number[]> | null, all: boolean) => void): () => void {
+    this.poseListeners.add(cb);
+    return () => this.poseListeners.delete(cb);
+  }
+
+  private emitPose(matrices: Record<string, number[]> | null, all: boolean): void {
+    for (const cb of [...this.poseListeners]) cb(matrices, all);
+  }
+
+  /** Shows rigid copies of a mesh (world coordinates), or removes them (null). */
+  setInstances(key: string, spec: InstanceSpec | null): void {
+    const old = this.instanceLayers.get(key);
+    if (old) {
+      this.scene.remove(old);
+      disposeObject(old);
+      this.instanceLayers.delete(key);
+    }
+    if (spec) {
+      const g = buildInstances(spec);
+      this.instanceLayers.set(key, g);
+      this.scene.add(g);
+    }
+    this.requestRender();
+  }
+
+  /** Moves the copies of `setInstances` in place (at most as many as when they were set). */
+  moveInstances(key: string, matrices: Float32Array): void {
+    const g = this.instanceLayers.get(key);
+    if (g && moveInstances(g, matrices)) this.requestRender();
   }
 
   /**

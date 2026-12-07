@@ -1,13 +1,14 @@
 import { createEffect, createRoot, createSignal } from "solid-js";
 import { t, type TKey } from "../i18n.ts";
+import { hasFeature } from "../license.ts";
 import { catalogSource } from "../plugins/settings.ts";
 import { openContextMenu } from "./ContextMenu.tsx";
 
 /**
  * Colour marks on the ribbon: right-click on a tab or a tool button to highlight it (tinted background),
  * outline it (coloured lines) or give it a thick bottom or left border. Kept per machine in localStorage, across restarts.
- * Reserved to signed-in accounts (account module of the official builds): signed out, the marks are hidden and the
- * menu offers to sign in. Without an account module (open-core build), there is no account and the marks are free.
+ * Reserved to signed-in accounts (account module of the official builds), or to the pseudo-feature "account" (granted
+ * without an account during the first days of use): otherwise the marks are hidden and the menu offers to sign in. Without an account module (open-core build), there is no account and the marks are free.
  *
  * Applied by attributes (`data-mark`, `--mark`) set on the rendered buttons: the ribbon components are not
  * involved, a MutationObserver re-applies the marks when a workbench redraws its buttons.
@@ -29,10 +30,10 @@ interface Mark {
 
 const KEY = "cad.ribbonMarks";
 
-/** Signed-in account, or no account module at all (reactive). */
+/** Signed-in account, grace period of the account features, or no account module at all (reactive). */
 const allowed = (): boolean => {
   const src = catalogSource();
-  return !src || src.signedIn();
+  return !src || src.signedIn() || hasFeature("account");
 };
 
 export const MARK_COLORS: { color: string; name: TKey }[] = [

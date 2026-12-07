@@ -77,8 +77,13 @@ const [moduleCircle, setModuleCircle] = createSignal<((c: CirclePick) => void) |
 export function takeCirclePicking(fn: ((c: CirclePick) => void) | null): void {
   setModuleCircle(() => fn);
 }
-/** True while a module tool picks circles in the view. */
-export const modulePicking = (): boolean => !!moduleCircle();
+/** Point picking taken over by a module tool of the Tools tab (cable chain…), same rules as `takeCirclePicking`. */
+const [modulePoint, setModulePoint] = createSignal<((p: SnapPoint) => void) | null>(null);
+export function takePointPicking(fn: ((p: SnapPoint) => void) | null): void {
+  setModulePoint(() => fn);
+}
+/** True while a module tool picks circles or points in the view. */
+export const modulePicking = (): boolean => !!moduleCircle() || !!modulePoint();
 
 /** Colour of the parts without a material during the mass calculation. */
 export const MISSING_COLOR = "#e5484d";
@@ -304,9 +309,10 @@ window.addEventListener("keydown", (ev) => {
 export function bindMeasure(v: Viewer): void {
   // Picking the points.
   createEffect(() => {
+    const taken = modulePoint();
     const picking = measure.on && measure.tool === "distance" && activeKind() !== "drawing" && !moduleCircle();
     const mod = measure.on ? currentModuleTool() : undefined;
-    v.setPointPicking(picking ? addPoint : (mod?.pointPicking?.() ?? null));
+    v.setPointPicking(taken ?? (picking ? addPoint : (mod?.pointPicking?.() ?? null)));
   });
 
   // Picking the circles.
@@ -314,7 +320,7 @@ export function bindMeasure(v: Viewer): void {
     const picking = measure.on && measure.tool === "circle" && activeKind() !== "drawing";
     const mod = measure.on ? currentModuleTool() : undefined;
     const taken = moduleCircle();
-    v.setCirclePicking(taken ?? (picking ? (c) => setMeasure("circle", c) : (mod?.circlePicking?.() ?? null)));
+    v.setCirclePicking(taken ?? (modulePoint() ? null : picking ? (c) => setMeasure("circle", c) : (mod?.circlePicking?.() ?? null)));
   });
 
   // Points and measurement segment.

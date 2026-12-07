@@ -22,12 +22,21 @@ export interface Example {
   pack: string;
   /** Card (tips pane, end of the guided tour): title and thumbnail. Without it, the example opens only from a deep link. */
   card?: { title: TKey; thumb: string };
+  /** Plugin feature type the example is made of: its card is offered only when the module is in the build. */
+  requires?: string;
 }
 
 export const EXAMPLES: Example[] = [
   { id: "cardan", pack: "examples/cardan-double.zip", card: { title: "ex.cardan", thumb: "examples/cardan-double.webp" } },
   { id: "press", pack: "examples/presse-excentrique.zip", card: { title: "ex.press", thumb: "examples/presse-excentrique.webp" } },
   { id: "geneva", pack: "examples/croix-de-malte.zip", card: { title: "ex.geneva", thumb: "examples/croix-de-malte.webp" } },
+  // Three-axis gantry, three cable chains that follow the Motion study (Cable chain module).
+  {
+    id: "gantry",
+    pack: "examples/portique-chaines-porte-cables.zip",
+    card: { title: "ex.gantry", thumb: "examples/portique-chaines-porte-cables.webp" },
+    requires: "pro.solidus.cablechain/chain",
+  },
   // Excavator arm, English part names: deep link only (README of solidus-core, film on the site).
   { id: "excavator", pack: "examples/excavator-arm.zip" },
 ];
@@ -45,6 +54,9 @@ const ALIASES: Record<string, string> = {
   pelleteuse: "excavator",
   "bras-de-pelleteuse": "excavator",
   "excavator-arm": "excavator",
+  portique: "gantry",
+  "portique-chaines-porte-cables": "gantry",
+  "gantry-cable-chains": "gantry",
 };
 
 export function exampleByName(name: string): Example | undefined {

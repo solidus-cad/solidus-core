@@ -118,6 +118,11 @@ export interface Slots {
   rightTabs: { id: string; icon: string; label: () => string; legend?: () => string; width?: string; bodyClass?: string; order?: number; component: Component };
   /** CSS class added to the application (`app`), the work area (`workspace`) or the central area (`center`) while `when()` is true. */
   classes: { id: string; target: "app" | "workspace" | "center"; name: string; when: () => boolean };
+  /**
+   * Entries added by a module to the context menu of an assembly occurrence (tree and 3D view), after the frequent
+   * actions: `items` receives the top-level occurrence id and returns nothing when it does not concern the module.
+   */
+  componentMenuItems: { id: string; items: (componentId: string) => { label: string; run: () => void }[] };
   /** Called when the 3D view is created; optionally returns a cleanup function. */
   viewerBinders: { id: string; bind: (viewer: Viewer) => void | (() => void) };
   /** Editor drawn over the 3D view, which receives the viewer (welded frame editor…), while `when()` is true. */
@@ -130,6 +135,8 @@ export interface Slots {
   statusItems: { id: string; order?: number; component: Component };
   /** Menu of the menu bar, before the built-in menus (desktop downloads…): open state and actions given by the bar. */
   menuBarMenus: { id: string; component: Component<{ open: boolean; toggle(): void; hover(): void; close(): void }> };
+  /** Button at the right end of the menu bar, after the bug report (profile and sign-in of the account module…). */
+  menuBarEnd: { id: string; order?: number; component: Component };
   /** Banner at the top of the first-startup wizard (offer, edition…). */
   firstRunBanners: { id: string; component: Component };
   /** Paragraph of the About window, after its text (licence agreement of the official builds…). */
@@ -164,7 +171,7 @@ export interface AiToolOutcome {
 }
 
 type Store = { [S in keyof Slots]: Slots[S][] };
-const [store, setStore] = createSignal<Store>({ dialogs: [], leftPanels: [], assemblyBanners: [], viewportTools: [], viewportOverlays: [], centerFooters: [], stages: [], rightPanels: [], rightTabs: [], classes: [], viewerBinders: [], viewerEditors: [], appearanceFields: [], statusFlags: [], statusItems: [], menuBarMenus: [], firstRunBanners: [], appBanners: [], centerViews: [], aboutItems: [], motionTools: [], aiTools: [] });
+const [store, setStore] = createSignal<Store>({ dialogs: [], leftPanels: [], assemblyBanners: [], viewportTools: [], viewportOverlays: [], centerFooters: [], stages: [], rightPanels: [], rightTabs: [], classes: [], viewerBinders: [], componentMenuItems: [], viewerEditors: [], appearanceFields: [], statusFlags: [], statusItems: [], menuBarMenus: [], menuBarEnd: [], firstRunBanners: [], appBanners: [], centerViews: [], aboutItems: [], motionTools: [], aiTools: [] });
 
 export function contribute<S extends keyof Slots>(slot: S, item: Slots[S]): void {
   setStore((s) => ({ ...s, [slot]: [...(s[slot] as { id: string }[]).filter((x) => x.id !== item.id), item] }) as Store);

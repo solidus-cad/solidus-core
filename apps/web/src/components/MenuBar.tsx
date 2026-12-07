@@ -251,6 +251,13 @@ export function MenuBar(props: { searchRef: (el: HTMLInputElement) => void }) {
           <span class="badge">{errorCount() > 9 ? "9+" : errorCount()}</span>
         </Show>
       </button>
+      <For each={[...contributions("menuBarEnd")].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))}>
+        {(item) => (
+          <div class="menubar-end" data-tauri-drag-region="false">
+            <Dynamic component={item.component} />
+          </div>
+        )}
+      </For>
       <Show when={titleBar && titleBar !== "macos"}>
         <WindowControls />
       </Show>

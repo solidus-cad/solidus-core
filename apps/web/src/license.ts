@@ -19,6 +19,8 @@ export interface LicenseBackend {
   commercialUse?(): boolean;
   /** Explains why `f` is locked and offers to obtain it; `run` is called once the right is obtained. */
   explainLocked?(f: Feature, run?: () => void): void | Promise<void>;
+  /** Information on a granted feature, shown as an "i" with this tooltip next to its button (e.g. granted without an account for a limited time). */
+  note?(f: Feature): string | undefined;
 }
 
 const [backend, setBackend] = createSignal<LicenseBackend | null>(null);
@@ -34,6 +36,9 @@ export const hasFeature = (f: Feature): boolean => provider().can({ feature: f }
 export const hasPlugin = (id: string): boolean => provider().can({ plugin: id });
 export const hasPremiumPlan = (): boolean => backend()?.hasPremiumPlan?.() ?? true;
 export const commercialUse = (): boolean => backend()?.commercialUse?.() ?? true;
+
+/** Tooltip of the "i" next to the button of a granted feature (undefined: no "i"). Reactive when the backend is. */
+export const featureNote = (f: Feature): string | undefined => (hasFeature(f) ? backend()?.note?.(f) : undefined);
 
 /** Explains why `f` is locked (nothing to explain without a license module). */
 export async function explainLocked(f: Feature, run?: () => void): Promise<void> {

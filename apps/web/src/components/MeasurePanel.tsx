@@ -7,7 +7,7 @@ import { assignMaterial, AXIS_COLORS, axisLegs, type MassReport, clearPoints, cl
 import { activeKind, ws } from "../workspace.ts";
 import { previewUrl } from "./HoverPreview.tsx";
 import { LiaisonResults } from "./LiaisonGraph.tsx";
-import { hasFeature, requireFeature } from "../license.ts";
+import { featureNote, hasFeature, requireFeature } from "../license.ts";
 import { comingSoonGroupLabel, comingSoonTools, toolGroups, type ToolButton } from "../plugins/tools.ts";
 import { openSoonBubble } from "../soon/SoonBubble.tsx";
 import { fmtVol, isInch, MM_PER_INCH, toUnit, unitLabel } from "../units.ts";
@@ -32,7 +32,13 @@ function ToolButtonView(props: { tool: ToolButton }) {
   const locked = () => !!props.tool.needs && !hasFeature(props.tool.needs);
   // Video preview (HoverPreview, key "tool.<id>"): it replaces the tooltip, its label carries the title.
   const preview = previewUrl(`tool.${props.tool.id}`);
-  const title = () => props.tool.title?.() ?? (locked() ? t("tools.premium") : undefined);
+  // Granted for a limited time (account features during the first days without an account): small "i" with its tooltip.
+  const note = () => (props.tool.needs ? featureNote(props.tool.needs) : undefined);
+  const title = () => {
+    const base = props.tool.title?.() ?? (locked() ? t("tools.premium") : undefined);
+    const n = note();
+    return n ? (base ? `${base}\n\n${n}` : n) : base;
+  };
   return (
     <button
       class="ribbon-btn"
@@ -47,6 +53,13 @@ function ToolButtonView(props: { tool: ToolButton }) {
       <span>
         {props.tool.label()}
         <Show when={locked()}> 🔒</Show>
+        <Show when={note()}>
+          {(n) => (
+            <span class="feature-note" title={n()} aria-label={n()}>
+              i
+            </span>
+          )}
+        </Show>
       </span>
       <Show when={props.tool.tag}>
         {(tag) => (

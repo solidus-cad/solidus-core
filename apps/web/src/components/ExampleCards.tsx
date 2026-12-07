@@ -1,12 +1,13 @@
 import { For } from "solid-js";
 import { t } from "../i18n.ts";
 import { EXAMPLES, exampleBusy, exampleUrl, openExample } from "../docfiles/examples.ts";
+import { pluginFeatureTypes } from "../plugins/features.ts";
 
 /** The example assemblies, one click each (tips pane, end of the guided tour). `onOpened`: after a successful opening. */
 export function ExampleCards(props: { onOpened?: () => void }) {
   return (
     <div class="example-cards">
-      <For each={EXAMPLES.filter((ex) => ex.card)}>
+      <For each={EXAMPLES.filter((ex) => ex.card && (!ex.requires || pluginFeatureTypes.get(ex.requires)))}>
         {(ex) => (
           <button
             class="example-card"
