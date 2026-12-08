@@ -116,6 +116,8 @@ export class AssemblyLayer {
   private solo: ((key: string) => boolean) | null = null;
   /** Part being located: shown (even if hidden), blinking, the other occurrences faded. */
   private locating: { keys: Set<string>; blink: boolean; ghost: boolean; timers: ReturnType<typeof setTimeout>[] } | null = null;
+  /** All occurrences faded (comment being located): what lies behind shows through. */
+  private seeThrough = false;
   private readonly raycaster = new THREE.Raycaster();
   /** Hit filter (section: removed material cannot be picked). */
   hitFilter: ((key: string, point: THREE.Vector3) => boolean) | null = null;
@@ -210,7 +212,7 @@ export class AssemblyLayer {
       if (b.finish !== (it.finish ?? null)) this.refinish(b, it.finish ?? null);
       b.material.color.set(it.color);
       b.opacity = it.opacity ?? 1;
-      fade(b.material, !!this.locating?.ghost && !this.locating.keys.has(it.key), b.opacity);
+      fade(b.material, this.seeThrough || (!!this.locating?.ghost && !this.locating.keys.has(it.key)), b.opacity);
       this.repaint(b, it.faceColors);
       this.applyEmissive(it.key, b);
       this.updateAlone(it.key, b);
@@ -291,12 +293,20 @@ export class AssemblyLayer {
     this.requestRender();
   }
 
+  /** Fades all the occurrences (true) or gives them back their opacity (false). */
+  setSeeThrough(on: boolean): void {
+    if (on === this.seeThrough) return;
+    this.seeThrough = on;
+    this.applyGhost();
+    this.requestRender();
+  }
+
   /** Fades (or restores) every occurrence other than the located ones, batches included. */
   private applyGhost(): void {
     const loc = this.locating;
-    const on = !!loc?.ghost;
+    const on = !!loc?.ghost || this.seeThrough;
     for (const [k, b] of this.items) {
-      const ghost = on && !loc!.keys.has(k);
+      const ghost = this.seeThrough || (on && !loc!.keys.has(k));
       fade(b.material, ghost, b.opacity);
       if (b.edges) fade(b.edges.material as THREE.Material, ghost);
       if (b.paint) fade(b.paint.material as THREE.Material, ghost);
@@ -479,7 +489,7 @@ export class AssemblyLayer {
       if (g) this.fillBatch(g, list);
     }
     // Batches created during a location are faded like the rest.
-    if (this.locating?.ghost) this.applyGhost();
+    if (this.locating?.ghost || this.seeThrough) this.applyGhost();
   }
 
   private fillBatch(g: Shared, list: Built[]): void {

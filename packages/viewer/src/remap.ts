@@ -23,6 +23,8 @@ interface Candidate extends RemapRef {
   /** Size of the element: area of a planar face, radius of a cylinder, length of an edge (0 for a vertex). */
   size: number;
   element: "face" | "edge" | "vertex";
+  /** Index of the face or edge in the mesh (vertex: index of its edge). */
+  index: number;
   topo?: MateTopo;
 }
 
@@ -43,7 +45,7 @@ function candidates(m: MeshPayload): Candidate[] {
     if (!g) continue;
     const size = g.kind === "axis" ? (cylinderOfFace(m, f)?.r ?? 0) : faceRef(m, f).size;
     const name = nameOf(m, "face", f);
-    out.push({ kind: g.kind, p: [...g.p], d: [...g.d], size, element: "face", topo: name ? { element: "face", name } : undefined });
+    out.push({ kind: g.kind, p: [...g.p], d: [...g.d], size, element: "face", index: f, topo: name ? { element: "face", name } : undefined });
   }
   for (let e = 0; e < m.edgeGroups.length / 3; e++) {
     const pts = edgePoints(m, e);
@@ -52,11 +54,11 @@ function candidates(m: MeshPayload): Candidate[] {
     for (let i = 1; i < pts.length; i++) l += pts[i]!.distanceTo(pts[i - 1]!);
     const g = edgeGeom(m, e);
     const name = nameOf(m, "edge", e);
-    if (g) out.push({ kind: g.kind, p: [...g.p], d: [...g.d], size: l, element: "edge", topo: name ? { element: "edge", name } : undefined });
+    if (g) out.push({ kind: g.kind, p: [...g.p], d: [...g.d], size: l, element: "edge", index: e, topo: name ? { element: "edge", name } : undefined });
     const closed = pts[0]!.distanceTo(pts[pts.length - 1]!) <= 1e-9;
     if (!closed) {
       for (const [q, end] of [[pts[0]!, "start"], [pts[pts.length - 1]!, "end"]] as const) {
-        out.push({ kind: "point", p: [q.x, q.y, q.z], d: [0, 0, 1], size: 0, element: "vertex", topo: name ? { element: "vertex", name, end } : undefined });
+        out.push({ kind: "point", p: [q.x, q.y, q.z], d: [0, 0, 1], size: 0, element: "vertex", index: e, topo: name ? { element: "vertex", name, end } : undefined });
       }
     }
   }
@@ -176,4 +178,14 @@ export function remapMateRef(ref: RemapRef, oldMesh: MeshPayload | null, newMesh
   }
   if (!best || best.score > 0.5 * diag) return null;
   return result(ref, best.c);
+}
+
+/**
+ * Mesh element designated by a constraint reference (by name, otherwise by geometry): face, edge or vertex,
+ * with its index in the mesh; null if none matches (highlight of the constrained element).
+ */
+export function locateMateRef(ref: RemapRef, m: MeshPayload): { element: "face" | "edge" | "vertex"; index: number; p: V3; d: V3; kind: MateRefKind } | null {
+  const topo = ref.topo;
+  const c = (topo && m.names ? candidates(m).find((x) => x.kind === ref.kind && sameTopo(topo, x.topo)) : undefined) ?? originOf(ref, m);
+  return c ? { element: c.element, index: c.element === "vertex" ? -1 : c.index, p: [...c.p], d: [...c.d], kind: c.kind } : null;
 }

@@ -1,4 +1,4 @@
-import { assemblyDatumPlanes, IDENTITY, type AssemblyComponent, type AssemblyDocument, type Mate, type MateRef } from "@solidus-cad/sdk";
+import { assemblyDatumPlanes, IDENTITY, planeFrame, type AssemblyComponent, type AssemblyDocument, type Mate, type MateRef } from "@solidus-cad/sdk";
 import { expectedCopies, liaisonGraph, solveMates, syncPatternCopies, type LiaisonGraph, type PatternContext, type SolveResult } from "@solidus-cad/assembly";
 
 /**
@@ -164,7 +164,9 @@ export function assemblySystem(a: AssemblyDocument, getAsm: (id: string) => Asse
   /** Brings a reference (coordinate system of the part targeted by its path) into the coordinate system of the body carrying it. */
   const mapRef = (ref: MateRef, c: { body: string; inBody: Mat }): MateRef | null => {
     if (ref.datum) {
-      const f = datums?.get(ref.datum)?.frame;
+      // "@XY", "@XZ", "@YZ": base planes of the assembly (fixed, through the origin).
+      const base = /^@(XY|XZ|YZ)$/.exec(ref.datum)?.[1] as "XY" | "XZ" | "YZ" | undefined;
+      const f = base ? planeFrame(base, 0) : datums?.get(ref.datum)?.frame;
       if (!f) return null;
       return { ...ref, component: datumBody, kind: "plane", p: [f.origin.x, f.origin.y, f.origin.z], d: [f.normal.x, f.normal.y, f.normal.z] };
     }
@@ -190,10 +192,35 @@ export function assemblyLiaisons(a: AssemblyDocument, getAsm: (id: string) => As
   return liaisonGraph(bodies, mates);
 }
 
-/** Bounding-box center of the displayed parts (set by the workspace, which holds their meshes). */
-let partCenter: ((partId: string) => [number, number, number] | undefined) | undefined;
-export function setPartCenters(fn: (partId: string) => [number, number, number] | undefined): void {
-  partCenter = fn;
+type Box = { lo: [number, number, number]; hi: [number, number, number] };
+/** Bounding box of the displayed parts, in their own frame (set by the workspace, which holds their meshes). */
+let partBox: ((partId: string) => Box | undefined) | undefined;
+export function setPartBoxes(fn: (partId: string) => Box | undefined): void {
+  partBox = fn;
+}
+
+const boxCenter = (b: Box): [number, number, number] => [(b.lo[0] + b.hi[0]) / 2, (b.lo[1] + b.hi[1]) / 2, (b.lo[2] + b.hi[2]) / 2];
+
+/**
+ * Center of the bounding box of a sub-assembly occurrence in its own frame: boxes of its parts (skeletons
+ * excluded) placed by their poses in the occurrence, internal poses of a flexible one included.
+ */
+export function occurrenceCenter(c: AssemblyComponent, getAsm: (id: string) => AssemblyDocument | undefined): [number, number, number] | undefined {
+  const lo = [Infinity, Infinity, Infinity];
+  const hi = [-Infinity, -Infinity, -Infinity];
+  for (const l of leavesOf(c, getAsm, [...IDENTITY])) {
+    const b = l.skeleton ? undefined : partBox?.(l.partId);
+    if (!b) continue;
+    for (let i = 0; i < 8; i++) {
+      const p = [i & 1 ? b.hi[0] : b.lo[0], i & 2 ? b.hi[1] : b.lo[1], i & 4 ? b.hi[2] : b.lo[2]];
+      for (let k = 0; k < 3; k++) {
+        const v = l.matrix[k]! * p[0]! + l.matrix[4 + k]! * p[1]! + l.matrix[8 + k]! * p[2]! + l.matrix[12 + k]!;
+        if (v < lo[k]!) lo[k] = v;
+        if (v > hi[k]!) hi[k] = v;
+      }
+    }
+  }
+  return Number.isFinite(lo[0]) ? boxCenter({ lo: lo as Box["lo"], hi: hi as Box["hi"] }) : undefined;
 }
 
 /**
@@ -205,7 +232,11 @@ export function patternContext(a: AssemblyDocument, getAsm: (id: string) => Asse
   let datums: ReturnType<typeof assemblyDatumPlanes> | null = null;
   return {
     matrix: (key) => pathMatrix(doc, key.split("/"), getAsm) ?? undefined,
-    center: (partId) => partCenter?.(partId),
+    center: (partId) => {
+      const b = partBox?.(partId);
+      return b ? boxCenter(b) : undefined;
+    },
+    occurrenceCenter: (c) => occurrenceCenter(c, getAsm),
     datum: (id) => {
       datums ??= assemblyDatumPlanes(doc.planes ?? [], (k) => pathMatrix(doc, k.split("/"), getAsm) ?? undefined);
       const f = datums.get(id)?.frame;
@@ -220,8 +251,11 @@ export function syncPatterns(a: AssemblyDocument, getAsm: (id: string) => Assemb
   return syncPatternCopies(a, patternContext(a, getAsm)).errors;
 }
 
-/** `pull`: target poses of solver bodies (occurrence id, or "occurrence/part" in a flexible sub-assembly) during a move. */
-export function solveAssembly(a: AssemblyDocument, getAsm: (id: string) => AssemblyDocument | undefined, opts: { pull?: Map<string, Mat> } = {}): FlexSolveResult {
+/**
+ * `pull`: target poses of solver bodies (occurrence id, or "occurrence/part" in a flexible sub-assembly) during a move.
+ * `prefer`: solver bodies expected to move (new constraint), the others staying in place as far as possible.
+ */
+export function solveAssembly(a: AssemblyDocument, getAsm: (id: string) => AssemblyDocument | undefined, opts: { pull?: Map<string, Mat>; prefer?: Set<string> } = {}): FlexSolveResult {
   const first = solveRigid(a, getAsm, opts);
   if (!a.patterns?.length) return first;
   // Pattern copies: placed from the solved seeds.
@@ -243,9 +277,9 @@ export function solveAssembly(a: AssemblyDocument, getAsm: (id: string) => Assem
   return { ...second, updates: [...merged.values()] };
 }
 
-function solveRigid(a: AssemblyDocument, getAsm: (id: string) => AssemblyDocument | undefined, opts: { pull?: Map<string, Mat> }): FlexSolveResult {
+function solveRigid(a: AssemblyDocument, getAsm: (id: string) => AssemblyDocument | undefined, opts: { pull?: Map<string, Mat>; prefer?: Set<string> }): FlexSolveResult {
   const { bodies, mates, flexible } = assemblySystem(a, getAsm);
-  const r = solveMates(bodies, mates, undefined, { pull: opts.pull });
+  const r = solveMates(bodies, mates, undefined, { pull: opts.pull, prefer: opts.prefer });
   const world = (id: string) => r.matrices[id] ?? bodies.find((b) => b.id === id)!.matrix;
   const updates: FlexSolveResult["updates"] = [];
   for (const c of a.components) {

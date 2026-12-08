@@ -2811,8 +2811,19 @@ kbd {
 
 .asm-tree .tree-row:hover .eye,
 .asm-tree .tree-row .eye.off,
-.asm-tree .tree-row .eye:focus-visible {
+.asm-tree .tree-row .eye:focus-visible,
+.asm-tree .tree-row .eye.plane-eye {
   opacity: 1;
+}
+
+/* Eye of the planes (base and built planes, parts and assemblies): always shown, readable size; dimmed when hidden. */
+.tree-row .eye.plane-eye {
+  font-size: 13px;
+  min-width: 18px;
+}
+
+.tree-row .eye.plane-eye.off {
+  color: var(--muted);
 }
 
 .asm-tree .tree-row.dragging {
@@ -3311,6 +3322,54 @@ kbd {
   padding: 1px 4px;
   border: 1px solid var(--border);
   border-radius: 3px;
+}
+
+/* Value being typed: the field widens (the names of the row give way). */
+.mate-value {
+  transition: width 0.12s ease;
+}
+
+.mate-value:focus {
+  width: 110px;
+}
+
+.mate-row:focus-within .mate-refs {
+  display: none;
+}
+
+/* Edit panel of a constraint. */
+.mate-edit .mate-edit-ref {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0;
+  font-size: 12px;
+}
+
+.mate-edit .mate-edit-ref-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mate-edit .field .mate-stepper {
+  margin-left: 0;
+}
+
+.mate-edit .field .mate-value,
+.mate-edit .field .mate-value:focus {
+  width: 110px;
+}
+
+/* Plane row pickable as the element of a constraint being created. */
+.asm-tree .tree-row.pickable {
+  cursor: crosshair;
+}
+
+.asm-tree .tree-row.pickable:hover .name {
+  color: var(--accent);
 }
 
 .interf-row {
@@ -6044,6 +6103,144 @@ kbd {
   margin: 4px 0 0;
   font-size: 11px;
   color: var(--muted);
+}
+
+/* Comments pinned in the 3D view (comments3d.ts, CommentPins.tsx). */
+.comment-pin,
+.comment-pin-btn,
+.comment-pin-pending {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.comment-pin {
+  padding: 0 5px;
+  border: 1px solid var(--accent);
+  border-radius: 9px;
+  background: none;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+.comment-head .comment-locate {
+  margin-left: 0;
+}
+.comment-locate {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+}
+.comment-locate:hover:not(:disabled),
+.comment-locate.active {
+  color: var(--accent);
+}
+.comment-locate:disabled {
+  opacity: 0.35;
+}
+.comment-pin.lost {
+  border-color: var(--muted);
+  color: var(--muted);
+  border-style: dashed;
+}
+.comment-pin-btn.pressed {
+  background: var(--accent);
+  color: #fff;
+}
+.comment-pin-pending {
+  font-size: 12px;
+  color: var(--accent);
+}
+.comment.flash {
+  animation: comment-flash 1.2s ease-out;
+}
+@keyframes comment-flash {
+  from {
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+  to {
+    box-shadow: 0 0 0 2px transparent;
+  }
+}
+.comment-pin3d {
+  position: absolute;
+  z-index: 5;
+  transform: translate(-50%, -100%);
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border: 2px solid #fff;
+  border-radius: 11px 11px 11px 2px;
+  background: #3b82f6;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+.comment-pin3d.task {
+  background: #f59e0b;
+}
+.comment-pin3d.done {
+  background: #22a06b;
+}
+.comment-pin3d.pending {
+  background: var(--accent);
+  border-style: dashed;
+}
+.comment-pin3d.hidden {
+  opacity: 0.3;
+}
+.comment-pin3d.lost {
+  background: #8a8f98;
+  border-style: dashed;
+}
+/* Comment being located (target of the Comments tab): gentle blink above the see-through model. */
+.comment-pin3d.locating {
+  opacity: 1;
+  z-index: 6;
+  animation: pin-locate 1s ease-in-out 3;
+}
+@keyframes pin-locate {
+  0%,
+  100% {
+    opacity: 1;
+    box-shadow: 0 0 0 0 rgb(59 130 246 / 0.6);
+  }
+  50% {
+    opacity: 0.4;
+    box-shadow: 0 0 0 10px rgb(59 130 246 / 0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .comment-pin3d.locating {
+    animation: none;
+    outline: 3px solid var(--accent);
+  }
+}
+.comment-pin3d:hover {
+  opacity: 1;
+  z-index: 6;
+}
+.pin-catcher {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  cursor: crosshair;
+}
+.pin-hint {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  z-index: 8;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  border-radius: var(--radius);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  pointer-events: none;
 }
 
 /* Accessibility themes of the core (theme.ts, CORE_SKINS): free, always offered. */

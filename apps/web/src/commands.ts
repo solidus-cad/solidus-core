@@ -86,6 +86,9 @@ const modes: DisplayMode[] = ["shaded", "shadedEdges", "wireframe", "hiddenLines
 const exportEnabled = () => wsp.activeKind() === "assembly" || (wsp.activeKind() === "part" && !!state.mass);
 const exportCommand = (format: FileExportFormat) => (wsp.activeKind() === "assembly" ? openAssemblyExport(format) : void exportAs(format));
 
+/** Angle of one arrow-key press (view rotation), radians. */
+const KEY_STEP = Math.PI / 12;
+
 const builtin: AppCommand[] = [
   { id: "file.new", label: fixed("cmd.new"), run: newDocument },
   { id: "file.open", label: fixed("cmd.open"), run: openDocument },
@@ -117,6 +120,11 @@ const builtin: AppCommand[] = [
   { id: "edit.undo", label: fixed("cmd.undo"), enabled: () => state.canUndo || !!state.editing, run: undo },
   { id: "edit.redo", label: fixed("cmd.redo"), enabled: () => state.canRedo, run: redo },
   { id: "view.fit", label: fixed("cmd.fit"), icon: FIT_ICON, run: () => getViewer()?.fit() },
+  // Arrow keys: the model turns as with a middle-button drag (15° per press, continuous while held).
+  { id: "view.rotateLeft", label: fixed("cmd.rotLeft"), run: () => getViewer()?.rotateBy(-KEY_STEP, 0) },
+  { id: "view.rotateRight", label: fixed("cmd.rotRight"), run: () => getViewer()?.rotateBy(KEY_STEP, 0) },
+  { id: "view.rotateUp", label: fixed("cmd.rotUp"), run: () => getViewer()?.rotateBy(0, -KEY_STEP) },
+  { id: "view.rotateDown", label: fixed("cmd.rotDown"), run: () => getViewer()?.rotateBy(0, KEY_STEP) },
   ...views.map((v) => ({ id: `view.${v}`, label: fixed(`view.${v}`), icon: VIEW_ICONS[v], run: () => getViewer()?.setView(v) })),
   ...modes.map((m) => ({ id: `mode.${m}`, label: fixed(`mode.${m}`), run: () => setDisplayMode(m) })),
   { id: "view.grid", label: fixed("cmd.grid"), run: toggleGrid },
@@ -221,6 +229,10 @@ const CAD_DEFAULTS: Record<string, string[]> = {
   "file.open": ["Ctrl+O"],
   "file.save": ["Ctrl+S"],
   "view.fit": ["F"],
+  "view.rotateLeft": ["ArrowLeft"],
+  "view.rotateRight": ["ArrowRight"],
+  "view.rotateUp": ["ArrowUp"],
+  "view.rotateDown": ["ArrowDown"],
 };
 
 const shortcutOf = (c: AppCommand): ShortcutAction => ({

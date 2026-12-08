@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { MeshPayload } from "@solidus-cad/sdk";
-import { cylinderOfFace, faceOfTriangle } from "./refpick.ts";
+import { cylinderOfFace, faceOfTriangle, planarFace } from "./refpick.ts";
 
 /**
  * Snapping of measurement points: vertex, midpoint of an edge, center of a circle, point on an edge or point on a face,
@@ -279,4 +279,134 @@ export function snapAt(
   if (e) return { point: e.p.toArray() as [number, number, number], kind: "edge", key: e.key };
   if (hit) return { point: hit.point.toArray() as [number, number, number], kind: "face", key: hit.key };
   return null;
+}
+
+/** Element picked for an angle measurement: straight edge, planar face or axis of a cylindrical face. */
+export interface DirectionPick {
+  kind: "edge" | "face" | "axis";
+  /** Point on the element (edge start, hit point on the face, point of the axis). */
+  origin: [number, number, number];
+  /** Unit direction: edge or axis direction; outward normal for a planar face. */
+  dir: [number, number, number];
+  key: string | null;
+  /** Straight edge: its two ends. Axis: axial extent of the cylindrical face. */
+  ends?: [[number, number, number], [number, number, number]];
+  /** Planar face: its triangles (world coordinates, 9 numbers per triangle), for display. */
+  triangles?: number[];
+}
+
+/** Ends of a polyline if it is straight (all points on the chord), otherwise null. */
+function straightEnds(pts: THREE.Vector3[]): [THREE.Vector3, THREE.Vector3] | null {
+  if (pts.length < 2) return null;
+  const a = pts[0]!;
+  const b = pts[pts.length - 1]!;
+  const len = a.distanceTo(b);
+  if (len < 1e-9) return null;
+  const d = b.clone().sub(a).divideScalar(len);
+  const tol = Math.max(len * 1e-4, 1e-6);
+  for (const p of pts) {
+    const q = p.clone().sub(a);
+    if (q.clone().addScaledVector(d, -q.dot(d)).length() > tol) return null;
+  }
+  return [a, b];
+}
+
+/**
+ * Element under the pointer for an angle measurement: closest straight edge (within `EDGE_PX`), otherwise the face hit
+ * when it is planar (normal) or cylindrical (axis).
+ */
+export function directionAt(
+  targets: SnapTarget[],
+  camera: THREE.Camera,
+  width: number,
+  height: number,
+  sx: number,
+  sy: number,
+  ray: THREE.Ray,
+  hit: { key: string | null; point: THREE.Vector3; triangle: number } | null,
+  slack: number,
+): DirectionPick | null {
+  const toScreen = (p: THREE.Vector3) => {
+    const v = p.clone().project(camera);
+    return new THREE.Vector2(((v.x + 1) / 2) * width, ((1 - v.y) / 2) * height);
+  };
+  const mouse = new THREE.Vector2(sx, sy);
+  const depthOf = (p: THREE.Vector3) => p.clone().sub(ray.origin).dot(ray.direction);
+  const maxDepth = hit ? depthOf(hit.point) + slack : Infinity;
+
+  let best: { t: SnapTarget; ends: [THREE.Vector3, THREE.Vector3]; d: number } | null = null;
+  for (const t of targets) {
+    if (hit && t.key !== hit.key) continue;
+    for (let e = 0; e < t.payload.edgeGroups.length / 3; e++) {
+      const pts = edgePolyline(t.payload, e, t.matrix);
+      const ends = straightEnds(pts);
+      if (!ends) continue;
+      const a = toScreen(ends[0]);
+      const b = toScreen(ends[1]);
+      const ab = b.clone().sub(a);
+      const len2 = ab.lengthSq();
+      const u = len2 > 0 ? THREE.MathUtils.clamp(mouse.clone().sub(a).dot(ab) / len2, 0, 1) : 0;
+      const d = a.clone().addScaledVector(ab, u).distanceTo(mouse);
+      if (d > EDGE_PX || (best && d >= best.d)) continue;
+      if (depthOf(ends[0].clone().lerp(ends[1], u)) > maxDepth) continue;
+      best = { t, ends, d };
+    }
+  }
+  const found = best as { t: SnapTarget; ends: [THREE.Vector3, THREE.Vector3] } | null;
+  if (found) {
+    const [a, b] = found.ends;
+    return {
+      kind: "edge",
+      origin: a.toArray() as [number, number, number],
+      dir: b.clone().sub(a).normalize().toArray() as [number, number, number],
+      key: found.t.key,
+      ends: [a.toArray() as [number, number, number], b.toArray() as [number, number, number]],
+    };
+  }
+  if (!hit) return null;
+  const t = targets.find((x) => x.key === hit.key);
+  if (!t) return null;
+  const face = faceOfTriangle(t.payload, hit.triangle);
+  const start = t.payload.faceGroups[face * 3]!;
+  const count = t.payload.faceGroups[face * 3 + 1]!;
+  const plane = planarFace(t.payload, face);
+  if (plane) {
+    const tris: number[] = [];
+    const v = new THREE.Vector3();
+    for (let k = start; k < start + count; k++) {
+      const i = t.payload.indices[k]!;
+      v.set(t.payload.positions[i * 3]!, t.payload.positions[i * 3 + 1]!, t.payload.positions[i * 3 + 2]!).applyMatrix4(t.matrix);
+      tris.push(v.x, v.y, v.z);
+    }
+    return {
+      kind: "face",
+      origin: hit.point.toArray() as [number, number, number],
+      dir: new THREE.Vector3(...plane.n).transformDirection(t.matrix).toArray() as [number, number, number],
+      key: t.key,
+      triangles: tris,
+    };
+  }
+  const cyl = cylinderOfFace(t.payload, face);
+  if (!cyl) return null;
+  // Axial extent of the face (part frame), for the display of the axis.
+  const local = new THREE.Vector3(...cyl.p);
+  const dir = new THREE.Vector3(...cyl.d).normalize();
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (let k = start; k < start + count; k++) {
+    const i = t.payload.indices[k]!;
+    const s = new THREE.Vector3(t.payload.positions[i * 3]!, t.payload.positions[i * 3 + 1]!, t.payload.positions[i * 3 + 2]!).sub(local).dot(dir);
+    lo = Math.min(lo, s);
+    hi = Math.max(hi, s);
+  }
+  if (!(lo < hi)) lo = hi = 0;
+  const a = local.clone().addScaledVector(dir, lo).applyMatrix4(t.matrix);
+  const b = local.clone().addScaledVector(dir, hi).applyMatrix4(t.matrix);
+  return {
+    kind: "axis",
+    origin: a.toArray() as [number, number, number],
+    dir: dir.clone().transformDirection(t.matrix).toArray() as [number, number, number],
+    key: t.key,
+    ends: [a.toArray() as [number, number, number], b.toArray() as [number, number, number]],
+  };
 }

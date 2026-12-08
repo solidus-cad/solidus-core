@@ -230,3 +230,43 @@ test("assembly: pattern along the edges of a part, from a picked start point", a
   await panel.getByRole("button", { name: "✕ Annuler" }).click();
   expect(errors).toEqual([]);
 });
+
+test("assembly: mirror of a sub-assembly about the mid-plane of its bounding box", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.addInitScript(() => {
+    localStorage.clear();
+    localStorage.setItem("cad.lang", "fr");
+  });
+  await page.goto("/");
+  const status = page.locator(".statusbar");
+  await expect(status).toContainText("Prêt", { timeout: 30_000 });
+  await page.getByRole("button", { name: "Boîte" }).click();
+  await page.getByRole("button", { name: "✓ Valider" }).click();
+  await expect(status).toContainText("Volume 240 cm³");
+  // Sub-assembly: two parts side by side (its origin at one end, far from its middle).
+  await page.getByRole("tab", { name: "Assemblage", exact: true }).click();
+  for (let i = 0; i < 2; i++) {
+    await page.getByRole("button", { name: "Insérer" }).click();
+    await page.locator(".insert-row", { hasText: "Pièce1" }).click();
+  }
+  await expect(status).toContainText("2 occurrence(s)");
+  await page.getByRole("tab", { name: "Documents", exact: true }).click();
+  await page.getByRole("button", { name: "+ Assemblage" }).click();
+  await page.getByRole("button", { name: "Insérer" }).click();
+  await page.locator(".insert-row", { hasText: "Assemblage1" }).click();
+  await expect(status).toContainText("1 occurrence(s)");
+  const panel = page.locator(".pattern-panel");
+  // Mirror about YZ shifted by −10 mm (x = −10): the copy must lie on the other side, 20 mm away; mirrored about
+  // the origin of the sub-assembly, it overlapped the original.
+  await page.locator(".tree-row:not(.mate-row)", { hasText: "Assemblage1 <1>" }).first().click();
+  await page.getByRole("button", { name: "Symétrie", exact: true }).click();
+  await panel.locator(".field", { hasText: "Décalage du plan" }).locator("input").fill("-10");
+  await panel.locator(".field", { hasText: "Copie" }).locator("select").selectOption("opposite");
+  await panel.getByRole("button", { name: "✓ Valider" }).click();
+  await expect(status).toContainText("pas de version symétrique");
+  await expect(status).toContainText("2 occurrence(s)");
+  await page.getByRole("button", { name: "Interférences" }).click();
+  await expect(page.locator(".tree-section", { hasText: "Interférences" }).getByText("Aucune interférence")).toBeVisible();
+  expect(errors).toEqual([]);
+});

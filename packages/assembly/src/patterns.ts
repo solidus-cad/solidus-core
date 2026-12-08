@@ -30,6 +30,11 @@ export interface PatternContext {
   datum(id: string): { origin: V3; normal: V3 } | undefined;
   /** Center of the bounding box of a part, in its own frame (same-part mirror); unknown: its origin is used. */
   center?(partId: string): V3 | undefined;
+  /**
+   * Center of the bounding box of a sub-assembly occurrence, in its own frame (its internal poses included):
+   * mirror of a sub-assembly, about its mid-plane rather than its origin; unknown: its origin is used.
+   */
+  occurrenceCenter?(c: AssemblyComponent): V3 | undefined;
   scope?: Scope;
 }
 
@@ -363,7 +368,7 @@ export function expectedCopies(a: AssemblyDocument, ctx: PatternContext): { copi
         if (p.kind === "mirror") {
           const mirrored = p.hand === "opposite" && !s.assemblyId ? p.mirroredParts?.[s.partId] : undefined;
           if (mirrored) partId = mirrored;
-          const center = !mirrored && !s.assemblyId ? ctx.center?.(s.partId) : undefined;
+          const center = mirrored ? undefined : s.assemblyId ? ctx.occurrenceCenter?.(s) : ctx.center?.(s.partId);
           matrix = mirroredMatrix(T, M, mirror!.d, !!mirrored, center);
         } else matrix = mul4(T, M);
         copies.push({ id: patternCopyId(p.id, s.id, index), pattern: p.id, seed: s.id, index, matrix, partId });

@@ -236,6 +236,11 @@ export interface SolveOptions {
    * occurrences (through constraints, without crossing fixed occurrences) is solved.
    */
   pull?: Map<string, Matrix4>;
+  /**
+   * Occurrences expected to move (new constraint: the less constrained of its two occurrences). The others are
+   * moved only if these cannot satisfy the constraints on their own. Ignored during an interactive move.
+   */
+  prefer?: Set<string>;
 }
 
 /** Solves the constraints; fixed occurrences and unconstrained ones do not move. */
@@ -272,24 +277,41 @@ export function solveMates(components: AssemblyComponent[], mates: Mate[], scope
     }
     return [m.id, v];
   }));
-  // Rotation about the current center of each occurrence (better conditioning).
-  const centers = new Map(free.map((id) => [id, [m0.get(id)![12]!, m0.get(id)![13]!, m0.get(id)![14]!] as V3]));
+  // Occurrences to move first; the others get a reduced mobility (scaled unknowns: the minimum-norm steps move
+  // them as little as possible).
+  const preferred = !pull && opts.prefer ? free.filter((id) => opts.prefer!.has(id)) : [];
+  const mobility = new Map(free.map((id) => [id, preferred.length && !preferred.includes(id) ? 0.1 : 1]));
+  /**
+   * Rotation about the centroid of the constrained elements of each occurrence, not about the origin of its part:
+   * with an origin far from the material, the smallest rotation swept the part over a long arc.
+   */
+  const refPoints = (id: string) => active.flatMap((m) => [m.a, m.b]).filter((r) => r.component === id).map((r) => applyPoint(m0.get(id)!, r.p));
+  const centers = new Map(free.map((id) => {
+    const pts = refPoints(id);
+    const c: V3 = pts.length ? scale(pts.reduce(add), 1 / pts.length) : [m0.get(id)![12]!, m0.get(id)![13]!, m0.get(id)![14]!];
+    return [id, c];
+  }));
   const n = free.length * 6;
-  // Rotation unknowns expressed as lengths (angle × L, L: distance of the constrained elements from the rotation center):
-  // translations and rotations then have effects of the same order, which keeps the solver from stalling.
+  // Rotation unknowns expressed as lengths (angle × L, L: distance of the constrained elements from the rotation center,
+  // or half the gap to close): translations and rotations then have effects of the same order, which keeps the
+  // solver from stalling.
   let L = 1;
   for (const m of active) {
-    for (const ref of [m.a, m.b]) {
+    const pa = byId.has(m.a.component) ? applyPoint(m0.get(m.a.component)!, m.a.p) : null;
+    const pb = byId.has(m.b.component) ? applyPoint(m0.get(m.b.component)!, m.b.p) : null;
+    if (pa && pb) L = Math.max(L, Math.hypot(...sub(pa, pb)) / 2);
+    for (const [ref, p] of [[m.a, pa], [m.b, pb]] as const) {
       const c = centers.get(ref.component);
-      if (c) L = Math.max(L, Math.hypot(...sub(applyPoint(m0.get(ref.component)!, ref.p), c)));
+      if (c && p) L = Math.max(L, Math.hypot(...sub(p, c)));
     }
   }
 
   const matricesFor = (x: number[]): Map<string, Matrix4> => {
     const out = new Map(m0);
     free.forEach((id, k) => {
-      const t: V3 = [x[k * 6]!, x[k * 6 + 1]!, x[k * 6 + 2]!];
-      const r: V3 = [x[k * 6 + 3]! / L, x[k * 6 + 4]! / L, x[k * 6 + 5]! / L];
+      const s = mobility.get(id)!;
+      const t: V3 = [s * x[k * 6]!, s * x[k * 6 + 1]!, s * x[k * 6 + 2]!];
+      const r: V3 = [(s * x[k * 6 + 3]!) / L, (s * x[k * 6 + 4]!) / L, (s * x[k * 6 + 5]!) / L];
       out.set(id, compose(m0.get(id)!, rotation(r), centers.get(id)!, t));
     });
     return out;
@@ -323,26 +345,35 @@ export function solveMates(components: AssemblyComponent[], mates: Mate[], scope
   };
 
   /**
-   * Pull residuals (interactive move): three points of each free occurrence (center, center + L·x, center + L·y)
-   * towards their target pose; weight 1 for the pulled occurrences, weak for the others (they stay in place
-   * unless the constraints carry them along).
+   * Pull residuals: four points of each free occurrence (center ± L·x, center ± L·y) towards a target pose, with a
+   * weight per occurrence (placed symmetrically about the center, they keep translation and rotation apart: with
+   * the center, center + L·x and center + L·y, a small rotation offset part of a translation). Interactive move: weight 1 for the pulled occurrences towards the manipulator,
+   * weak for the others (they stay in place unless the constraints carry them along). Settling: every occurrence
+   * towards its starting pose, the preferred ones with a weak weight (least displacement).
    */
+  type Targets = Map<string, { goal: Matrix4; w: number }>;
   const anchors = new Map(free.map((id) => {
     const c = centers.get(id)!;
     const inv = invertRigid(m0.get(id)!);
-    return [id, [c, add(c, [L, 0, 0]), add(c, [0, L, 0])].map((p) => applyPoint(inv, p))] as const;
+    return [id, [add(c, [L, 0, 0]), sub(c, [L, 0, 0]), add(c, [0, L, 0]), sub(c, [0, L, 0])].map((p) => applyPoint(inv, p))] as const;
   }));
-  const pullResiduals = (x: number[]): number[] => {
+  const pullResiduals = (x: number[], tg: Targets): number[] => {
     const ms = matricesFor(x);
     const out: number[] = [];
     for (const id of free) {
-      const target = pull?.get(id);
-      const w = target ? 1 : 1e-3;
-      const goal = target ?? m0.get(id)!;
+      const { goal, w } = tg.get(id)!;
       for (const q of anchors.get(id)!) out.push(...scale(sub(applyPoint(ms.get(id)!, q), applyPoint(goal, q)), w));
     }
     return out;
   };
+  const dragTargets: Targets = new Map(free.map((id) => {
+    const target = pull?.get(id);
+    return [id, target ? { goal: target, w: 1 } : { goal: m0.get(id)!, w: 1e-3 }];
+  }));
+  // Settling weights: the preferred occurrences move first, and the more constraints an occurrence carries, the
+  // more it stays in place (a part just constrained comes to the assembled ones, not the other way round).
+  const mateCount = (id: string) => active.filter((m) => m.a.component === id || m.b.component === id).length;
+  const settleTargets: Targets = new Map(free.map((id) => [id, { goal: m0.get(id)!, w: preferred.includes(id) ? 0.01 : 4 ** (Math.min(mateCount(id), 4) - 1) }]));
 
   const norm2 = (v: number[]) => v.reduce((s, e) => s + e * e, 0);
   let J: number[][] = [];
@@ -415,15 +446,18 @@ export function solveMates(components: AssemblyComponent[], mates: Mate[], scope
   // Start from the current position; if the solver stops at a saddle point (faces with the same orientation to be
   // placed facing each other: half turn needed), new starts from shifted orientations.
   /**
-   * Interactive move: descent of the pull residuals restricted to the motions allowed by the constraints (null
-   * space of their Jacobian), each step followed by a return onto the constraints. The constraints thus keep
-   * priority: a part on a face slides on it, a part on an axis turns about it, whatever the manipulator pose.
+   * Descent of the pull residuals restricted to the motions allowed by the constraints (null space of their
+   * Jacobian), each step followed by a return onto the constraints. The constraints thus keep priority: a part on
+   * a face slides on it, a part on an axis turns about it, whatever the manipulator pose. Also used once the
+   * constraints are met, to bring the occurrences back as close as possible to their starting pose (the
+   * successive Levenberg-Marquardt steps drifted along the remaining degrees of freedom).
    */
-  const pullDescend = (x0: number[]) => {
+  const pullDescend = (x0: number[], tg: Targets, maxIter = 30) => {
     let x = descend(x0).x;
     const sq = (v: number[][], a: number, b: number) => v.reduce((s, row) => s + row[a]! * row[b]!, 0);
-    let pc = norm2(pullResiduals(x));
-    for (let iter = 0; iter < 30 && n > 0 && pc > 1e-20; iter++) {
+    const pr = (v: number[]) => pullResiduals(v, tg);
+    let pc = norm2(pr(x));
+    for (let iter = 0; iter < maxIter && n > 0 && pc > 1e-20; iter++) {
       const Jc = centralJacobian(x);
       const C = Array.from({ length: n }, (_, a) => Array.from({ length: n }, (_, b) => sq(Jc, a, b)));
       const ec = symmetricEigen(C);
@@ -431,8 +465,8 @@ export function solveMates(components: AssemblyComponent[], mates: Mate[], scope
       const N = ec.vectors.filter((_, k) => ec.values[k]! <= 1e-9 * topC);
       if (!N.length) break;
       // Pull step in the null space: least squares on the coordinates z (x += Nᵀ z).
-      const p = pullResiduals(x);
-      const Jp = centralJacobian(x, pullResiduals);
+      const p = pr(x);
+      const Jp = centralJacobian(x, pr);
       const A = Jp.map((row) => N.map((v) => v.reduce((s, vi, i) => s + vi * row[i]!, 0)));
       const k = N.length;
       const AtA = Array.from({ length: k }, (_, a) => Array.from({ length: k }, (_, b) => sq(A, a, b)));
@@ -453,7 +487,7 @@ export function solveMates(components: AssemblyComponent[], mates: Mate[], scope
       let accepted = false;
       for (let f = 1; f > 1 / 64; f /= 2) {
         const r = descend(x.map((v, i) => v + f * step[i]!));
-        const pn = norm2(pullResiduals(r.x));
+        const pn = norm2(pr(r.x));
         if (r.cost < 1e-12 && pn < pc) {
           const gain = pc - pn;
           x = r.x;
@@ -467,19 +501,55 @@ export function solveMates(components: AssemblyComponent[], mates: Mate[], scope
     return { x, cost: norm2(evalAll(x).f) };
   };
 
-  let { x, cost } = pull ? pullDescend(new Array<number>(n).fill(0)) : descend(new Array<number>(n).fill(0));
-  const kicks: V3[] = [
-    [0.7, 0.4, 0.2],
-    [-0.4, 0.7, -0.3],
-    [0.2, -0.3, 0.8],
-    [1.6, 0.5, -0.4],
-  ];
-  for (const k of kicks) {
-    // Interactive move: no jump to another configuration (the previous pose stays if the move is impossible).
-    if (cost <= 1e-14 || n === 0 || pull) break;
-    const x0 = new Array<number>(n).fill(0).map((_, i) => (i % 6 >= 3 ? k[(i % 6) - 3]! * L : 0));
+  const met = (c: number) => c <= 1e-12;
+  /** Descent then settling towards the starting poses. */
+  const solveFrom = (x0: number[]) => {
     const r = descend(x0);
-    if (r.cost < cost) ({ x, cost } = r);
+    return met(r.cost) ? pullDescend(r.x, settleTargets, 15) : r;
+  };
+  const zero = new Array<number>(n).fill(0);
+  let { x, cost } = pull ? pullDescend(zero, dragTargets) : solveFrom(zero);
+  /**
+   * New starts from turned orientations when the descent stops at a saddle point (faces with the same orientation
+   * to be placed facing each other): half turns first, then oblique rotations; the preferred occurrences alone are
+   * turned first. Among the starts that meet the constraints, the one closest to the starting poses is kept.
+   * Interactive move: no jump to another configuration (the previous pose stays if the move is impossible).
+   */
+  if (!pull && n > 0 && !met(cost)) {
+    const halfTurns: V3[] = [
+      [Math.PI, 0, 0],
+      [0, Math.PI, 0],
+      [0, 0, Math.PI],
+    ];
+    const kicks: V3[] = [
+      [0.7, 0.4, 0.2],
+      [-0.4, 0.7, -0.3],
+      [0.2, -0.3, 0.8],
+      [1.6, 0.5, -0.4],
+    ];
+    const kicked = (k: V3, bodies: string[]) =>
+      zero.map((_, i) => {
+        const id = free[Math.floor(i / 6)]!;
+        return i % 6 >= 3 && bodies.includes(id) ? (k[(i % 6) - 3]! * L) / mobility.get(id)! : 0;
+      });
+    const distance = (v: number[]) => norm2(pullResiduals(v, settleTargets));
+    const groups = preferred.length && preferred.length < free.length ? [preferred, free] : [free];
+    search: for (const bodies of groups) {
+      for (const round of [halfTurns, kicks]) {
+        let found: { x: number[]; cost: number; d: number } | null = null;
+        for (const k of round) {
+          const r = solveFrom(kicked(k, bodies));
+          if (met(r.cost)) {
+            const d = distance(r.x);
+            if (!found || d < found.d) found = { ...r, d };
+          } else if (r.cost < cost) ({ x, cost } = r);
+        }
+        if (found) {
+          ({ x, cost } = found);
+          break search;
+        }
+      }
+    }
   }
 
   const final = evalAll(x);

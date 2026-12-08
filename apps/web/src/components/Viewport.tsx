@@ -21,13 +21,33 @@ import { Sketch3DEditor } from "../sketch3d/Sketch3DEditor.tsx";
 import { SectionPanel } from "./SectionPanel.tsx";
 import { ViewSelector } from "./ViewSelector.tsx";
 import { activeSection, sectionSettings, toggleSection } from "../section.ts";
-import { activeKind, canPasteComponents, pasteFromClipboard, inPlaceGhosts, leafMatrix, pickDatumForMate, mateAcceptsRef, moveComponent, pickComponent, pickMateEntity, returnToSelection, selectableOf, setViewHover, ws } from "../workspace.ts";
+import { activeKind, canPasteComponents, pasteFromClipboard, inPlaceGhosts, leafMatrix, pickDatumForMate, pickBasePlaneForMate, mateAcceptsRef, moveComponent, pickComponent, pickMateEntity, returnToSelection, selectableOf, setViewHover, ws } from "../workspace.ts";
 import { componentMenuItems } from "../assembly/componentMenu.ts";
 import { Dynamic } from "solid-js/web";
 import { contributions, moduleHidesBody } from "../host.ts";
 import { bindMeasure } from "../measure.ts";
 import { CentreLabels, MeasureLabel, MeasurePanel } from "./MeasurePanel.tsx";
 import { gesturesEnabled } from "../gestures/gestures.ts";
+import { CommentPins, CommentPinsToggle } from "./CommentPins.tsx";
+import { anchorAt, openComments, setPendingAnchor } from "../comments3d.ts";
+import { editBlocked } from "../edition.ts";
+
+/** Menu entry "Comment here": pins the comment being written on the place under the pointer. */
+function commentHere(v: Viewer | null, e: MouseEvent) {
+  const a = v && !editBlocked() ? anchorAt(v, e.clientX, e.clientY) : null;
+  return a
+    ? [
+        {
+          label: t("cmt.here"),
+          separator: true,
+          run: () => {
+            setPendingAnchor(a);
+            openComments(true);
+          },
+        },
+      ]
+    : [];
+}
 
 export function Viewport() {
   let el!: HTMLDivElement;
@@ -44,9 +64,12 @@ export function Viewport() {
       planePick: (plane) => {
         if (activeKind() !== "assembly") return selectPlane(plane);
         // Constraint in progress: a clicked assembly plane becomes its reference (fixed).
-        const view = ws.mateDraft ? asmDatumViews().find((x) => x.id === plane) : undefined;
-        if (view) pickDatumForMate(view.id, view.frame);
-        else selectAsmPlane(plane);
+        if (ws.mateDraft) {
+          if (plane === "XY" || plane === "XZ" || plane === "YZ") return pickBasePlaneForMate(plane);
+          const view = asmDatumViews().find((x) => x.id === plane);
+          if (view) return pickDatumForMate(view.id, view.frame);
+        }
+        selectAsmPlane(plane);
       },
       // Constraint in progress, click in empty space: back to selection.
       emptyPick: () => {
@@ -199,7 +222,7 @@ export function Viewport() {
       if (canPasteComponents()) openContextMenu(e, [{ label: t("asm.paste"), run: () => void pasteFromClipboard() }]);
       return;
     }
-    const items = componentMenuItems(selectableOf(hit.key));
+    const items = [...componentMenuItems(selectableOf(hit.key)), ...commentHere(v, e)];
     if (items.length) openContextMenu(e, items);
   };
 
@@ -244,6 +267,7 @@ export function Viewport() {
         swatchesBelow: true,
       },
       ...(featureColor ? [{ label: t("color.featureReset"), run: () => setFeatureColor(f.id, null) }] : []),
+      ...(hit ? commentHere(viewer(), e) : []),
     ]);
   };
 
@@ -275,12 +299,18 @@ export function Viewport() {
             {t("sec.title")}
           </button>
           <ViewSelector viewer={viewer()!} />
+          <Show when={activeKind() === "part" || activeKind() === "assembly"}>
+            <CommentPinsToggle />
+          </Show>
           <For each={contributions("viewportTools")}>{(c) => <Dynamic component={c.component} />}</For>
         </div>
         <SectionPanel />
         <MeasurePanel />
         <MeasureLabel viewer={viewer()!} />
         <CentreLabels viewer={viewer()!} />
+        <Show when={activeKind() === "part" || activeKind() === "assembly"}>
+          <CommentPins viewer={viewer()!} />
+        </Show>
         <For each={contributions("viewportOverlays")}>{(c) => <Dynamic component={c.component} />}</For>
       </Show>
     </div>

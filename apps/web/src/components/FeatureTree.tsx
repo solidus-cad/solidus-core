@@ -178,11 +178,21 @@ function ReferencePlanes() {
       <Show when={open()}>
         <For each={PLANE_NAMES}>
           {(p) => (
-            <div class="tree-row" classList={{ active: state.selectedPlane === p.id }} onClick={() => selectPlane(p.id)} title={t("tree.planeHint")}>
+            <div
+              class="tree-row"
+              classList={{ active: state.selectedPlane === p.id }}
+              onClick={() => selectPlane(p.id)}
+              onContextMenu={(e) => {
+                e.stopPropagation();
+                openContextMenu(e, [{ label: state.doc.display?.planes?.[p.id] ? t("asm.hide") : t("asm.show"), run: () => togglePlane(p.id) }]);
+              }}
+              title={t("tree.planeHint")}
+            >
               <span class="asm-icon">▱</span>
               <span class="name">{t(p.label)}</span>
               <button
-                class="icon-btn eye"
+                class="icon-btn eye plane-eye"
+                classList={{ off: !state.doc.display?.planes?.[p.id] }}
                 title={state.doc.display?.planes?.[p.id] ? t("asm.hide") : t("asm.show")}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -500,8 +510,8 @@ export function FeatureTree() {
       </Show>
       <Show when={f.type === "plane"}>
         <button
-          class="icon-btn eye"
-          classList={{ forced: state.selectedPlane === f.id }}
+          class="icon-btn eye plane-eye"
+          classList={{ forced: state.selectedPlane === f.id, off: !!state.doc.display?.hiddenDatums?.includes(f.id) }}
           title={state.doc.display?.hiddenDatums?.includes(f.id) ? t("asm.show") : t("asm.hide")}
           onClick={(e) => {
             e.stopPropagation();
@@ -556,6 +566,7 @@ export function FeatureTree() {
       { label: t("tree.edit"), icon: EDIT_ICON, run: () => editFeature(id) },
       { label: t(dims ? "fdim.hide" : "fdim.show"), icon: DIMS_ICON, run: () => showFeatureDims(dims ? null : id) },
       { label: t("tree.rename"), run: () => setRenaming(id) },
+      ...(f.type === "plane" ? [{ label: state.doc.display?.hiddenDatums?.includes(id) ? t("asm.show") : t("asm.hide"), run: () => toggleDatumVisibility(id) }] : []),
       { label: f.suppressed ? t("tree.unsuppress") : t("tree.suppress"), run: () => toggleSuppress(id) },
       index + 1 === state.doc.rollback ? { label: t("tree.rollToEnd"), run: () => setRollback(state.doc.features.length) } : { label: t("tree.rollbackHere"), run: () => setRollback(index + 1) },
       ...(["sketch", "sketch3d", "plane"].includes(f.type)

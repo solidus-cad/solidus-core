@@ -1,5 +1,5 @@
-import { createMemo, createSignal, For, Show, untrack } from "solid-js";
-import { COUPLING_MATES, evaluate, type AssemblyComponent, type Mate, type MateRef, type MateType } from "@solidus-cad/sdk";
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
+import { COUPLING_MATES, evaluate, mateAccepts, type AssemblyComponent, type Mate, type MateRef, type MateType } from "@solidus-cad/sdk";
 import { planeFeature } from "@solidus-cad/bench-part";
 import { DatumPanel } from "../components/DatumPanel.tsx";
 import {
@@ -53,6 +53,10 @@ import {
   updateComponent,
   ws,
   hoverOccurrences,
+  hoverMate,
+  editMate,
+  redesignMateSide,
+  pickBasePlaneForMate,
   occurrenceFreedom,
   commitAsm,
   viewHovers,
@@ -76,6 +80,32 @@ const mateValueLabel = (type: MateType) =>
   withUnit(t(type === "angle" ? "mate.valueDeg" : type === "rackpinion" ? "mate.valueRadius" : type === "gear" || type === "belt" ? "mate.valueRatio" : "mate.valueMm"));
 /** Mates whose value is a length (distance, pinion radius): shown and typed in the display unit. */
 const lengthMate = (type: MateType) => type === "distance" || type === "rackpinion";
+const valuedMate = (type: MateType) => type === "distance" || type === "angle" || COUPLING_MATES.includes(type);
+const MATE_TYPES: MateType[] = ["coincident", "concentric", "distance", "angle", "parallel", "perpendicular", "gear", "belt", "rackpinion"];
+const BASE_PLANES = ["XY", "XZ", "YZ"] as const;
+/** Default value of a constraint type (as when it is created). */
+const defaultMateValue = (type: MateType) => (type === "angle" ? "90" : type === "distance" || type === "rackpinion" ? "10" : type === "gear" || type === "belt" ? "1" : undefined);
+
+/** Editable value of a constraint (distance, angle, ratio): field + stepper; widens while it has the focus. */
+function MateValue(p: { m: Mate }) {
+  const set = (v: string) => updateMate(p.m.id, { value: v });
+  return (
+    <span class="with-stepper mate-stepper" onClick={(e) => e.stopPropagation()} onDblClick={(e) => e.stopPropagation()}>
+      <Show
+        when={lengthMate(p.m.type)}
+        fallback={
+          <>
+            <input class="mate-value" value={p.m.value ?? ""} onChange={(e) => set(e.currentTarget.value)} aria-label={mateValueLabel(p.m.type)} />
+            <Stepper get={() => p.m.value || "0"} set={set} />
+          </>
+        }
+      >
+        <input class="mate-value" value={decodeLen(p.m.value ?? "")} onChange={(e) => set(encodeLen(e.currentTarget.value))} aria-label={mateValueLabel(p.m.type)} />
+        <Stepper get={() => decodeLen(p.m.value || "0")} set={(v) => set(encodeLen(v))} step={lenStep()} evalExpr={lenEvaluator(parameterScope)} />
+      </Show>
+    </span>
+  );
+}
 
 /** 3D sketches of a skeleton part (refreshed on each change to an archived part). */
 function sketches3d(c: AssemblyComponent): { id: string; name: string }[] | undefined {
@@ -170,7 +200,11 @@ export function AssemblyTree() {
   const matches = (s: string) => !filtering() || fold(s).includes(fold(filter().trim()));
   const compMatches = (c: AssemblyComponent): boolean =>
     !filtering() || matches(c.name) || (!!c.assemblyId && !!assemblyDoc(c.assemblyId)?.components.some((x) => matches(x.name)));
-  const refName = (r: MateRef) => (r.datum ? (a().planes?.find((p) => p.id === r.datum)?.name ?? "?") : occurrenceLabel(r.component));
+  const datumName = (id: string) => {
+    const base = /^@(XY|XZ|YZ)$/.exec(id)?.[1];
+    return base ? t(`sk.plane${base}` as TKey) : (a().planes?.find((p) => p.id === id)?.name ?? "?");
+  };
+  const refName = (r: MateRef) => (r.datum ? datumName(r.datum) : occurrenceLabel(r.component));
   const mateMatches = (m: Mate) => !filtering() || matches(t(`mate.${m.type}` as TKey)) || matches(refName(m.a)) || matches(refName(m.b));
 
   // --- Collapsible sections and rows ----------------------------------------------------------------------------
@@ -239,14 +273,8 @@ export function AssemblyTree() {
     });
   };
 
-  /** Value of a constraint, as text (rows of an occurrence: read only). */
-  const mateValueText = (m: Mate) => {
-    if (!(m.type === "distance" || m.type === "angle" || COUPLING_MATES.includes(m.type)) || !m.value) return "";
-    if (lengthMate(m.type)) return `${decodeLen(m.value)}`;
-    return m.type === "angle" ? `${m.value}°` : `${m.value}`;
-  };
   const mateMenu = (m: Mate) => [
-    ...(m.unresolved ? [{ label: t("mate.redesign"), run: () => redesignMate(m.id) }] : []),
+    ...(m.unresolved ? [{ label: t("mate.redesign"), run: () => redesignMate(m.id) }] : [{ label: t("tree.edit"), run: () => editMate(m.id) }]),
     { label: t("mate.flip"), run: () => updateMate(m.id, { flip: !m.flip }) },
     ...(m.type === "concentric" && m.a.kind === "axis" && m.b.kind === "axis"
       ? [{ label: m.lockRotation ? t("mate.unlockRotation") : t("mate.lockRotation"), run: () => setMateLock(m.id, !m.lockRotation) }]
@@ -261,11 +289,11 @@ export function AssemblyTree() {
     return (
       <div
         class="tree-row sub-row mate-row"
-        classList={{ suppressed: !!p.m.suppressed, error: ws.failing.includes(p.m.id) || !!p.m.unresolved }}
+        classList={{ suppressed: !!p.m.suppressed, error: ws.failing.includes(p.m.id) || !!p.m.unresolved, active: ws.mateEdit === p.m.id }}
         title={p.m.unresolved ? t("mate.unresolved") : `${t(`mate.${p.m.type}` as TKey)} · ${refName(p.m.a)} ↔ ${refName(p.m.b)}`}
-        onDblClick={() => p.m.unresolved && redesignMate(p.m.id)}
-        onMouseEnter={() => hoverOccurrences([p.m.a.component, p.m.b.component].filter((x): x is string => !!x))}
-        onMouseLeave={() => hoverOccurrences([])}
+        onDblClick={() => (p.m.unresolved ? redesignMate(p.m.id) : editMate(p.m.id))}
+        onMouseEnter={() => hoverMate(p.m)}
+        onMouseLeave={() => hoverMate(null)}
         onContextMenu={(e) => {
           e.stopPropagation();
           openContextMenu(e, mateMenu(p.m));
@@ -279,7 +307,9 @@ export function AssemblyTree() {
         <Show when={p.m.lockRotation}>
           <span class="icon mini" innerHTML={LOCK_ICON} title={t("mate.lockRotation")} />
         </Show>
-        <span class="mate-val">{mateValueText(p.m)}</span>
+        <Show when={valuedMate(p.m.type)}>
+          <MateValue m={p.m} />
+        </Show>
       </div>
     );
   };
@@ -501,6 +531,72 @@ export function AssemblyTree() {
         )}
       </Show>
       <Show when={editingPattern()}>{(p) => <PatternPanel pattern={p()} />}</Show>
+      <Show when={ws.mateEdit ? a().mates.find((x) => x.id === ws.mateEdit) : undefined}>
+        {(m) => {
+          // Elements of the constraint highlighted while its panel is open.
+          createEffect(() => hoverMate(m()));
+          onCleanup(() => hoverMate(null));
+          const changeType = (type: MateType) => {
+            const cur = m();
+            const keepValue = valuedMate(type) && (lengthMate(type) === lengthMate(cur.type) && (type === "angle") === (cur.type === "angle"));
+            updateMate(cur.id, { type, value: valuedMate(type) ? (keepValue ? cur.value : defaultMateValue(type)) : undefined, lockRotation: type === "concentric" ? cur.lockRotation : undefined });
+          };
+          const RefLine = (q: { side: "a" | "b" }) => (
+            <div class="mate-edit-ref">
+              <span class="mate-edit-ref-name" title={refName(m()[q.side])}>
+                {t(q.side === "a" ? "mate.first" : "mate.second")} : {refName(m()[q.side])} ({t(`mate.kind.${m()[q.side].kind}` as TKey)})
+              </span>
+              <button class="link-btn" onClick={() => redesignMateSide(m().id, q.side)}>
+                {t("mate.redesign")}
+              </button>
+            </div>
+          );
+          return (
+            <div class="tree-section insert-panel mate-edit">
+              <div class="tree-section-title static">{t("mate.edit")}</div>
+              <label class="field">
+                <span>{t("mate.type")}</span>
+                <select value={m().type} onChange={(e) => changeType(e.currentTarget.value as MateType)}>
+                  <For each={MATE_TYPES.filter((ty) => ty === m().type || mateAccepts(ty, m().a.kind, m().b.kind))}>{(ty) => <option value={ty}>{t(`mate.${ty}` as TKey)}</option>}</For>
+                </select>
+              </label>
+              <RefLine side="a" />
+              <RefLine side="b" />
+              <Show when={valuedMate(m().type)}>
+                <label class="field">
+                  <span>{mateValueLabel(m().type)}</span>
+                  <MateValue m={m()} />
+                </label>
+              </Show>
+              <label class="check">
+                <input type="checkbox" checked={!!m().flip} onChange={(e) => updateMate(m().id, { flip: e.currentTarget.checked })} />
+                {t("mate.flip")}
+              </label>
+              <Show when={m().type === "concentric" && m().a.kind === "axis" && m().b.kind === "axis"}>
+                <label class="check">
+                  <input type="checkbox" checked={!!m().lockRotation} onChange={(e) => setMateLock(m().id, e.currentTarget.checked)} />
+                  {t("mate.lockRotation")}
+                </label>
+              </Show>
+              <label class="check">
+                <input type="checkbox" checked={!!m().suppressed} onChange={(e) => updateMate(m().id, { suppressed: e.currentTarget.checked })} />
+                {t("tree.suppress")}
+              </label>
+              <Show when={ws.failing.includes(m().id)}>
+                <p class="empty mate-error">{t("mate.failing")}</p>
+              </Show>
+              <div class="family-actions">
+                <button class="link-btn danger" onClick={() => deleteMate(m().id)}>
+                  {t("tree.delete")}
+                </button>
+                <button class="link-btn" onClick={() => editMate(null)}>
+                  {t("mate.close")}
+                </button>
+              </div>
+            </div>
+          );
+        }}
+      </Show>
       <Show when={ws.mateDraft}>
         {(d) => (
           <div class="tree-section insert-panel">
@@ -510,7 +606,7 @@ export function AssemblyTree() {
             <Show when={d().a}>
               {(r) => (
                 <p class="empty">
-                  {t("mate.first")} : {r().datum ? (a().planes?.find((p) => p.id === r().datum)?.name ?? "?") : occurrenceLabel(r().component)} ({t(`mate.kind.${r().kind}` as TKey)})
+                  {t("mate.first")} : {refName(r())} ({t(`mate.kind.${r().kind}` as TKey)})
                 </p>
               )}
             </Show>
@@ -579,18 +675,22 @@ export function AssemblyTree() {
                 </select>
               </label>
             </Show>
-            <Show when={asmDatumViews().length > 0 && mateAcceptsRef("", "plane") && !d().a?.datum}>
+            <Show when={mateAcceptsRef("", "plane") && !d().a?.datum}>
               <label class="field">
                 <span>{t("datum.mateRef")}</span>
                 <select
                   value=""
                   onChange={(e) => {
-                    const v = asmDatumViews().find((x) => x.id === e.currentTarget.value);
-                    if (v) pickDatumForMate(v.id, v.frame);
+                    const id = e.currentTarget.value;
+                    const base = BASE_PLANES.find((b) => `@${b}` === id);
+                    const v = asmDatumViews().find((x) => x.id === id);
+                    if (base) pickBasePlaneForMate(base);
+                    else if (v) pickDatumForMate(v.id, v.frame);
                     e.currentTarget.value = "";
                   }}
                 >
                   <option value="">—</option>
+                  <For each={BASE_PLANES}>{(b) => <option value={`@${b}`}>{t(`sk.plane${b}` as TKey)}</option>}</For>
                   <For each={asmDatumViews()}>{(v) => <option value={v.id}>{a().planes?.find((p) => p.id === v.id)?.name}</option>}</For>
                 </select>
               </label>
@@ -665,10 +765,26 @@ export function AssemblyTree() {
         <Show when={refsOpen()}>
           <For each={["XY", "XZ", "YZ"] as const}>
             {(p) => (
-              <div class="tree-row">
+              <div
+                class="tree-row"
+                classList={{ pickable: !!ws.mateDraft && mateAcceptsRef("", "plane") && !ws.mateDraft.a?.datum }}
+                onClick={() => ws.mateDraft && mateAcceptsRef("", "plane") && !ws.mateDraft.a?.datum && pickBasePlaneForMate(p)}
+                onContextMenu={(e) => {
+                  e.stopPropagation();
+                  openContextMenu(e, [{ label: a().display?.planes?.[p] ? t("asm.hide") : t("asm.show"), run: () => toggleAssemblyPlane(p) }]);
+                }}
+              >
                 <span class="asm-icon">▱</span>
                 <span class="name">{t(`sk.plane${p}` as TKey)}</span>
-                <button class="icon-btn eye" onClick={() => toggleAssemblyPlane(p)}>
+                <button
+                  class="icon-btn eye plane-eye"
+                  classList={{ off: !a().display?.planes?.[p] }}
+                  title={a().display?.planes?.[p] ? t("asm.hide") : t("asm.show")}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleAssemblyPlane(p);
+                  }}
+                >
                   {a().display?.planes?.[p] ? "●" : "◌"}
                 </button>
               </div>
@@ -682,11 +798,17 @@ export function AssemblyTree() {
                   class="tree-row"
                   classList={{ active: asmPlanes.selected === p.id, editing: asmPlanes.edit?.id === p.id, error: !!error() }}
                   title={error() ?? t("datum.planeHint")}
-                  onClick={() => selectAsmPlane(p.id)}
+                  onClick={() => {
+                    // Constraint being created: the plane becomes its element.
+                    const v = ws.mateDraft && mateAcceptsRef("", "plane") && !ws.mateDraft.a?.datum ? asmDatumViews().find((x) => x.id === p.id) : undefined;
+                    if (v) pickDatumForMate(v.id, v.frame);
+                    else selectAsmPlane(p.id);
+                  }}
                   onDblClick={() => editAsmPlane(p.id)}
                   onContextMenu={(e) =>
                     openContextMenu(e, [
                       { label: t("tree.edit"), run: () => editAsmPlane(p.id) },
+                      { label: p.hidden ? t("asm.show") : t("asm.hide"), run: () => toggleAsmPlane(p.id) },
                       { label: t("tree.delete"), run: () => deleteAsmPlane(p.id), danger: true },
                     ])
                   }
@@ -699,7 +821,8 @@ export function AssemblyTree() {
                     </span>
                   </Show>
                   <button
-                    class="icon-btn eye"
+                    class="icon-btn eye plane-eye"
+                    classList={{ off: !!p.hidden }}
                     title={p.hidden ? t("asm.show") : t("asm.hide")}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -859,11 +982,11 @@ export function AssemblyTree() {
             return (
               <div
                 class="tree-row mate-row"
-                classList={{ suppressed: !!m.suppressed, error: ws.failing.includes(m.id) || !!m.unresolved }}
+                classList={{ suppressed: !!m.suppressed, error: ws.failing.includes(m.id) || !!m.unresolved, active: ws.mateEdit === m.id }}
                 title={m.unresolved ? t("mate.unresolved") : `${refName(m.a)} ↔ ${refName(m.b)}`}
-                onDblClick={() => m.unresolved && redesignMate(m.id)}
-                onMouseEnter={() => hoverOccurrences([m.a.component, m.b.component].filter((x): x is string => !!x))}
-                onMouseLeave={() => hoverOccurrences([])}
+                onDblClick={() => (m.unresolved ? redesignMate(m.id) : editMate(m.id))}
+                onMouseEnter={() => hoverMate(m)}
+                onMouseLeave={() => hoverMate(null)}
                 onContextMenu={(e) => openContextMenu(e, mateMenu(m))}
               >
                 <span class="icon" innerHTML={m.unresolved ? BROKEN_ICON : MATE_ICONS[m.type]} />
@@ -877,31 +1000,8 @@ export function AssemblyTree() {
                 <Show when={m.lockRotation}>
                   <span class="icon mini" innerHTML={LOCK_ICON} title={t("mate.lockRotation")} />
                 </Show>
-                <Show when={m.type === "distance" || m.type === "angle" || COUPLING_MATES.includes(m.type)}>
-                  <span class="with-stepper mate-stepper">
-                    <Show
-                      when={lengthMate(m.type)}
-                      fallback={
-                        <>
-                          <input class="mate-value" value={m.value ?? ""} onChange={(e) => updateMate(m.id, { value: e.currentTarget.value })} aria-label={mateValueLabel(m.type)} />
-                          <Stepper get={() => m.value || "0"} set={(v) => updateMate(m.id, { value: v })} />
-                        </>
-                      }
-                    >
-                      <input
-                        class="mate-value"
-                        value={decodeLen(m.value ?? "")}
-                        onChange={(e) => updateMate(m.id, { value: encodeLen(e.currentTarget.value) })}
-                        aria-label={mateValueLabel(m.type)}
-                      />
-                      <Stepper
-                        get={() => decodeLen(m.value || "0")}
-                        set={(v) => updateMate(m.id, { value: encodeLen(v) })}
-                        step={lenStep()}
-                        evalExpr={lenEvaluator(parameterScope)}
-                      />
-                    </Show>
-                  </span>
+                <Show when={valuedMate(m.type)}>
+                  <MateValue m={m} />
                 </Show>
               </div>
             );

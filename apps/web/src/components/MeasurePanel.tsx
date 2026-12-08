@@ -3,7 +3,7 @@ import { Dynamic } from "solid-js/web";
 import { MATERIALS, type Inertia } from "@solidus-cad/sdk";
 import type { Viewer } from "@solidus-cad/viewer";
 import { t, type TKey } from "../i18n.ts";
-import { assignMaterial, AXIS_COLORS, axisLegs, type MassReport, clearPoints, closeMeasure, currentModuleTool, distance, hasMeasure, massReport, measure, modulePicking, pointOwner, radiusEnd, setMeasure, setTool, type MeasureTool } from "../measure.ts";
+import { angleResult, assignMaterial, AXIS_COLORS, axisLegs, type MassReport, clearPoints, closeMeasure, currentModuleTool, distance, hasMeasure, massReport, measure, modulePicking, pointOwner, radiusEnd, setMeasure, setTool, type MeasureTool } from "../measure.ts";
 import { activeKind, ws } from "../workspace.ts";
 import { previewUrl } from "./HoverPreview.tsx";
 import { LiaisonResults } from "./LiaisonGraph.tsx";
@@ -19,6 +19,7 @@ const n = (v: number, digits = 2) => v.toLocaleString(undefined, { maximumFracti
 
 const TOOLS: { tool: MeasureTool; label: TKey; icon: string }[] = [
   { tool: "distance", label: "meas.distance", icon: svg('<circle cx="5" cy="17" r="2"/><circle cx="19" cy="7" r="2"/><path d="M6.7 15.8 17.3 8.2" stroke-dasharray="2 1.6"/>') },
+  { tool: "angle", label: "meas.angle", icon: svg('<path d="M4 19h16M4 19 15 5"/><path d="M11 19a7 7 0 0 0-2.2-5.1"/>') },
   { tool: "circle", label: "meas.circle", icon: svg('<circle cx="12" cy="12" r="8"/><path d="M6.3 17.7 17.7 6.3"/><circle cx="12" cy="12" r="1" fill="currentColor"/>') },
   { tool: "mass", label: "meas.mass", icon: svg('<path d="M7 9h10l3 11H4z"/><circle cx="12" cy="6" r="2.5"/>') },
 ];
@@ -407,7 +408,52 @@ function CircleResults() {
   );
 }
 
-const TITLES: Partial<Record<MeasureTool, TKey>> = { distance: "meas.distance", circle: "meas.circle", mass: "meas.mass", liaisons: "lia.graph" };
+const ANGLE_KIND: Record<"edge" | "face" | "axis", TKey> = { edge: "meas.ang.edge", face: "meas.ang.face", axis: "meas.ang.axis" };
+
+function AngleResults() {
+  return (
+    <>
+      <For each={measure.lines}>
+        {(d, i) => (
+          <div class="meas-point">
+            <span class="meas-dot">{i() + 1}</span>
+            <span>
+              {t(ANGLE_KIND[d.kind])}
+              <span class="muted"> · {d.kind === "face" ? t("meas.ang.normal") : t("meas.ang.dir")} {fmtDir(d.dir)} · {pointOwner(d)}</span>
+            </span>
+          </div>
+        )}
+      </For>
+      <Show when={angleResult()} fallback={<div class="muted">{measure.lines.length === 0 ? t("meas.ang.hintFirst") : t("meas.ang.hintSecond")}</div>}>
+        {(r) => (
+          <>
+            <div class="meas-big">
+              {t("meas.angle")} <strong>{n(r().angle, 2)}°</strong>
+            </div>
+            <Show when={r().parallel || r().perpendicular}>
+              <div class="muted">{r().parallel ? t("meas.ang.parallel") : t("meas.ang.perpendicular")}</div>
+            </Show>
+            <dl class="meas-grid">
+              <dt>{t("meas.ang.supplement")}</dt>
+              <dd>{n(r().supplement, 2)}°</dd>
+              <Show when={r().normals !== undefined}>
+                <dt>{t("meas.ang.betweenNormals")}</dt>
+                <dd>{n(r().normals!, 2)}°</dd>
+              </Show>
+              <Show when={r().parallelDistance !== undefined}>
+                <dt>{t("meas.dist")}</dt>
+                <dd>{len(r().parallelDistance!)}</dd>
+              </Show>
+            </dl>
+            <div class="muted">{t("meas.hintAgain")}</div>
+          </>
+        )}
+      </Show>
+    </>
+  );
+}
+
+const TITLES: Partial<Record<MeasureTool, TKey>> = { distance: "meas.distance", angle: "meas.angle", circle: "meas.circle", mass: "meas.mass", liaisons: "lia.graph" };
 const toolTitle = (): string => { const k = TITLES[measure.tool]; return k ? t(k) : (currentModuleTool()?.title() ?? ""); };
 
 /** Floating panel of the measurement results. */
@@ -423,6 +469,9 @@ export function MeasurePanel() {
         </div>
         <Show when={measure.tool === "distance"}>
           <DistanceResults />
+        </Show>
+        <Show when={measure.tool === "angle"}>
+          <AngleResults />
         </Show>
         <Show when={measure.tool === "circle"}>
           <CircleResults />

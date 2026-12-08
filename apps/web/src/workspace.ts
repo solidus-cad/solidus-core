@@ -7,6 +7,7 @@ import {
   IDENTITY,
   mateAccepts,
   newId,
+  planeFrame,
   stableId,
   type AssemblyComponent,
   type AssemblyDocument,
@@ -28,7 +29,7 @@ import { axisOf, chainTransform, type AssemblyBundle } from "@solidus-cad/assemb
 import { refreshEdgePath } from "./assembly/patternPath.ts";
 import { faceColorsOf, faceOfTriangle, mateRefOf, remapMateRef, resolveNamed, type AsmItem, type MatePick } from "@solidus-cad/viewer";
 import { syncExternalRefs, syncLinkedParts } from "./assembly/external.ts";
-import { assemblyLiaisons, containsAssembly, invRigid, leavesOf, localOf, pathMatrix, setPartCenters, solveAssembly, syncPatterns, type Leaf } from "./assembly/flex.ts";
+import { assemblyLiaisons, containsAssembly, invRigid, leavesOf, localOf, pathMatrix, setPartBoxes, solveAssembly, syncPatterns, type Leaf } from "./assembly/flex.ts";
 import type { LiaisonGraph } from "@solidus-cad/assembly";
 import { lang, t } from "./i18n.ts";
 import { skeletonEntities, skeletonLines, skeletonPoints, skeletonPolyline, skeletonSegments, skeletonSketches, type SkeletonEntity, type SkeletonLine, type SkeletonSketch } from "./sketch/segments.ts";
@@ -101,7 +102,9 @@ interface WorkspaceState {
   bomOpen: boolean;
   insertOpen: boolean;
   /** Constraint being created: type, value, first selected element (and its highlight in the view). */
-  mateDraft: { type: MateType; value: string; flip: boolean; lockRotation: boolean; a: MateRef | null; mark: MatePick | null } | null;
+  mateDraft: { type: MateType; value: string; flip: boolean; lockRotation: boolean; a: MateRef | null; mark: MatePick | null; replace?: string } | null;
+  /** Constraint whose edit panel is open (tree: right click › Edit, double click). */
+  mateEdit: string | null;
   /** Remaining degrees of freedom after the last solve (-1: unknown). */
   dof: number;
   /** Unsatisfied constraints. */
@@ -151,6 +154,7 @@ export const [ws, setWs] = createStore<WorkspaceState>({
   bomOpen: false,
   insertOpen: false,
   mateDraft: null,
+  mateEdit: null,
   dof: -1,
   failing: [],
   patternErrors: {},
@@ -173,25 +177,26 @@ const assemblies = new Map<string, AssemblyDocument>();
 /** Part meshes, recomputed only when the part's document changes (and solved sketches, for skeletons). */
 const meshes = new Map<string, { json: string; mesh: MeshPayload | null; sketches?: Record<string, SketchSolveInfo>; faceColors?: (string | null)[]; stale?: boolean }>();
 
-/** Bounding-box center of a computed part (same-part mirror of the assembly patterns), per mesh. */
-const centers = new WeakMap<MeshPayload, [number, number, number]>();
-setPartCenters((partId) => {
+/** Bounding box of a computed part (same-part mirror of the assembly patterns, parts and sub-assemblies), per mesh. */
+type V3Box = { lo: [number, number, number]; hi: [number, number, number] };
+const boxes = new WeakMap<MeshPayload, V3Box>();
+setPartBoxes((partId) => {
   const m = meshes.get(partId)?.mesh;
   if (!m || m.positions.length < 3) return undefined;
-  let c = centers.get(m);
-  if (!c) {
-    const lo = [Infinity, Infinity, Infinity];
-    const hi = [-Infinity, -Infinity, -Infinity];
+  let b = boxes.get(m);
+  if (!b) {
+    const lo: [number, number, number] = [Infinity, Infinity, Infinity];
+    const hi: [number, number, number] = [-Infinity, -Infinity, -Infinity];
     for (let i = 0; i < m.positions.length; i += 3)
       for (let k = 0; k < 3; k++) {
         const v = m.positions[i + k]!;
         if (v < lo[k]!) lo[k] = v;
         if (v > hi[k]!) hi[k] = v;
       }
-    c = [(lo[0]! + hi[0]!) / 2, (lo[1]! + hi[1]!) / 2, (lo[2]! + hi[2]!) / 2];
-    centers.set(m, c);
+    b = { lo, hi };
+    boxes.set(m, b);
   }
-  return c;
+  return b;
 });
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(unwrap(v))) as T;
@@ -798,6 +803,26 @@ export function hoverOccurrences(paths: readonly string[]): void {
 }
 
 /**
+ * Pointer over a constraint of the tree: its designated elements (face, edge, vertex) glow in the view; the
+ * occurrence as a whole when the element has no mesh counterpart (skeleton line, part plane). null when left.
+ */
+export function hoverMate(m: Mate | null): void {
+  const v = getViewer();
+  if (!m) {
+    // Pointer leaving: back to the constraint whose panel is open, if any.
+    const open = ws.mateEdit ? ws.asm?.mates.find((x) => x.id === ws.mateEdit) : undefined;
+    if (open) return hoverMate(open);
+    v?.highlightMateRefs([]);
+    hoverOccurrences([]);
+    return;
+  }
+  const refs = [m.a, m.b].filter((r) => r.component && !r.datum);
+  const located = refs.filter((r) => !r.sketchRef).map((r) => ({ key: r.component, ref: { kind: r.kind, p: [...r.p] as V3, d: [...r.d] as V3, ...(r.topo ? { topo: { ...r.topo } } : {}) } }));
+  const missing = v?.highlightMateRefs(located) ?? located.map((r) => r.key);
+  hoverOccurrences([...missing, ...refs.filter((r) => r.sketchRef).map((r) => r.component)]);
+}
+
+/**
  * Locates an occurrence (or the part of a sub-assembly) lost in the assembly: framing, blinking, others faded.
  * `camera: false`: blinking and fading only, the view does not move.
  */
@@ -1031,9 +1056,9 @@ export function leafMatrix(key: string): number[] | null {
 
 // --- Assembly constraints -------------------------------------------------------------------
 
-/** Solves the constraints and places the occurrences (within an assembly edit). */
-function solveInto(a: AssemblyDocument): void {
-  const r = solveRaw(a);
+/** Solves the constraints and places the occurrences (within an assembly edit). `prefer`: see `solveRaw`. */
+function solveInto(a: AssemblyDocument, prefer?: Set<string>): void {
+  const r = solveRaw(a, undefined, prefer);
   for (const u of r.updates) {
     const c = a.components.find((x) => x.id === u.id);
     if (!c) continue;
@@ -1044,11 +1069,27 @@ function solveInto(a: AssemblyDocument): void {
   if (!r.ok) setMessage(t("mate.failing"));
 }
 
-/** Solve only (skeleton references updated in `a`, positions unchanged). */
-function solveRaw(a: AssemblyDocument, pull?: Map<string, number[]>): ReturnType<typeof solveAssembly> {
+/**
+ * Solve only (skeleton references updated in `a`, positions unchanged). `prefer`: occurrences (keys of
+ * `selectableOf`) expected to move, the others staying in place as far as possible.
+ */
+function solveRaw(a: AssemblyDocument, pull?: Map<string, number[]>, prefer?: Set<string>): ReturnType<typeof solveAssembly> {
   refreshSketchRefs(a);
   refreshPatternRefs(a);
-  return solveAssembly(a, assemblyDoc, { pull });
+  return solveAssembly(a, assemblyDoc, { pull, prefer });
+}
+
+/**
+ * Occurrence that moves when a constraint is added between `ra` and `rb`: the one carrying fewer active
+ * constraints (a part just inserted comes to the assembled ones), the first picked one on a tie. A reference
+ * plane of the assembly never moves.
+ */
+function mateMover(ra: MateRef, rb: MateRef, replace?: string): Set<string> {
+  const count = (key: string) =>
+    (ws.asm?.mates ?? []).filter((m) => m.id !== replace && !m.suppressed && [m.a, m.b].some((r) => !r.datum && selectableOf(r.component) === key)).length;
+  const keys = [ra, rb].filter((r) => !r.datum).map((r) => selectableOf(r.component));
+  if (keys.length < 2) return new Set(keys);
+  return new Set([count(keys[1]!) < count(keys[0]!) ? keys[1]! : keys[0]!]);
 }
 
 /**
@@ -1173,6 +1214,11 @@ export function pickDatumForMate(id: string, frame: { origin: { x: number; y: nu
   pickMateRef({ component: "", kind: "plane", p: [o.x, o.y, o.z], d: [n.x, n.y, n.z], datum: id });
 }
 
+/** Designates a base plane of the assembly (XY, XZ, YZ: fixed, through the origin) as an element of a constraint being created. */
+export function pickBasePlaneForMate(base: "XY" | "XZ" | "YZ"): void {
+  pickDatumForMate(`@${base}`, planeFrame(base, 0));
+}
+
 /** Do both elements belong to the same moving element (same occurrence, or both reference planes)? */
 function sameMateBody(a: MateRef, b: MateRef): boolean {
   if (a.datum || b.datum) return !!a.datum && !!b.datum;
@@ -1219,9 +1265,9 @@ function pickMateRef(ref: MateRef, mark: MatePick | null = null): void {
     pushItems();
     return;
   }
-  const r = createMate({ type: draft.type, a: clone(draft.a), b: ref, value: draft.value || undefined, flip: draft.flip, lockRotation: draft.lockRotation });
+  const r = createMate({ type: draft.type, a: clone(draft.a), b: ref, value: draft.value || undefined, flip: draft.flip, lockRotation: draft.lockRotation, replace: draft.replace });
   if (!r.ok) return setMessage(t(r.reason === "same" ? "mate.sameComponent" : r.reason === "conflict" ? "mate.conflict" : "mate.incompatible"));
-  setWs({ mateDraft: null, selection: [] });
+  setWs({ mateDraft: null, selection: [], ...(draft.replace ? { mateEdit: r.id } : {}) });
   pushItems();
 }
 
@@ -1231,7 +1277,7 @@ function pickMateRef(ref: MateRef, mark: MatePick | null = null): void {
  * constraint cannot be satisfied together with the others. Parallel or offset planes: the side closest to the current
  * position is kept, `flip` picks the other one (as "Inverser l'orientation").
  */
-export function createMate(input: { type: MateType; a: MateRef; b: MateRef; value?: string; flip?: boolean; lockRotation?: boolean }): { ok: true; id: string } | { ok: false; reason: "incompatible" | "same" | "conflict" } {
+export function createMate(input: { type: MateType; a: MateRef; b: MateRef; value?: string; flip?: boolean; lockRotation?: boolean; replace?: string }): { ok: true; id: string } | { ok: false; reason: "incompatible" | "same" | "conflict" } {
   const { type, a: ra, b: rb } = input;
   if (!ws.asm || !mateAccepts(type, ra.kind, rb.kind)) return { ok: false, reason: "incompatible" };
   if (sameMateBody(ra, rb)) return { ok: false, reason: "same" };
@@ -1240,20 +1286,24 @@ export function createMate(input: { type: MateType; a: MateRef; b: MateRef; valu
   const mate: Mate = { id: newId(), type, a: ra, b: rb, value: input.value || undefined, flip };
   const lock = !!input.lockRotation && type === "concentric" && ra.kind === "axis" && rb.kind === "axis";
   // Trial on a copy: a constraint that cannot be satisfied together with the others is not added.
+  // Redefinition of an existing constraint (`replace`): the new one takes its place in the list.
+  const at = input.replace ? ws.asm.mates.findIndex((x) => x.id === input.replace) : -1;
+  const place = (list: Mate[]) => (at >= 0 ? list.splice(at, 1, mate) : list.push(mate));
   const trial = clone(ws.asm);
-  trial.mates.push(mate);
-  const before = new Set(ws.failing);
-  const r = solveRaw(trial);
+  place(trial.mates);
+  const before = new Set(ws.failing.filter((id) => id !== input.replace));
+  const mover = mateMover(ra, rb, input.replace);
+  const r = solveRaw(trial, undefined, mover);
   if (r.failing.some((id) => !before.has(id))) return { ok: false, reason: "conflict" };
   commitAsm((a) => {
-    a.mates.push(mate);
-    solveInto(a);
+    place(a.mates);
+    solveInto(a, mover);
     // Rotation locked at the position reached once the axes coincide.
     const m = lock ? a.mates.find((x) => x.id === mate.id) : undefined;
     if (m) {
       m.lockRotation = true;
       setLockVectors(a, m);
-      solveInto(a);
+      solveInto(a, mover);
     }
   });
   return { ok: true, id: mate.id };
@@ -1428,6 +1478,7 @@ export function startMate(type: MateType): void {
   const prev = ws.mateDraft;
   const keep = prev?.a && mateAccepts(type, null, prev.a.kind) ? prev : null;
   setWs({
+    mateEdit: null,
     mateDraft: { type, value: type === "angle" ? "90" : type === "distance" ? "10" : type === "rackpinion" ? "10" : type === "gear" || type === "belt" ? "1" : "", flip: false, lockRotation: false, a: keep?.a ?? null, mark: keep?.mark ?? null },
     gizmo: "none",
   });
@@ -2115,6 +2166,29 @@ function followNamedMates(partId: string, mesh: MeshPayload): void {
  * Constraint flagged after a replacement: it is removed and its creation resumes, the element that remains valid
  * already selected; the user selects the new element.
  */
+/** Opens the edit panel of a constraint (null: closes it); a constraint being created is abandoned. */
+export function editMate(id: string | null): void {
+  setWs({ mateEdit: id, ...(id ? { mateDraft: null, insertOpen: false } : {}) });
+}
+
+/**
+ * Edit panel: element `side` of the constraint is designated again. The constraint stays in place until the new
+ * element is picked (it is then replaced, at the same place in the list); cancelling leaves it unchanged.
+ */
+export function redesignMateSide(id: string, side: "a" | "b"): void {
+  const m = ws.asm?.mates.find((x) => x.id === id);
+  if (!m) return;
+  const keep = side === "a" ? m.b : m.a;
+  setWs({
+    mateEdit: null,
+    mateDraft: { type: m.type, value: m.value ?? "", flip: !!m.flip, lockRotation: !!m.lockRotation, a: clone(keep), mark: null, replace: id },
+    gizmo: "none",
+    selection: [],
+  });
+  updateGizmo();
+  setMessage(t("mate.redesignSideHint"));
+}
+
 export function redesignMate(id: string): void {
   const m = ws.asm?.mates.find((x) => x.id === id);
   if (!m) return;

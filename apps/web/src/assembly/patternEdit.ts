@@ -178,14 +178,17 @@ export function confirmPattern(): void {
   if (p.kind === "mirror" && p.hand === "opposite") {
     const parts = { ...(p.mirroredParts ?? {}) };
     let missing = false;
+    let sub = false;
     for (const id of p.seeds) {
       const c = after.components.find((x) => x.id === id);
+      if (c?.assemblyId) sub = true;
       if (!c || c.assemblyId || parts[c.partId]) continue;
       const m = mirroredPartOf(c.partId);
       if (m) parts[c.partId] = m;
       else missing = true;
     }
     if (missing) setMessage(t("asm.pattern.mirrorPending"));
+    else if (sub) setMessage(t("asm.pattern.mirrorSub"));
     p.mirroredParts = parts;
   }
   if (JSON.stringify(after.patterns) === JSON.stringify(e.before.patterns)) {

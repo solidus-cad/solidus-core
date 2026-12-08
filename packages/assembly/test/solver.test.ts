@@ -251,6 +251,49 @@ describe("solveMates", () => {
   });
 });
 
+describe("solveMates, least displacement", () => {
+  const pt = (m: number[], p: [number, number, number]) => [0, 1, 2].map((i) => m[i]! * p[0] + m[4 + i]! * p[1] + m[8 + i]! * p[2] + m[12 + i]!);
+
+  it("turns a part about its constrained geometry, not about a far part origin", () => {
+    // Part whose material lies 500 mm from its origin, tilted by 10° about x and 20 mm above A's top face.
+    const a = (10 * Math.PI) / 180;
+    const tilted: AssemblyComponent = { ...block, matrix: [1, 0, 0, 0, 0, Math.cos(a), Math.sin(a), 0, 0, -Math.sin(a), Math.cos(a), 0, -450, 0, 60, 1] };
+    const face = { kind: "plane" as const, p: [500, 30, 0] as [number, number, number], d: [0, 0, -1] as [number, number, number] };
+    const before = pt(tilted.matrix, face.p);
+    const r = solveMates([base, tilted], [{ id: "m1", type: "coincident", a: { component: "A", ...top }, b: { component: "B", ...face } }]);
+    expect(r.ok).toBe(true);
+    const after = pt(r.matrices.B!, face.p);
+    expect(after[2]).toBeCloseTo(40, 6);
+    // The face only drops onto the plane: no long arc in y (about 87 mm with a rotation about the part origin).
+    expect(Math.hypot(after[0]! - before[0]!, after[1]! - before[1]!)).toBeLessThan(1);
+  });
+
+  it("moves the new part, not the part already constrained", () => {
+    // B already on A's top face; C, free, is made concentric with a bore of B.
+    const placed: AssemblyComponent = { ...block, matrix: at(30, 20, 40) };
+    const shaft: AssemblyComponent = { id: "C", name: "C", partId: "s", matrix: at(200, -80, 150) };
+    const bore = { kind: "axis" as const, p: [50, 30, 0] as [number, number, number], d: [0, 0, 1] as [number, number, number] };
+    const mates: Mate[] = [
+      { id: "m1", type: "coincident", a: { component: "A", ...top }, b: { component: "B", ...bottom } },
+      { id: "m2", type: "concentric", a: { component: "C", ...bore }, b: { component: "B", ...bore } },
+    ];
+    const r = solveMates([base, placed, shaft], mates, undefined, { prefer: new Set(["C"]) });
+    expect(r.ok).toBe(true);
+    const b = r.matrices.B ?? placed.matrix;
+    for (let i = 0; i < 16; i++) expect(b[i]!).toBeCloseTo(placed.matrix[i]!, 2);
+  });
+
+  it("does not slide along the remaining degrees of freedom (concentric alone)", () => {
+    // Parallel axes 10 × 5 mm apart: B only moves sideways, neither along the axis nor turning.
+    const axis = { kind: "axis" as const, p: [50, 30, 0] as [number, number, number], d: [0, 0, 1] as [number, number, number] };
+    const offset: AssemblyComponent = { ...block, matrix: at(10, 5, 100) };
+    const r = solveMates([base, offset], [{ id: "m1", type: "concentric", a: { component: "A", ...axis }, b: { component: "B", ...axis } }]);
+    expect(r.ok).toBe(true);
+    const m = r.matrices.B!;
+    for (const [i, v] of [[12, 0], [13, 0], [14, 100], [0, 1], [5, 1], [10, 1]] as const) expect(m[i]!).toBeCloseTo(v, 5);
+  });
+});
+
 describe("solveMates, mechanisms", () => {
   type V = [number, number, number];
   const X: V = [1, 0, 0];
@@ -276,8 +319,11 @@ describe("solveMates, mechanisms", () => {
     const mates: Mate[] = [];
     let r = solveMates(comps, mates);
     const add = (m: Omit<Mate, "id">) => {
+      // As the application does: the less constrained of the two occurrences moves.
+      const count = (id: string) => mates.filter((x) => x.a.component === id || x.b.component === id).length;
+      const mover = count(m.b.component) < count(m.a.component) ? m.b.component : m.a.component;
       mates.push({ ...m, id: `m${mates.length}` } as Mate);
-      r = solveMates(comps, mates);
+      r = solveMates(comps, mates, undefined, { prefer: new Set([mover]) });
       expect(r.failing, `contrainte ${mates.length}`).toEqual([]);
       for (const c of comps) if (r.matrices[c.id]) c.matrix = r.matrices[c.id]!;
     };

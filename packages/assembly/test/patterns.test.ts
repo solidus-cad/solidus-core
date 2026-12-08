@@ -218,6 +218,25 @@ describe("mirror", () => {
     closeTo(pos(copies[0]!.matrix), pos(mirroredMatrix(S, a.components.find((c) => c.id === "S")!.matrix, [1, 0, 0], false, [25, 20, 6])));
   });
 
+  it("sub-assembly: mirrored about the mid-plane of its bounding box, not its origin", () => {
+    // Sub-assembly whose parts span x ∈ [−20, 220] in its frame (center x = 100), placed at x = 120: about YZ, the
+    // copy must span x ∈ [−340, −100] (it overlapped the parts near the origin when mirrored about its origin).
+    const p: ComponentPattern = { id: "p", name: "M", kind: "mirror", seeds: ["U"], ref: { kind: "base", name: "YZ" } };
+    const a = doc([p], [{ id: "U", name: "Sous <1>", partId: "", assemblyId: "sub", matrix: at(120, 0, 0) }]);
+    const ctx: PatternContext = { ...ctxOf(a), occurrenceCenter: (c) => (c.id === "U" ? [100, 30, 20] : undefined) };
+    const m = expectedCopies(a, ctx).copies.find((c) => c.seed === "U")!.matrix;
+    expect(det3(m)).toBeCloseTo(1, 9);
+    // Flipped end for end about its mid-plane x = 100.
+    closeTo(apply(m, [-20, 0, 0]), [-340, 0, 0]);
+    closeTo(apply(m, [220, 0, 0]), [-100, 0, 0]);
+    // Turned by 30° about Z: the center of its box is mirrored, with a mirror-like orientation (det +1).
+    a.components.find((c) => c.id === "U")!.matrix = mul4(at(120, 0, 0), rotationAbout([0, 0, 0], [0, 0, 1], 30));
+    const r = expectedCopies(a, ctx).copies.find((c) => c.seed === "U")!.matrix;
+    const seedCenter = apply(a.components.find((c) => c.id === "U")!.matrix, [100, 30, 20]);
+    expect(det3(r)).toBeCloseTo(1, 9);
+    closeTo(apply(r, [100, 30, 20]), [-seedCenter[0], seedCenter[1], seedCenter[2]]);
+  });
+
   it("oblique plane through an assembly reference plane, with offset", () => {
     const p: ComponentPattern = { id: "p", name: "M", kind: "mirror", seeds: ["S"], ref: { kind: "datum", id: "D" }, offset: "5" };
     const a = doc([p]);

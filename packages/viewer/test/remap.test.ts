@@ -3,7 +3,7 @@ import { createPartDocument, type MeshPayload } from "@solidus-cad/sdk";
 import { SketchSolver } from "@solidus-cad/sketch";
 import { WasmKernelEngine } from "../../kernel-wasm/src/engine.ts";
 import { mateRefOf } from "../src/refpick.ts";
-import { remapMateRef } from "../src/remap.ts";
+import { locateMateRef, remapMateRef } from "../src/remap.ts";
 
 let engine: WasmKernelEngine;
 beforeAll(async () => {
@@ -53,5 +53,22 @@ describe("remapMateRef", () => {
     const b = mesh([box("40")]);
     const axis = faces(a).map((f) => mateRefOf(a, f)).find((r) => r?.kind === "axis")!;
     expect(remapMateRef({ ...axis, kind: "axis" }, a, b)).toBeNull();
+  });
+});
+
+describe("locateMateRef", () => {
+  it("finds the face that a constraint reference designates (hover highlight)", () => {
+    const m = mesh([box("40"), hole("6")]);
+    const top = faces(m).find((f) => mateRefOf(m, f)?.d[2]! > 0.99)!;
+    const hit = locateMateRef(mateRefOf(m, top)!, m)!;
+    expect(hit.element).toBe("face");
+    expect(hit.index).toBe(top);
+    const bore = faces(m).find((f) => mateRefOf(m, f)?.kind === "axis")!;
+    expect(locateMateRef(mateRefOf(m, bore)!, m)).toMatchObject({ element: "face", index: bore, kind: "axis" });
+  });
+
+  it("finds nothing for a reference elsewhere", () => {
+    const m = mesh([box("40")]);
+    expect(locateMateRef({ kind: "plane", p: [0, 0, 500], d: [0, 0, 1] }, m)).toBeNull();
   });
 });

@@ -1,8 +1,9 @@
 import { createEffect, createRoot, createSignal, on, untrack, type Component } from "solid-js";
 import { createStore } from "solid-js/store";
 import type { Inertia, Material } from "@solidus-cad/sdk";
+import { anglePolyline, angleBetween, type AngleResult } from "./measure-angle.ts";
 import { combineInertia, rotateTensor, tensorOf, type M3 } from "./inertia.ts";
-import { circlePoints, type CirclePick, type SnapPoint, type Viewer } from "@solidus-cad/viewer";
+import { circlePoints, type CirclePick, type DirectionPick, type SnapPoint, type Viewer } from "@solidus-cad/viewer";
 import { applyMaterial, editingSketch, setMaterial, state } from "./store.ts";
 import { activeKind, asmLeaves, occurrenceLabel, partDoc, redrawAssembly, setColorOverride, updatePartDoc, ws } from "./workspace.ts";
 
@@ -12,12 +13,13 @@ import { activeKind, asmLeaves, occurrenceLabel, partDoc, redrawAssembly, setCol
  * - tools contributed by modules (`registerMeasureTool`: pipe / cable routing…);
  * - distance between two snapped points (vertex, circle centre, edge, face);
  * - diameter and radius of a circular edge (circle or arc) or of a cylindrical face;
+ * - angle between two straight edges, two planar faces, or an edge and a face (cylinder axes count as edges);
  * - volume, mass and centre of gravity of the part, of the selected occurrences, or of the whole assembly.
  * Parts without a material are flagged (list and 3D view): their mass is not counted.
  * Display state, not saved.
  */
 
-export type MeasureTool = "distance" | "circle" | "mass" | "liaisons" | (string & {});
+export type MeasureTool = "distance" | "angle" | "circle" | "mass" | "liaisons" | (string & {});
 
 /**
  * Tool of the Tools workbench provided by a module (pipe / cable routing…): it takes over the picking in the view
@@ -59,6 +61,8 @@ interface MeasureState {
   points: SnapPoint[];
   /** Picked circle (diameter / radius measurement). */
   circle: CirclePick | null;
+  /** Picked elements of the angle measurement (two at most; a third click restarts it). */
+  lines: DirectionPick[];
   /** Assembly: selected occurrences or the whole assembly. */
   scope: "selection" | "all";
   /** Reduction point for the inertia. */
@@ -67,7 +71,7 @@ interface MeasureState {
   showCentres: boolean;
 }
 
-export const [measure, setMeasure] = createStore<MeasureState>({ on: false, tool: "distance", points: [], circle: null, scope: "all", inertiaAt: "cog", showCentres: true });
+export const [measure, setMeasure] = createStore<MeasureState>({ on: false, tool: "distance", points: [], circle: null, lines: [], scope: "all", inertiaAt: "cog", showCentres: true });
 
 /**
  * Circle picking taken over by a module tool of the Tools tab (belt drive…): while set, it replaces the
@@ -94,7 +98,7 @@ export function openMeasure(tool: MeasureTool = measure.tool): void {
 }
 
 export function closeMeasure(): void {
-  setMeasure({ on: false, points: [], circle: null });
+  setMeasure({ on: false, points: [], circle: null, lines: [] });
 }
 
 export function setTool(tool: MeasureTool): void {
@@ -104,12 +108,12 @@ export function setTool(tool: MeasureTool): void {
 /** Clears the current measurement (points, circle). */
 export function clearPoints(): void {
   currentModuleTool()?.clear?.();
-  setMeasure({ points: [], circle: null });
+  setMeasure({ points: [], circle: null, lines: [] });
 }
 
 /** True if a measurement of the current tool is displayed (Clear button, Escape key). */
 export function hasMeasure(): boolean {
-  return (measure.tool === "distance" && measure.points.length > 0) || (measure.tool === "circle" && !!measure.circle) || !!currentModuleTool()?.hasMeasure?.();
+  return (measure.tool === "distance" && measure.points.length > 0) || (measure.tool === "circle" && !!measure.circle) || (measure.tool === "angle" && measure.lines.length > 0) || !!currentModuleTool()?.hasMeasure?.();
 }
 
 /** End of the displayed radius (point on the circle). */
@@ -129,6 +133,18 @@ export function distance(): { d: number; delta: V3 } | null {
   if (!a || !b) return null;
   const delta = sub(b.point, a.point);
   return { d: Math.hypot(...delta), delta };
+}
+
+// --- Angle -----------------------------------------------------------------------------------------
+
+function addLine(d: DirectionPick): void {
+  setMeasure("lines", (ls) => (ls.length >= 2 ? [d] : [...ls, d]));
+}
+
+/** Angle between the two picked elements. */
+export function angleResult(): AngleResult | null {
+  const [a, b] = measure.lines;
+  return a && b ? angleBetween(a, b) : null;
 }
 
 export type Axis = "X" | "Y" | "Z";
@@ -315,6 +331,12 @@ export function bindMeasure(v: Viewer): void {
     v.setPointPicking(taken ?? (picking ? addPoint : (mod?.pointPicking?.() ?? null)));
   });
 
+  // Picking the edges and faces (angle).
+  createEffect(() => {
+    const picking = measure.on && measure.tool === "angle" && activeKind() !== "drawing" && !moduleCircle() && !modulePoint();
+    v.setDirectionPicking(picking ? addLine : null);
+  });
+
   // Picking the circles.
   createEffect(() => {
     const picking = measure.on && measure.tool === "circle" && activeKind() !== "drawing";
@@ -334,6 +356,14 @@ export function bindMeasure(v: Viewer): void {
     const c = measure.on && measure.tool === "circle" ? measure.circle : null;
     if (c) {
       v.setMeasureGraphics([[...c.center]], [[[...c.center], radiusEnd(c)]], [circlePoints(c.center, c.normal, c.radius)]);
+      return;
+    }
+    if (measure.on && measure.tool === "angle") {
+      const ls = measure.lines;
+      const segs = ls.flatMap((d) => (d.ends ? [[[...d.ends[0]], [...d.ends[1]]] as [V3, V3]] : []));
+      const fills = ls.flatMap((d) => (d.triangles ? [d.triangles] : []));
+      const r = angleResult();
+      v.setMeasureGraphics(r?.vertex ? [[...r.vertex.at]] : [], segs, r?.vertex ? [anglePolyline(r.vertex)] : [], [], fills);
       return;
     }
     const pts = measure.on && measure.tool === "distance" ? measure.points.map((p) => [...p.point] as V3) : [];

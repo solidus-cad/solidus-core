@@ -12,8 +12,9 @@ import { ViewCube, type ViewCubeLabels } from "./viewcube.ts";
 import { AssemblyLayer, type AsmItem } from "./assembly-layer.ts";
 import { GhostLayer, type GhostFace, type GhostItem } from "./ghost-layer.ts";
 import { inLamp, isExcluded, LAMP_SIDES, lampPlanes, SectionCaps, sectionPlane, type SectionSettings } from "./section.ts";
-import { circleAt, circlePoints, snapAt, type CirclePick, type SnapPoint, type SnapTarget } from "./snap.ts";
+import { circleAt, circlePoints, directionAt, snapAt, type CirclePick, type DirectionPick, type SnapPoint, type SnapTarget } from "./snap.ts";
 import { edgePoints, mateEntityAt, type MatePick, type MatePickOptions } from "./mate-pick.ts";
+import { locateMateRef, type RemapRef } from "./remap.ts";
 import { buildAnalysis, disposeObject, moveParticles, type AnalysisOverlay } from "./analysis-layer.ts";
 import { buildInstances, moveInstances, type InstanceSpec } from "./instance-layer.ts";
 import { analysisMaterial, applyValues, type ShadingAnalysis } from "./shading-analysis.ts";
@@ -30,6 +31,9 @@ const REAL_HEAD = 1;
 
 export type DisplayMode = "shaded" | "shadedEdges" | "wireframe" | "hiddenLines";
 export type StandardView = "front" | "back" | "top" | "bottom" | "left" | "right" | "iso";
+
+/** Speed of the keyboard rotation (arrow keys), radians per second. */
+const KEY_ROTATE_SPEED = Math.PI;
 
 /** View state: position, target, up vector and zoom (orthographic camera). */
 export interface CameraState {
@@ -141,6 +145,12 @@ export class Viewer {
   private animation: { from: THREE.Vector3; to: THREE.Vector3; up0: THREE.Vector3; up1: THREE.Vector3; t0: number } | null = null;
   /** Camera flight towards a located part: target and zoom, the view direction is kept. */
   private flight: { target0: THREE.Vector3; target1: THREE.Vector3; zoom0: number; zoom1: number; t0: number } | null = null;
+  /** Keyboard rotation still to turn (radians) about the screen's vertical (`h`) and horizontal (`v`) axes. */
+  private nudge: { h: number; v: number; t: number } | null = null;
+  /** Free rotation of the camera about the screen's vertical ("up") or horizontal ("right") axis. */
+  private turn: (angle: number, about: "up" | "right") => void = () => {};
+  private seeThroughOn = false;
+  private readonly seeThroughSaved = new Map<THREE.Material, { opacity: number; transparent: boolean; depthWrite: boolean }>();
   private down: { x: number; y: number } | null = null;
   private pickingEnabled = true;
   private readonly planes = new THREE.Group();
@@ -181,6 +191,9 @@ export class Viewer {
   /** Diameter / radius measurement: clicks pick a circular edge or a cylindrical face. */
   private circlePick: ((c: CirclePick) => void) | null = null;
   private circlePreview: THREE.Group | null = null;
+  /** Angle measurement: clicks pick a straight edge, a planar face or the axis of a cylindrical face. */
+  private directionPick: ((d: DirectionPick) => void) | null = null;
+  private directionPreview: THREE.Group | null = null;
   private datumPlanes: DatumPlaneView[] = [];
   private datumPick: { role: DatumRole; onPick: (ref: DatumRef) => void } | null = null;
   private datumMarks: THREE.Object3D | null = null;
@@ -189,6 +202,9 @@ export class Viewer {
   private mateHover: { pick: MatePick; obj: THREE.Object3D } | null = null;
   private mateMarks: MatePick[] = [];
   private mateMarkObj: THREE.Object3D | null = null;
+  /** Elements of a constraint hovered in the tree (hover color). */
+  private mateRefHover: { key: string; ref: RemapRef }[] = [];
+  private mateRefHoverObj: THREE.Object3D | null = null;
   private snapMarker: THREE.Points | null = null;
   private measureOverlay: THREE.Group | null = null;
   private readonly dotTextures = new Map<number, THREE.Texture>();
@@ -266,7 +282,7 @@ export class Viewer {
     // Left drag = pan (a click without moving stays a selection), middle = rotate.
     this.controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.PAN };
     this.controls.addEventListener("change", () => this.requestRender());
-    freeRotation(this.controls, this.camera);
+    this.turn = freeRotation(this.controls, this.camera);
 
     this.viewCube = new ViewCube((dir, up) => this.animateTo(dir, up));
     this.assembly = new AssemblyLayer(this.scene, this.camera, this.renderer.domElement, this.controls, () => this.requestRender(), (k, m, final) =>
@@ -436,6 +452,43 @@ export class Viewer {
     }
   }
 
+  /**
+   * Keyboard rotation (arrow keys): turns the model by `dh` radians to the right (about the screen's vertical axis)
+   * and `dv` radians downwards (about its horizontal axis), as a drag of the middle button would. The angle is turned
+   * smoothly at a constant speed; the key repeat of a held key keeps adding to it, capped so that the rotation stops
+   * soon after the key is released.
+   */
+  rotateBy(dh: number, dv: number): void {
+    if (!this.controls.enableRotate) return;
+    if (this.animation) {
+      this.animation.t0 = -Infinity; // view change in progress: finish it first
+      this.stepAnimation();
+    }
+    const cap = Math.max(Math.abs(dh), Math.abs(dv)) * 1.5;
+    const clamp = (x: number) => Math.max(-cap, Math.min(cap, x));
+    const n = this.nudge ?? { h: 0, v: 0, t: performance.now() };
+    // Reversing direction: start again from the new key instead of finishing the old rotation.
+    n.h = dh && Math.sign(dh) !== Math.sign(n.h) ? dh : clamp(n.h + dh);
+    n.v = dv && Math.sign(dv) !== Math.sign(n.v) ? dv : clamp(n.v + dv);
+    this.nudge = n;
+  }
+
+  private stepNudge(): void {
+    const n = this.nudge!;
+    const now = performance.now();
+    const max = (KEY_ROTATE_SPEED * Math.min(now - n.t, 50)) / 1000; // at most 50 ms per frame (inactive tab)
+    n.t = now;
+    const take = (x: number) => Math.sign(x) * Math.min(Math.abs(x), max);
+    const h = take(n.h);
+    const v = take(n.v);
+    n.h -= h;
+    n.v -= v;
+    if (h) this.turn(h, "up");
+    if (v) this.turn(v, "right");
+    this.controls.update(); // emits "change": render and view listeners
+    if (Math.abs(n.h) < 1e-9 && Math.abs(n.v) < 1e-9) this.nudge = null;
+  }
+
   /** True during a camera animation (view change). */
   get animating(): boolean {
     return this.animation !== null;
@@ -567,6 +620,33 @@ export class Viewer {
   setMateMarks(marks: MatePick[]): void {
     this.mateMarks = marks;
     this.refreshMateMarks();
+  }
+
+  /**
+   * Elements of a constraint (face, edge, vertex of an occurrence, in the part's local frame) highlighted in the
+   * hover color, found by name or geometry in the displayed mesh; [] removes them.
+   * Returns the occurrences whose element was not found (to highlight as a whole).
+   */
+  highlightMateRefs(refs: { key: string; ref: RemapRef }[]): string[] {
+    this.mateRefHover = refs.map((r) => ({ key: r.key, ref: { ...r.ref } }));
+    this.disposeSceneObject(this.mateRefHoverObj);
+    this.mateRefHoverObj = null;
+    const missing: string[] = [];
+    if (refs.length) {
+      const targets = this.assembly.snapTargets();
+      const g = new THREE.Group();
+      for (const r of refs) {
+        const t = targets.find((x) => x.key === r.key);
+        const hit = t ? locateMateRef(r.ref, t.payload) : null;
+        const o = hit ? this.mateOverlay({ key: r.key, element: hit.element, index: hit.index, geom: { kind: hit.kind, p: hit.p, d: hit.d } }, HOVER_COLOR) : null;
+        if (o) g.add(o);
+        else missing.push(r.key);
+      }
+      this.mateRefHoverObj = g;
+      this.scene.add(g);
+    }
+    this.requestRender();
+    return missing;
   }
 
   private refreshMateMarks(): void {
@@ -839,12 +919,24 @@ export class Viewer {
     this.assembly.setHover(null);
   }
 
-  /** Measurement points, segments and polylines displayed over the model (world coordinates); `colored`: segments with their own color. */
+  /** Angle measurement mode: each click picks a straight edge, a planar face or a cylinder axis; null: exits the mode. */
+  setDirectionPicking(onPick: ((d: DirectionPick) => void) | null): void {
+    this.directionPick = onPick;
+    this.setDirectionPreview(null);
+    this.setHover(null);
+    this.assembly.setHover(null);
+  }
+
+  /**
+   * Measurement points, segments and polylines displayed over the model (world coordinates); `colored`: segments with their own color;
+   * `fills`: translucent triangle sets (9 numbers per triangle), e.g. the faces of an angle measurement.
+   */
   setMeasureGraphics(
     points: [number, number, number][],
     segments: [[number, number, number], [number, number, number]][],
     polylines: [number, number, number][][] = [],
     colored: { a: [number, number, number]; b: [number, number, number]; color: string }[] = [],
+    fills: number[][] = [],
   ): void {
     if (this.measureOverlay) {
       this.scene.remove(this.measureOverlay);
@@ -855,8 +947,9 @@ export class Viewer {
       });
       this.measureOverlay = null;
     }
-    if (points.length || segments.length || polylines.length || colored.length) {
+    if (points.length || segments.length || polylines.length || colored.length || fills.length) {
       const g = new THREE.Group();
+      for (const f of fills) g.add(this.fill(f, MEASURE_COLOR));
       for (const pl of polylines) g.add(this.polyline(pl, MEASURE_COLOR));
       if (segments.length) {
         const lg = new THREE.BufferGeometry();
@@ -893,6 +986,7 @@ export class Viewer {
     // The occurrences may have moved: the highlighted elements follow.
     this.setMateHover(null);
     if (this.mateMarks.length) this.refreshMateMarks();
+    if (this.mateRefHover.length) this.highlightMateRefs(this.mateRefHover);
     if (first) this.setView("iso", false);
   }
 
@@ -1120,6 +1214,77 @@ export class Viewer {
     const v = new THREE.Vector3(p.x, p.y, p.z).project(this.camera);
     const { width, height } = this.size();
     return { x: ((v.x + 1) / 2) * width, y: ((1 - v.y) / 2) * height };
+  }
+
+  /** Face of the current part mesh matching a reference, with its current representative point; null: not found. */
+  matchFace(ref: GeomRef): { index: number; p: [number, number, number] } | null {
+    const m = this.payload;
+    if (!m) return null;
+    const index = matchRef(m, ref, this.refTolerance());
+    return index >= 0 ? { index, p: faceRef(m, index).p } : null;
+  }
+
+  /**
+   * True when a 3D point is hidden by the part or the assembly occurrences (something lies in front of it,
+   * seen from the camera). A point on a visible face is not hidden.
+   */
+  isHidden(p: [number, number, number]): boolean {
+    const point = new THREE.Vector3(...p);
+    const v = point.clone().project(this.camera);
+    if (Math.abs(v.x) > 1 || Math.abs(v.y) > 1) return false;
+    const ndc = new THREE.Vector2(v.x, v.y);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const { origin, direction } = this.raycaster.ray;
+    const along = point.clone().sub(origin).dot(direction);
+    let first = Infinity;
+    if (this.mesh?.visible) {
+      this.raycaster.firstHitOnly = !this.section;
+      const hit = this.raycaster.intersectObject(this.mesh).find((h) => this.keeps(null, h.point));
+      if (hit) first = hit.distance;
+    }
+    const a = this.assembly.pick(ndc);
+    if (a) first = Math.min(first, a.point.clone().sub(origin).dot(direction));
+    return first < along - Math.max(this.refTolerance(), 3 * this.pixelSize());
+  }
+
+  /**
+   * See-through view (comment being located): the part, or all the assembly occurrences, faded so that a pin
+   * behind the model can be seen; false gives back the normal display.
+   */
+  setSeeThrough(on: boolean): void {
+    this.seeThroughOn = on;
+    this.assembly.setSeeThrough(on);
+    this.applySeeThrough();
+  }
+
+  /** Fades the materials of the part (see-through view), or restores them; kept across a change of display mode. */
+  private applySeeThrough(): void {
+    for (const [m, s] of this.seeThroughSaved) {
+      Object.assign(m, s);
+      m.needsUpdate = true;
+    }
+    this.seeThroughSaved.clear();
+    if (this.seeThroughOn) {
+      for (const o of [this.mesh, this.paint, this.edges, this.freeEdges]) {
+        const mat = o?.material;
+        for (const m of mat ? (Array.isArray(mat) ? mat : [mat]) : []) {
+          if (this.seeThroughSaved.has(m)) continue;
+          this.seeThroughSaved.set(m, { opacity: m.opacity, transparent: m.transparent, depthWrite: m.depthWrite });
+          m.opacity = Math.min(m.opacity, 0.2);
+          m.transparent = true;
+          m.depthWrite = false;
+          m.needsUpdate = true;
+        }
+      }
+    }
+    this.requestRender();
+  }
+
+  /** Glides the view (0.4 s) to center a 3D point, keeping the orientation and the zoom. */
+  centerOn(p: [number, number, number]): void {
+    this.animation = null;
+    this.flight = { target0: this.controls.target.clone(), target1: new THREE.Vector3(...p), zoom0: this.camera.zoom, zoom1: this.camera.zoom, t0: performance.now() };
+    this.requestRender();
   }
 
   /** Intersection of the ray under the pointer (CSS px relative to the container) with a plane. */
@@ -1371,6 +1536,7 @@ export class Viewer {
     if (this.capture) return;
     if (this.animation) this.stepAnimation();
     if (this.flight) this.stepFlight();
+    if (this.nudge) this.stepNudge();
     if (!this.needsRender) return;
     this.needsRender = false;
     this.renderFrame();
@@ -1553,7 +1719,7 @@ export class Viewer {
     if (this.freeEdges) this.freeEdges.visible = this.bodyVisible;
     if (this.paint) this.paint.visible = this.mesh.visible && m !== "hiddenLines" && !shaded;
     this.sectionDirty = true;
-    this.requestRender();
+    this.applySeeThrough();
   }
 
   /** Switches the lighting, edges and grid to the dark (or light) theme. */
@@ -1812,6 +1978,44 @@ export class Viewer {
     return line;
   }
 
+  /** Translucent triangles drawn over the model (faces of an angle measurement). */
+  private fill(triangles: number[], color: number): THREE.Mesh {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(triangles, 3));
+    const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthTest: false, depthWrite: false }));
+    mesh.renderOrder = 4;
+    mesh.raycast = () => {};
+    return mesh;
+  }
+
+  /** Preview of the element under the pointer (angle measurement): face filled, edge or axis drawn. */
+  private setDirectionPreview(d: DirectionPick | null): void {
+    if (this.directionPreview) {
+      this.scene.remove(this.directionPreview);
+      this.directionPreview.traverse((o) => {
+        const m = o as THREE.Mesh;
+        m.geometry?.dispose();
+        (m.material as THREE.Material | undefined)?.dispose();
+      });
+      this.directionPreview = null;
+    }
+    if (d) {
+      const g = new THREE.Group();
+      if (d.triangles) g.add(this.fill(d.triangles, SNAP_COLOR));
+      if (d.ends) g.add(this.polyline([d.ends[0], d.ends[1]], SNAP_COLOR));
+      this.directionPreview = g;
+      this.scene.add(g);
+    }
+    this.renderer.domElement.style.cursor = d ? "crosshair" : "";
+    this.requestRender();
+  }
+
+  /** Element under the pointer for the angle measurement. */
+  private directionEv(ev: { clientX: number; clientY: number }): DirectionPick | null {
+    const m = this.measureContext(ev);
+    return m ? directionAt(m.targets, this.camera, m.width, m.height, m.sx, m.sy, this.raycaster.ray, m.hit, m.slack) : null;
+  }
+
   /** Preview of the circle under the pointer (diameter / radius measurement). */
   private setCirclePreview(c: CirclePick | null): void {
     if (this.circlePreview) {
@@ -1997,8 +2201,14 @@ export class Viewer {
       this.setCirclePreview(this.circleEv(ev));
       return;
     }
+    if (this.directionPick) {
+      this.setDirectionPreview(this.directionEv(ev));
+      return;
+    }
     if (this.assembly.active && this.matePick) {
-      this.setMateHover(this.mateEv(ev));
+      const p = this.mateEv(ev);
+      this.setMateHover(p);
+      if (!p && !this.assembly.pick(this.ndc(ev)) && this.planeAt(ev)) this.renderer.domElement.style.cursor = "crosshair";
       return;
     }
     if (this.assembly.active) {
@@ -2057,10 +2267,21 @@ export class Viewer {
       if (c) this.circlePick(c);
       return;
     }
+    if (this.directionPick) {
+      const d = this.directionEv(ev);
+      if (d) this.directionPick(d);
+      return;
+    }
     if (this.assembly.active && this.matePick) {
       const p = this.mateEv(ev);
-      if (p) this.matePick.onPick(p);
-      else if (!ev.ctrlKey && !ev.metaKey && !ev.shiftKey && !this.assembly.pick(this.ndc(ev)) && !this.planeAt(ev)) this.events.emptyPick?.();
+      if (p) {
+        this.matePick.onPick(p);
+        return;
+      }
+      // Displayed plane (base or reference of the assembly) under the pointer: it becomes an element of the constraint.
+      const plane = this.assembly.pick(this.ndc(ev)) ? null : this.planeAt(ev);
+      if (plane) this.events.planePick?.(plane);
+      else if (!ev.ctrlKey && !ev.metaKey && !ev.shiftKey && !this.assembly.pick(this.ndc(ev))) this.events.emptyPick?.();
       return;
     }
     if (this.assembly.active) {
@@ -2143,7 +2364,7 @@ export class Viewer {
  * the screen's vertical axis and a vertical drag around its horizontal axis; camera.up follows the rotation.
  * OrbitControls still handles pan and zoom (its update() then keeps the position, up to its 1e-6 pole margin).
  */
-function freeRotation(controls: OrbitControls, camera: THREE.Camera): void {
+function freeRotation(controls: OrbitControls, camera: THREE.Camera): (angle: number, about: "up" | "right") => void {
   const offset = new THREE.Vector3();
   const axis = new THREE.Vector3();
   const q = new THREE.Quaternion();
@@ -2162,4 +2383,5 @@ function freeRotation(controls: OrbitControls, camera: THREE.Camera): void {
   const c = controls as unknown as { _rotateLeft(a: number): void; _rotateUp(a: number): void };
   c._rotateLeft = (a) => turn(a, "up");
   c._rotateUp = (a) => turn(a, "right");
+  return turn;
 }

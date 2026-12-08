@@ -115,6 +115,67 @@ test("Measure workbench: diameter and radius of a cylindrical face", async ({ pa
   expect(errors).toEqual([]);
 });
 
+test("Measure workbench: angle between two planar faces", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  await page.addInitScript(() => {
+    localStorage.clear();
+    localStorage.setItem("cad.lang", "fr");
+  });
+  await page.goto("/");
+  const status = page.locator(".statusbar");
+  await expect(status).toContainText("Prêt", { timeout: 30_000 });
+  // Box 100 × 60 × 40.
+  await page.getByRole("button", { name: "Boîte" }).click();
+  await page.getByRole("button", { name: "✓ Valider" }).click();
+  await expect(status).toContainText("Volume 240 cm³");
+
+  const view = async (name: string) => {
+    await page.getByRole("button", { name: "Affichage" }).click();
+    await page.locator(".menu-popup button", { hasText: name }).click();
+    await page.waitForTimeout(600);
+  };
+  const box = (await page.locator(".canvas-host canvas").boundingBox())!;
+  const clickCenter = async () => {
+    const cx = box.x + box.width / 2 + 3;
+    const cy = box.y + box.height / 2 + 5;
+    await page.mouse.move(cx, cy);
+    await page.mouse.click(cx, cy);
+  };
+
+  await page.getByRole("tab", { name: "Outils", exact: true }).click();
+  await page.getByRole("button", { name: "Angle", exact: true }).click();
+  const panel = page.locator(".measure-panel");
+  await expect(panel).toContainText("Cliquez une première arête droite ou face plane");
+
+  // Front face, then top face: perpendicular.
+  await view("Vue de face");
+  await clickCenter();
+  await expect(panel).toContainText("Face plane");
+  await expect(panel).toContainText("Cliquez la seconde arête ou face");
+  await view("Vue de dessus");
+  await clickCenter();
+  await expect(panel).toContainText("90,00°");
+  await expect(panel).toContainText("Perpendiculaires");
+  await view("Vue isométrique");
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: process.env.SHOT_ANGLE ?? "test-results/measure-angle.png" });
+
+  // A third click restarts: front face, then back face: parallel, 60 mm apart, normals opposed.
+  await view("Vue de face");
+  await clickCenter();
+  await expect(panel).toContainText("Cliquez la seconde arête ou face");
+  await view("Vue arrière");
+  await clickCenter();
+  await expect(panel).toContainText("Parallèles");
+  await expect(panel).toContainText("Distance60,00 mm");
+  await expect(panel).toContainText("180,00°");
+  await page.keyboard.press("Escape");
+  await expect(panel).toContainText("Cliquez une première arête droite ou face plane");
+  expect(errors).toEqual([]);
+});
+
 test("Measure workbench: inertia and center of gravity of a part", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));

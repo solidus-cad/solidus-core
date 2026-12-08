@@ -132,6 +132,22 @@ export interface DocComment {
   /** Task of the to-do list (check box); absent: plain message. */
   task?: boolean;
   done?: boolean;
+  /** Pin in the 3D view (absent: comment not attached to the model). */
+  anchor?: CommentAnchor;
+}
+
+/**
+ * Place of a comment pinned in the 3D view. Part: picked point and face under it, the pin follows the face when the
+ * model changes. Assembly: path of the occurrence and point in the coordinate system of its part, the pin follows
+ * the occurrence when it moves.
+ */
+export interface CommentAnchor {
+  /** Picked point (coordinates of the part, also inside an assembly occurrence). */
+  p: [number, number, number];
+  /** Face under the point (part). */
+  ref?: GeomRef;
+  /** Path of the occurrence (assembly leaf key). */
+  occ?: string;
 }
 
 /** Display settings of a body. */
