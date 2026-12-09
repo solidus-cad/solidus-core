@@ -147,8 +147,8 @@ const features: FeatureDefinition[] = [
       kind: "face",
       label: { fr: "Faces en bout de paroi", en: "Wall end faces" },
       hint: {
-        fr: "Cliquez la face d'épaisseur au bout d'une paroi : elle est prolongée jusqu'à la paroi voisine. Aucune face : tous les coins ouverts.",
-        en: "Click the thickness face at the end of a wall: it is extended up to the neighbouring wall. No face: every open corner.",
+        fr: "Cliquez la face d'épaisseur au bout d'une paroi, ou la paroi ou son pli : elle est prolongée jusqu'à la paroi voisine. Aucune face : tous les coins ouverts.",
+        en: "Click the thickness face at the end of a wall, or the wall or its bend: it is extended up to the neighbouring wall. No face: every open corner.",
       },
     },
     refPreview: true,

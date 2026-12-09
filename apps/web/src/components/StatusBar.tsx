@@ -8,7 +8,7 @@ import { fmtLen, fmtVol, toggleLengthUnit, unitLabel } from "../units.ts";
 import { openExternal } from "../desktop.ts";
 import { canRecord, elapsed, fmtElapsed, recording, toggleRecording } from "../screenRecord.ts";
 
-const YOUTUBE_URL = "https://www.youtube.com/@Solidus_CAD";
+const YOUTUBE_URL = "https://www.youtube.com/channel/UCU76iQZTtpqBDozF7wIf_Hw";
 const DISCORD_URL = "https://discord.com/invite/GQGWv9vSWd";
 
 const n = (v: number, digits = 2) => v.toLocaleString(undefined, { maximumFractionDigits: digits });

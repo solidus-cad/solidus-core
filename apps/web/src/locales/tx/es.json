@@ -275,7 +275,7 @@
  "Butt (against the inner face of the other)": "A tope (contra la cara interior de la otra)",
  "Gap": "Holgura",
  "Wall end faces": "Caras extremas de pared",
- "Click the thickness face at the end of a wall: it is extended up to the neighbouring wall. No face: every open corner.": "Haga clic en la cara de espesor al final de una pared: se prolonga hasta la pared vecina. Ninguna cara: todas las esquinas abiertas.",
+ "Click the thickness face at the end of a wall, or the wall or its bend: it is extended up to the neighbouring wall. No face: every open corner.": "Haga clic en la cara de espesor al final de una pared, o la pared o su pliegue: se prolonga hasta la pared vecina. Ninguna cara: todas las esquinas abiertas.",
  "Corner relief": "Desahogo de esquina",
  "Rectangular": "Rectangular",
  "Create a base flange first": "Cree primero una brida base",

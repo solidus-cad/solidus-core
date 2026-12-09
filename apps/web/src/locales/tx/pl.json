@@ -277,7 +277,7 @@
  "Butt (against the inner face of the other)": "Na styk (do wewnętrznej powierzchni drugiej)",
  "Gap": "Szczelina",
  "Wall end faces": "Czołowe powierzchnie ścianek",
- "Click the thickness face at the end of a wall: it is extended up to the neighbouring wall. No face: every open corner.": "Kliknij powierzchnię grubości na końcu ścianki: zostanie przedłużona do sąsiedniej ścianki. Brak powierzchni: wszystkie otwarte narożniki.",
+ "Click the thickness face at the end of a wall, or the wall or its bend: it is extended up to the neighbouring wall. No face: every open corner.": "Kliknij powierzchnię grubości na końcu ścianki, albo ściankę lub jej gięcie: zostanie przedłużona do sąsiedniej ścianki. Brak powierzchni: wszystkie otwarte narożniki.",
  "Corner relief": "Odciążenie narożnika",
  "Create a base flange first": "Najpierw utwórz arkusz bazowy",
  "Select at least one edge of the sheet": "Wybierz co najmniej jedną krawędź blachy",

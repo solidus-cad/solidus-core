@@ -277,7 +277,7 @@
  "Butt (against the inner face of the other)": "Alın alına (diğerinin iç yüzüne karşı)",
  "Gap": "Boşluk",
  "Wall end faces": "Duvar uç yüzleri",
- "Click the thickness face at the end of a wall: it is extended up to the neighbouring wall. No face: every open corner.": "Bir duvarın ucundaki kalınlık yüzüne tıklayın: komşu duvara kadar uzatılır. Yüz yok: tüm açık köşeler.",
+ "Click the thickness face at the end of a wall, or the wall or its bend: it is extended up to the neighbouring wall. No face: every open corner.": "Bir duvarın ucundaki kalınlık yüzüne, duvarın kendisine ya da büküm yerine tıklayın: komşu duvara kadar uzatılır. Yüz yok: tüm açık köşeler.",
  "Corner relief": "Köşe boşaltma",
  "Create a base flange first": "Önce bir taban sacı oluşturun",
  "Select at least one edge of the sheet": "Sacın en az bir kenarını seçin",

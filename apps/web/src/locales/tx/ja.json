@@ -278,7 +278,7 @@
  "Butt (against the inner face of the other)": "突き合わせ（他方の内面に当てる）",
  "Gap": "隙間",
  "Wall end faces": "壁の端面",
- "Click the thickness face at the end of a wall: it is extended up to the neighbouring wall. No face: every open corner.": "壁の端にある板厚面をクリックすると、隣の壁まで延長されます。面を選ばない場合：開いているすべてのコーナー。",
+ "Click the thickness face at the end of a wall, or the wall or its bend: it is extended up to the neighbouring wall. No face: every open corner.": "壁の端にある板厚面（または壁やその曲げ部）をクリックすると、隣の壁まで延長されます。面を選ばない場合：開いているすべてのコーナー。",
  "Corner relief": "コーナーリリーフ",
  "Create a base flange first": "先にベースフランジを作成してください",
  "Select at least one edge of the sheet": "板のエッジを 1 本以上選択してください",

@@ -277,7 +277,7 @@
  "Butt (against the inner face of the other)": "Na tupo (k vnitřní ploše druhé)",
  "Gap": "Mezera",
  "Wall end faces": "Čelní plochy stěn",
- "Click the thickness face at the end of a wall: it is extended up to the neighbouring wall. No face: every open corner.": "Klikněte na plochu tloušťky na konci stěny: prodlouží se k sousední stěně. Žádná plocha: všechny otevřené rohy.",
+ "Click the thickness face at the end of a wall, or the wall or its bend: it is extended up to the neighbouring wall. No face: every open corner.": "Klikněte na plochu tloušťky na konci stěny, nebo stěnu či její ohyb: prodlouží se k sousední stěně. Žádná plocha: všechny otevřené rohy.",
  "Corner relief": "Rohové odlehčení",
  "Create a base flange first": "Nejprve vytvořte základní plech",
  "Select at least one edge of the sheet": "Vyberte alespoň jednu hranu plechu",

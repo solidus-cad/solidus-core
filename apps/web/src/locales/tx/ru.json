@@ -278,7 +278,7 @@
  "Butt (against the inner face of the other)": "Встык (к внутренней грани другой)",
  "Gap": "Зазор",
  "Wall end faces": "Торцевые грани стенок",
- "Click the thickness face at the end of a wall: it is extended up to the neighbouring wall. No face: every open corner.": "Щёлкните грань толщины на конце стенки: она удлиняется до соседней стенки. Без граней: все открытые углы.",
+ "Click the thickness face at the end of a wall, or the wall or its bend: it is extended up to the neighbouring wall. No face: every open corner.": "Щёлкните грань толщины на конце стенки, саму стенку или её гиб: она удлиняется до соседней стенки. Без граней: все открытые углы.",
  "Corner relief": "Угловая разгрузка",
  "Create a base flange first": "Сначала создайте базовый лист",
  "Select at least one edge of the sheet": "Выберите хотя бы одну кромку листа",

@@ -278,7 +278,7 @@
  "Butt (against the inner face of the other)": "تلاصق (مقابل الوجه الداخلي للآخر)",
  "Gap": "خلوص",
  "Wall end faces": "أوجه نهايات الجدران",
- "Click the thickness face at the end of a wall: it is extended up to the neighbouring wall. No face: every open corner.": "انقر على وجه السماكة في نهاية الجدار: يُمدّ حتى الجدار المجاور. بدون وجه: جميع الزوايا المفتوحة.",
+ "Click the thickness face at the end of a wall, or the wall or its bend: it is extended up to the neighbouring wall. No face: every open corner.": "انقر على وجه السماكة في نهاية الجدار، أو الجدار أو ثنيته: يُمدّ حتى الجدار المجاور. بدون وجه: جميع الزوايا المفتوحة.",
  "Corner relief": "تفريغ الزاوية",
  "Create a base flange first": "أنشئ صفيحة أساسية أولًا",
  "Select at least one edge of the sheet": "حدّد حافة واحدة على الأقل من الصفيحة",

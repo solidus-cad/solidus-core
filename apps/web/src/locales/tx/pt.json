@@ -276,7 +276,7 @@
  "Butt (against the inner face of the other)": "Topo a topo (contra a face interna da outra)",
  "Gap": "Folga",
  "Wall end faces": "Faces de extremidade da parede",
- "Click the thickness face at the end of a wall: it is extended up to the neighbouring wall. No face: every open corner.": "Clique na face de espessura na extremidade de uma parede: ela é prolongada até a parede vizinha. Nenhuma face: todos os cantos abertos.",
+ "Click the thickness face at the end of a wall, or the wall or its bend: it is extended up to the neighbouring wall. No face: every open corner.": "Clique na face de espessura na extremidade de uma parede, ou na parede ou na sua dobra: ela é prolongada até a parede vizinha. Nenhuma face: todos os cantos abertos.",
  "Corner relief": "Alívio de canto",
  "Create a base flange first": "Crie primeiro um flange base",
  "Select at least one edge of the sheet": "Selecione pelo menos uma aresta da chapa",

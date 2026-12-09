@@ -717,6 +717,11 @@ FeatureOutput buildEdgeFlange(const BuildContext& ctx) {
  * side of an open-profile base flange and an edge flange). "overlap": the extended wall covers the edge of the other
  * one, which is shortened (gap on its side); "butt": the extended wall stops against the inner face of the other one,
  * at the gap. The extensions are carried over into the flat pattern. No face designated: every corner found.
+ * The neighbouring wall only has to share part of the height of the end face (a tall wall against a low side).
+ * Two walls that both stop short of the corner (two edge flanges of a flat sheet meeting at its corner) are both
+ * extended: the designated one (the first found, automatic) up to the outer face of the other in overlap, up to its
+ * inner face in butt, the other one the other way round.
+ * Designation: an end face, or any face touching it (the face of the wall, its bend): every corner of that wall.
  * Corner relief ("rect"): where the bend of the extended wall meets the bend of the other wall, the end of the other
  * bend is removed over the band of the first one (square relief in the flat pattern, no bend end sticking out).
  */
@@ -734,13 +739,14 @@ FeatureOutput buildSheetCorner(const BuildContext& ctx) {
   std::string relief = ctx.str("relief");
   if (relief.empty()) relief = "rect";
   const double tol = std::max(refTolerance(prev), T * 0.02);
+  const double openReach = R + 2 * T + tol;  // reach of an open corner left by the bends
   const bool designated = hasRefs(ctx, TopAbs_FACE);
   struct Corner {
     TopoDS_Face face;  // end face of the plate (in the plate solid, not merged with the neighbouring faces)
-    size_t plate;
-    V c, d, np;    // face centre, outward normal of the face, normal of its plate
-    double reach;  // extension length
-    double outer;  // distance from the face to the outer face of the neighbouring wall
+    size_t plate, other;
+    V c, d, np;     // face centre, outward normal of the face, normal of its plate
+    double delta;   // distance from the face to the mid-plane of the neighbouring wall
+    bool mutual;    // the neighbouring wall stops short of this plate: it is extended too
   };
   // Candidates: the planar end faces (across the thickness) of every plate, with the wall they meet when extended.
   std::vector<Corner> candidates;
@@ -758,60 +764,127 @@ FeatureOutput buildSheetCorner(const BuildContext& ctx) {
       GProp_GProps g;
       BRepGProp::SurfaceProperties(face, g);
       const V c = g.CentreOfMass().XYZ();
-      const auto e = extentIn(face, c, unit(d.Crossed(np)), d, np);
+      const V u = unit(d.Crossed(np));
+      const auto e = extentIn(face, c, u, d, np);
       if (!e || std::abs(e->second.Z() - e->first.Z() - T) > tol) continue;
-      std::optional<double> best;
+      // Face where a bend starts: not a wall end.
+      if (std::any_of(s.zones.begin(), s.zones.end(), [&](const SheetState::Zone& z) { return distanceTo(c, z.folded) <= tol; })) continue;
+      std::optional<Corner> best;
       for (size_t j = 0; j < s.plates.size(); j++) {
         if (j == i) continue;
         const auto& q = s.plates[j];
         const V nq = applyDir(q.fold, s.n);
         if (std::abs(std::abs(nq.Dot(d)) - 1) > 1e-6) continue;
         const double delta = (apply(q.fold, s.mid) - c).Dot(d);
-        if (delta <= T / 2 - tol) continue;
-        if (distanceTo(c + d * delta, moved(q.flat, q.fold)) > tol) continue;
-        if (!best || delta < *best) best = delta;
+        if (delta <= T / 2 - tol || (best && delta >= best->delta)) continue;
+        const auto qe = extentIn(moved(q.flat, q.fold), c, u, d, np);
+        if (!qe) continue;
+        // Common height along the end face.
+        if (std::min(e->second.X(), qe->second.X()) - std::max(e->first.X(), qe->first.X()) <= tol) continue;
+        // Across: the neighbour passes in front of the plate, or stops short of it by at most a bend.
+        const double apart = std::max(qe->first.Z() - e->second.Z(), e->first.Z() - qe->second.Z());
+        if (apart > openReach) continue;
+        if (delta > openReach && apart > tol) continue;
+        best = Corner{face, i, j, c, d, np, delta, apart > tol};
       }
-      if (!best) continue;
-      const double reach = mode == "butt" ? *best - T / 2 - gap : *best + T / 2;
-      candidates.push_back({face, i, c, d, np, reach, *best + T / 2});
+      if (best) candidates.push_back(*best);
     }
   }
-  std::vector<Corner> corners;
+  const double inner = -T / 2 - gap, outer = T / 2;  // extension beyond the mid-plane of the neighbour
+  auto reachOf = [&](const Corner& k) { return k.delta + (mode == "butt" ? inner : outer); };
+  std::vector<size_t> chosen;
+  auto choose = [&](size_t k) {
+    if (std::find(chosen.begin(), chosen.end(), k) == chosen.end()) chosen.push_back(k);
+  };
   if (designated) {
-    // Designated face of the body: the candidate in the same plane, facing the same way, that it touches.
+    bool tooClose = false;
     for (const TopoDS_Shape& shape : resolveRefs(ctx, *prev, TopAbs_FACE)) {
       const TopoDS_Face face = TopoDS::Face(shape);
       const BRepAdaptor_Surface surf(face);
-      if (surf.GetType() != GeomAbs_Plane) throw FeatureError("Coin fermé : choisissez une face plane en bout de paroi (sur l'épaisseur)");
-      // Normal of the plane only (the orientation of the face in the body is not needed: coplanar and touching).
-      const V d = surf.Plane().Axis().Direction().XYZ();
-      const V o = surf.Plane().Location().XYZ();
-      const auto it = std::find_if(candidates.begin(), candidates.end(), [&](const Corner& k) {
-        if (std::abs(k.d.Dot(d)) < 1 - 1e-6 || std::abs((k.c - o).Dot(d)) > tol) return false;
-        BRepExtrema_DistShapeShape dist(face, k.face);
-        return dist.IsDone() && dist.Value() <= tol;
-      });
-      if (it == candidates.end()) throw FeatureError("Coin fermé : aucune paroi perpendiculaire en face de cette face");
-      if (it->reach <= 1e-6) throw FeatureError("Coin fermé : le coin est déjà fermé");
-      if (std::none_of(corners.begin(), corners.end(), [&](const Corner& k) { return k.face.IsSame(it->face); })) corners.push_back(*it);
+      // End face of a wall: the candidate in the same plane that it touches.
+      std::optional<size_t> direct;
+      if (surf.GetType() == GeomAbs_Plane) {
+        // Normal of the plane only (the orientation of the face in the body is not needed: coplanar and touching).
+        const V d = surf.Plane().Axis().Direction().XYZ();
+        const V o = surf.Plane().Location().XYZ();
+        for (size_t k = 0; k < candidates.size() && !direct; k++) {
+          const Corner& c = candidates[k];
+          if (std::abs(c.d.Dot(d)) < 1 - 1e-6 || std::abs((c.c - o).Dot(d)) > tol) continue;
+          BRepExtrema_DistShapeShape dist(face, c.face);
+          if (dist.IsDone() && dist.Value() <= tol) direct = k;
+        }
+      }
+      if (direct) {
+        if (reachOf(candidates[*direct]) <= 1e-6 && !candidates[*direct].mutual)
+          tooClose = true;
+        else
+          choose(*direct);
+        continue;
+      }
+      // Face of a wall, bend, end face of the other wall: the corners it touches.
+      for (size_t k = 0; k < candidates.size(); k++) {
+        BRepExtrema_DistShapeShape dist(face, candidates[k].face);
+        if (dist.IsDone() && dist.Value() <= tol && (candidates[k].mutual || reachOf(candidates[k]) > 1e-6)) choose(k);
+      }
     }
+    if (chosen.empty() && tooClose) throw FeatureError("Coin fermé : le coin est déjà fermé");
+    if (chosen.empty()) throw FeatureError("Coin fermé : aucune paroi perpendiculaire en face de cette face");
   } else {
     // Automatic: only the walls close to the face (corners left open by the bends).
-    for (const Corner& k : candidates)
-      if (k.reach > 1e-6 && k.reach <= R + 2 * T + tol) corners.push_back(k);
+    for (size_t k = 0; k < candidates.size(); k++) {
+      const Corner& c = candidates[k];
+      const double r = c.mutual ? c.delta + outer : reachOf(c);
+      if (r > 1e-6 && r <= openReach) choose(k);
+    }
   }
-  if (corners.empty()) throw FeatureError("Coin fermé : aucun coin ouvert trouvé entre deux parois");
+
+  // Extensions: a corner with a neighbour stopping short is closed once, with the end face of the neighbour.
+  struct Job {
+    size_t k;
+    double reach;
+    bool cut;  // overlap: the neighbour is shortened under the extension
+  };
+  std::vector<Job> jobs;
+  std::vector<bool> done(candidates.size(), false);
+  for (size_t k : chosen) {
+    if (done[k]) continue;
+    done[k] = true;
+    const Corner& a = candidates[k];
+    if (!a.mutual) {
+      jobs.push_back({k, reachOf(a), mode != "butt"});
+      continue;
+    }
+    // End face of the neighbour that faces this plate, at this corner.
+    std::optional<size_t> partner;
+    double bestDist = 0;
+    for (size_t m = 0; m < candidates.size(); m++) {
+      const Corner& b = candidates[m];
+      if (m == k || !b.mutual || b.plate != a.other || b.other != a.plate) continue;
+      BRepExtrema_DistShapeShape dist(a.face, b.face);
+      if (!dist.IsDone() || dist.Value() > 2 * openReach || (partner && dist.Value() >= bestDist)) continue;
+      partner = m;
+      bestDist = dist.Value();
+    }
+    const bool full = mode != "butt";
+    jobs.push_back({k, a.delta + (full ? outer : inner), false});
+    if (partner) {
+      done[*partner] = true;
+      jobs.push_back({*partner, candidates[*partner].delta + (full ? inner : outer), false});
+    }
+  }
 
   Body body = *prev;
   body.tool = nullptr;
   body.sheet = nullptr;
   std::vector<Body> parts;
   const double eps = std::max(T * 0.01, 1e-3);
-  for (size_t k = 0; k < corners.size(); k++) {
-    const Corner& co = corners[k];
+  for (size_t n = 0; n < jobs.size(); n++) {
+    const Corner& co = candidates[jobs[n].k];
+    const double reach = jobs[n].reach;
+    if (reach <= 1e-6) continue;
     const V u = unit(co.d.Crossed(co.np));
     const auto e = *extentIn(co.face, co.c, u, co.d, co.np);
-    if (relief != "none") {
+    if (relief != "none" && !co.mutual) {
       // Bend that carries the plate: zone along the corner direction, touching the plate.
       const TopoDS_Shape pf = moved(s.plates[co.plate].flat, s.plates[co.plate].fold);
       const SheetState::Zone* bend = nullptr;
@@ -832,7 +905,7 @@ FeatureOutput buildSheetCorner(const BuildContext& ctx) {
         // Inner side of the bend: towards its centre of curvature.
         const double side = (bend->geo.c - co.c).Dot(co.np) > 0 ? 1 : -1;
         const double n0 = side * (T / 2 + R), n1 = -side * (T / 2 + eps);
-        const TopoDS_Shape box = slab(co.c + b * start + co.np * std::min(n0, n1), co.d * (co.outer + eps), co.np * std::abs(n1 - n0),
+        const TopoDS_Shape box = slab(co.c + b * start + co.np * std::min(n0, n1), co.d * (co.delta + T / 2 + eps), co.np * std::abs(n1 - n0),
                                       b * (R + 2 * T + eps));
         if (volume(boolean(Op::Common, prev->shape, box)) > 1e-9) {
           cutSheet(s, box);
@@ -842,22 +915,23 @@ FeatureOutput buildSheetCorner(const BuildContext& ctx) {
         }
       }
     }
-    if (mode != "butt") {
+    if (jobs[n].cut) {
       // Overlap: the neighbouring wall is shortened under the extension, plus the gap on both sides.
       const V o = co.c + u * e.first.X() + co.d * eps + co.np * (e.first.Z() - gap);
-      const TopoDS_Shape cutter = slab(o, u * (e.second.X() - e.first.X()), co.d * (co.reach + eps), co.np * (e.second.Z() - e.first.Z() + 2 * gap));
+      const TopoDS_Shape cutter = slab(o, u * (e.second.X() - e.first.X()), co.d * (reach + eps), co.np * (e.second.Z() - e.first.Z() + 2 * gap));
       cutSheet(s, cutter);
       Body cut;
       cut.shape = cutter;
       body = booleanNamed(ctx, {&body, &cut}, true, "corner");
     }
-    const TopoDS_Shape ext = prism(co.face, co.d * co.reach);
+    const TopoDS_Shape ext = prism(co.face, co.d * reach);
     SheetState::Plate& p = s.plates[co.plate];
     const TopoDS_Shape extFlat = moved(ext, p.fold.Inverted());
     p.flat = fuseAll({p.flat, extFlat});
     s.flat = fuseAll({s.flat, extFlat});
-    addPiece(ctx, parts, ext, "corner(" + std::to_string(k) + ")");
+    addPiece(ctx, parts, ext, "corner(" + std::to_string(n) + ")");
   }
+  if (parts.empty()) throw FeatureError("Coin fermé : le coin est déjà fermé");
   std::vector<const Body*> ptrs;
   for (const Body& b : parts) ptrs.push_back(&b);
   const Body tool = booleanNamed(ctx, ptrs, false, "corner");

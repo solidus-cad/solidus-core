@@ -272,7 +272,7 @@
  "Butt (against the inner face of the other)": "Stumpf (an der Innenfläche der anderen)",
  "Gap": "Spalt",
  "Wall end faces": "Wandstirnflächen",
- "Click the thickness face at the end of a wall: it is extended up to the neighbouring wall. No face: every open corner.": "Klicken Sie auf die Dickenfläche am Ende einer Wand: Sie wird bis zur benachbarten Wand verlängert. Keine Fläche: alle offenen Ecken.",
+ "Click the thickness face at the end of a wall, or the wall or its bend: it is extended up to the neighbouring wall. No face: every open corner.": "Klicken Sie auf die Dickenfläche am Ende einer Wand, die Wand oder ihre Biegung: Sie wird bis zur benachbarten Wand verlängert. Keine Fläche: alle offenen Ecken.",
  "Corner relief": "Eckenfreistich",
  "Create a base flange first": "Erstellen Sie zuerst eine Basislasche",
  "Select at least one edge of the sheet": "Wählen Sie mindestens eine Kante des Blechs",

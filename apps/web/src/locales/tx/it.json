@@ -275,7 +275,7 @@
  "Butt (against the inner face of the other)": "Di testa (contro la faccia interna dell'altra)",
  "Gap": "Gioco",
  "Wall end faces": "Facce di estremità della parete",
- "Click the thickness face at the end of a wall: it is extended up to the neighbouring wall. No face: every open corner.": "Fai clic sulla faccia di spessore all'estremità di una parete: viene prolungata fino alla parete vicina. Nessuna faccia: tutti gli angoli aperti.",
+ "Click the thickness face at the end of a wall, or the wall or its bend: it is extended up to the neighbouring wall. No face: every open corner.": "Fai clic sulla faccia di spessore all'estremità di una parete, o la parete o la sua piega: viene prolungata fino alla parete vicina. Nessuna faccia: tutti gli angoli aperti.",
  "Corner relief": "Scarico d'angolo",
  "Create a base flange first": "Crea prima una flangia base",
  "Select at least one edge of the sheet": "Seleziona almeno uno spigolo della lamiera",

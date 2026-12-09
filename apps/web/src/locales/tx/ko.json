@@ -278,7 +278,7 @@
  "Butt (against the inner face of the other)": "맞대기 (다른 벽의 안쪽 면에 맞춤)",
  "Gap": "간격",
  "Wall end faces": "벽 끝면",
- "Click the thickness face at the end of a wall: it is extended up to the neighbouring wall. No face: every open corner.": "벽 끝의 두께 면을 클릭하면 이웃 벽까지 연장됩니다. 면 없음: 열린 모든 모서리.",
+ "Click the thickness face at the end of a wall, or the wall or its bend: it is extended up to the neighbouring wall. No face: every open corner.": "벽 끝의 두께 면(또는 벽이나 그 굽힘부)을 클릭하면 이웃 벽까지 연장됩니다. 면 없음: 열린 모든 모서리.",
  "Corner relief": "모서리 릴리프",
  "Create a base flange first": "먼저 베이스 플랜지를 만드세요",
  "Select at least one edge of the sheet": "판의 모서리를 하나 이상 선택하세요",

@@ -278,7 +278,7 @@
  "Butt (against the inner face of the other)": "對接（抵住另一壁的內表面）",
  "Gap": "間隙",
  "Wall end faces": "壁端面",
- "Click the thickness face at the end of a wall: it is extended up to the neighbouring wall. No face: every open corner.": "按一下壁端部的厚度面：它將延長到相鄰的壁。不選面：所有開放的角。",
+ "Click the thickness face at the end of a wall, or the wall or its bend: it is extended up to the neighbouring wall. No face: every open corner.": "按一下壁端部的厚度面（或該壁及其折彎）：它將延長到相鄰的壁。不選面：所有開放的角。",
  "Corner relief": "角部止裂槽",
  "Create a base flange first": "請先建立基材凸緣",
  "Select at least one edge of the sheet": "請至少選取鈑金的一條邊線",
