@@ -6,6 +6,7 @@ import { docKind, docKinds } from "../host.ts";
 import { openContextMenu } from "./ContextMenu.tsx";
 import { requireFeature } from "../license.ts";
 import { openCheckpointCreate, openCheckpointList } from "./CheckpointDialog.tsx";
+import { HOME_ICON, hideHome, homeActive, showHome } from "../home/home.ts";
 
 const KIND_ICON: Record<string, string> = { part: "◇", assembly: "⧉" };
 const KIND_LABEL = { part: "ws.part", assembly: "ws.assembly" } as const;
@@ -39,17 +40,32 @@ export function DocTabs() {
 
   return (
     <nav class="doc-tabs" ref={root} aria-label={t("right.documents")}>
+      {/* Home tab: an icon only, set apart from the documents by a marked separator. */}
+      <button
+        class="doc-tab-home"
+        classList={{ active: homeActive() }}
+        role="tab"
+        aria-selected={homeActive()}
+        title={t("home.title")}
+        aria-label={t("home.title")}
+        onClick={showHome}
+        innerHTML={HOME_ICON}
+      />
+      <span class="doc-tabs-sep" aria-hidden="true" />
       <div class="doc-tabs-strip" role="tablist" ref={strip} onWheel={(e) => e.deltaY && (strip.scrollLeft += e.deltaY)}>
         <For each={ws.entries.filter((e) => !e.background)}>
           {(e) => (
             <div
               class="doc-tab"
-              classList={{ active: e.id === ws.activeId, preview: !!previewOf(e.id) }}
+              classList={{ active: e.id === ws.activeId && !homeActive(), preview: !!previewOf(e.id) }}
               data-doc={e.id}
               role="tab"
-              aria-selected={e.id === ws.activeId}
+              aria-selected={e.id === ws.activeId && !homeActive()}
               title={`${kindLabel(e.kind)} — ${e.name}${previewOf(e.id) ? ` — ${t("ckpt.previewTab")}` : ""}`}
-              onClick={() => activate(e.id)}
+              onClick={() => {
+                activate(e.id);
+                hideHome();
+              }}
               // Middle click: closes the tab, as in a browser.
               onAuxClick={(ev) => ev.button === 1 && void closeDocument(e.id)}
               onMouseDown={(ev) => ev.button === 1 && ev.preventDefault()}

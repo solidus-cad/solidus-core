@@ -4,10 +4,9 @@ import { editingFeature, editingSketch, state } from "../store.ts";
 import { session } from "../sketch/session.ts";
 import { activate, activeKind, newPart, ws } from "../workspace.ts";
 import { setPartBenchId, setPluginTabId } from "../plugins/tabs.ts";
-import { firstRunPending } from "../plugins/modules.ts";
+import { hideHome } from "../home/home.ts";
 import { closeMeasure } from "../measure.ts";
 import { closeModuleOverlays } from "../host.ts";
-import { readOnly } from "../edition.ts";
 import { ExampleCards } from "../components/ExampleCards.tsx";
 import { docFs } from "../docfiles/fs.ts";
 
@@ -63,12 +62,10 @@ function markSeen(): void {
   }
 }
 
-function seen(): boolean {
-  try {
-    return localStorage.getItem(SEEN_KEY) === "1";
-  } catch {
-    return true;
-  }
+/** Starts the tour straight away (Home tab card): leaves the Home tab for a blank part. */
+export function startFirstPartTour(): void {
+  hideHome();
+  begin();
 }
 
 /** Opens the tour on its welcome card (Help menu). */
@@ -112,11 +109,7 @@ const BUBBLE_W = 320;
 const GAP = 12;
 
 export function FirstPartTour() {
-  // Automatic offer to new users only: the first-startup wizard was pending when the application opened.
-  const newcomer = firstRunPending() && !seen() && !navigator.webdriver;
-  createEffect(() => {
-    if (newcomer && !firstRunPending() && !readOnly() && stage() === null && !seen()) setStage("intro");
-  });
+  // Offered to newcomers by the Home tab (first opening) and by Help › Guided tour: no automatic offer any more.
 
   /** Current step, or "away" when the tour's part is not displayed, "other" when another feature is being edited. */
   const current = createMemo((): Step | "away" | "other" | "complete" => {

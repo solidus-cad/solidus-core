@@ -295,5 +295,8 @@
  "The sheet is flattened: place the closed corner before Flatten": "Лист развёрнут: разместите закрытый угол перед развёрткой",
  "Two consecutive segments are aligned: merge them": "Два соседних отрезка лежат на одной прямой: объедините их",
  "Empty sketch": "Пустой эскиз",
- "The profile self-intersects": "Профиль самопересекается"
+ "The profile self-intersects": "Профиль самопересекается",
+ "Up to vertex": "До вершины",
+ "End vertex": "Конечная вершина",
+ "Click the vertex where the extrusion stops (highlighted on hover): the length follows it when the model changes.": "Щёлкните вершину, на которой заканчивается выдавливание (подсвечивается при наведении): длина следует за ней при изменении модели."
 }

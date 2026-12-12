@@ -1,11 +1,10 @@
-import { createSignal, For, onMount, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import { setLang, t, UI_LANGS, uiLang, type UiLang } from "../i18n.ts";
-import { profileReady, setUserName, userName } from "../profile.ts";
-import { runModuleAction } from "../host.ts";
+import { setUserName, userName } from "../profile.ts";
 import { draftingStandard, type DraftingStandard, inchFractions, lengthUnit, type LengthUnit, setDraftingStandard, setInchFractions, setLengthUnit } from "../units.ts";
 
-/** "welcome": first launch (name required); "settings": edit from the Settings menu. */
-const [mode, setMode] = createSignal<"welcome" | "settings" | null>(null);
+/** Settings › User (also "change" under the Home tab). The name itself is first asked by the Home tab, from the second opening. */
+const [mode, setMode] = createSignal<"settings" | null>(null);
 const [value, setValue] = createSignal("");
 
 export function openUserSettings(): void {
@@ -13,27 +12,24 @@ export function openUserSettings(): void {
   setMode("settings");
 }
 
-/** User name: asked once at first launch, editable in Settings › User. */
+/** User name, language, units and drafting standard. */
 export function UserDialog() {
-  // No prompt under an automated browser (end-to-end tests: storage cleared for each test).
-  onMount(() => void profileReady.then(() => !userName() && !navigator.webdriver && setMode("welcome")));
-  const close = () => mode() === "settings" && setMode(null);
+  const close = () => setMode(null);
   const submit = (e: Event) => {
     e.preventDefault();
-    if (!value().trim()) return;
-    void setUserName(value());
-    if (mode() === "welcome") runModuleAction("roadmap.offer");
+    // The name may stay empty (not asked yet): the units and language are still saved.
+    if (value().trim() !== userName()) void setUserName(value());
     setMode(null);
   };
   return (
     <Show when={mode()}>
-      {(m) => (
+      {(_m) => (
         <div class="dialog-backdrop" onClick={close}>
           <form
             class="dialog"
             role="dialog"
             aria-modal="true"
-            aria-label={t(m() === "welcome" ? "user.welcome" : "user.title")}
+            aria-label={t("user.title")}
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => {
               e.stopPropagation();
@@ -41,7 +37,7 @@ export function UserDialog() {
             }}
             onSubmit={submit}
           >
-            <h2>{t(m() === "welcome" ? "user.welcome" : "user.title")}</h2>
+            <h2>{t("user.title")}</h2>
             <p>{t("user.text")}</p>
             <label class="field">
               <span>{t("user.name")}</span>
@@ -74,12 +70,10 @@ export function UserDialog() {
               </select>
             </label>
             <div class="dialog-actions">
-              <Show when={m() === "settings"}>
-                <button type="button" class="btn" onClick={close}>
-                  {t("prop.cancel")}
-                </button>
-              </Show>
-              <button type="submit" class="btn primary" disabled={!value().trim()}>
+              <button type="button" class="btn" onClick={close}>
+                {t("prop.cancel")}
+              </button>
+              <button type="submit" class="btn primary">
                 {t("prop.ok")}
               </button>
             </div>

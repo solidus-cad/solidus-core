@@ -74,6 +74,7 @@ import { Stepper } from "../components/Stepper.tsx";
 import { LengthInput } from "../components/LengthInput.tsx";
 import { decodeLen, encodeLen, fmtVol, lenEvaluator, lenStep, withUnit } from "../units.ts";
 import { parameterScope } from "../store.ts";
+import { insertFromFile } from "../files.ts";
 
 /** Label of the "value" field, depending on the constraint type. */
 const mateValueLabel = (type: MateType) =>
@@ -725,6 +726,9 @@ export function AssemblyTree() {
               )}
             </For>
           </Show>
+          <button class="btn insert-browse" onClick={() => void insertFromFile()}>
+            {t("asm.browse")}
+          </button>
           <div class="family-actions">
             <button class="link-btn" onClick={newPart}>
               + {t("asm.newPart")}

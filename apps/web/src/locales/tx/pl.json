@@ -294,5 +294,8 @@
  "The sheet is flattened: place the closed corner before Flatten": "Blacha jest rozwinięta: umieść zamknięty narożnik przed rozwinięciem",
  "Two consecutive segments are aligned: merge them": "Dwa kolejne odcinki są współliniowe: połącz je",
  "Empty sketch": "Pusty szkic",
- "The profile self-intersects": "Profil przecina sam siebie"
+ "The profile self-intersects": "Profil przecina sam siebie",
+ "Up to vertex": "Do wierzchołka",
+ "End vertex": "Wierzchołek końcowy",
+ "Click the vertex where the extrusion stops (highlighted on hover): the length follows it when the model changes.": "Kliknij wierzchołek, na którym kończy się wyciągnięcie (podświetlany po najechaniu): długość podąża za nim, gdy model się zmienia."
 }

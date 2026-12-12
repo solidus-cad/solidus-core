@@ -124,8 +124,19 @@ export const SKETCH_GROUPS: { label?: TKey; buttons: Btn[]; stacked?: boolean }[
  * delete, undo and redo follow the shared actions (keymap/common.ts).
  */
 const SKETCH_DEFAULTS: Record<string, string[]> = {
+  "sketch.rectCenter": ["Shift+R"],
+  "sketch.point": ["Shift+P"],
+  "sketch.construction": ["X"],
   "sketch.project": ["P"],
   "sketch.trim": ["T"],
+  "sketch.offset": ["O"],
+  "sketch.fillet": ["Shift+F"],
+  "sketch.mirror": ["Shift+M"],
+  "sketch.c.coincident": ["Shift+C"],
+  "sketch.c.horizontal": ["H"],
+  "sketch.c.vertical": ["V"],
+  "sketch.c.tangent": ["Shift+T"],
+  "sketch.c.equal": ["E"],
 };
 
 /** Registry actions derived from the buttons (declared once). */

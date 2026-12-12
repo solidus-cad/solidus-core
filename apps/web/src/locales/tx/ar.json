@@ -295,5 +295,8 @@
  "The sheet is flattened: place the closed corner before Flatten": "الصفيحة مفرودة: ضع الزاوية المغلقة قبل الفرد",
  "Two consecutive segments are aligned: merge them": "مقطعان متتاليان على استقامة واحدة: ادمجهما",
  "Empty sketch": "مخطط فارغ",
- "The profile self-intersects": "المقطع يتقاطع مع نفسه"
+ "The profile self-intersects": "المقطع يتقاطع مع نفسه",
+ "Up to vertex": "حتى رأس",
+ "End vertex": "رأس النهاية",
+ "Click the vertex where the extrusion stops (highlighted on hover): the length follows it when the model changes.": "انقر على الرأس الذي ينتهي عنده البثق (يُميَّز عند التمرير): يتبعه الطول عند تغيّر النموذج."
 }

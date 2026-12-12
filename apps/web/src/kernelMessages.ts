@@ -128,6 +128,7 @@ const EXACT: Record<string, string> = {
   // refs.cpp
   "Arête introuvable : le modèle a changé en amont, sélectionnez-la à nouveau": "Edge not found: the model changed upstream, select it again",
   "Face introuvable : le modèle a changé en amont, sélectionnez-la à nouveau": "Face not found: the model changed upstream, select it again",
+  "Sommet introuvable : le modèle a changé en amont, sélectionnez-le à nouveau": "Vertex not found: the model changed upstream, select it again",
   // registry.cpp
   "Esquisse introuvable ou en erreur": "Sketch not found or in error",
   "Fonction de référence introuvable, en erreur, ou sans volume à répéter": "Reference feature not found, in error, or without volume to pattern",
@@ -220,6 +221,9 @@ const EXACT: Record<string, string> = {
   // sweep.cpp
   "Face d'arrivée invalide": "Invalid end face",
   "Choisissez la face d'arrivée": "Choose the end face",
+  "Choisissez le sommet d'arrivée": "Choose the end vertex",
+  "Le sommet d'arrivée est dans le plan de l'esquisse": "The end vertex lies in the sketch plane",
+  "Le sommet d'arrivée n'est pas au-delà du pli : choisissez un sommet plus loin": "The end vertex is not beyond the bend: choose a vertex further away",
   "L'extrusion a échoué": "The extrusion failed",
   "L'extrusion jusqu'à la face a échoué": "The extrusion up to the face failed",
   "La face d'arrivée ne coupe pas l'extrusion : choisissez une face en vis-à-vis du profil": "The end face does not meet the extrusion: choose a face opposite the profile",

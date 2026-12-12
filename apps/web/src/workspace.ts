@@ -720,6 +720,12 @@ export function ensurePartMesh(key: string, doc: PartDocument, onReady?: (r: Rec
   });
 }
 
+/** Has the part's mesh been computed (successfully or not) for its current version? (STEP import progress.) */
+export function partMeshReady(id: string): boolean {
+  const m = meshes.get(id);
+  return !!m && !m.stale;
+}
+
 /** Face colors of the last mesh of a part. */
 export function partFaceColors(key: string): (string | null)[] | undefined {
   return meshes.get(key)?.faceColors;
@@ -741,9 +747,9 @@ function previewMeshKeys(): string[] {
   });
 }
 
-/** Cache key of a part document (analysis studies do not change the geometry). */
+/** Cache key of a part document (analysis studies and PMI annotations do not change the geometry). */
 function meshJson(doc: PartDocument): string {
-  return JSON.stringify(unwrap(doc), (k, v: unknown) => (k === "analysis" ? undefined : v));
+  return JSON.stringify(unwrap(doc), (k, v: unknown) => (k === "analysis" || k === "pmi" ? undefined : v));
 }
 
 /** Mesh just computed for the active part: written into the cache, so the cells showing it (assemblies) follow without recomputing. */
@@ -908,6 +914,7 @@ function pushItems(): void {
       hidden: l.hidden || !!hiddenOverride?.(l.key),
     });
   }
+  exploding = explodeItems?.(items) ?? false;
   v.setAssembly(items);
   shownKeys = items.map((i) => i.key);
   refreshOccurrenceHover();
@@ -970,7 +977,7 @@ function updateGizmo(): void {
   const one = ws.selection.length === 1 ? ws.selection[0]! : undefined;
   // The manipulator attaches to a part of the element; the other parts follow (see moveComponent).
   const target = one ? asmLeaves().find((l) => !l.hidden && (l.key === one || l.key.startsWith(`${one}/`)))?.key : undefined;
-  if (v && one && target && !isFixed(one) && ws.gizmo !== "none" && !ws.sketch3d && !ws.frame && !isPosed() && !displayPose) v.attachGizmo(target, ws.gizmo);
+  if (v && one && target && !isFixed(one) && ws.gizmo !== "none" && !ws.sketch3d && !ws.frame && !isPosed() && !displayPose && !exploding) v.attachGizmo(target, ws.gizmo);
   else v?.attachGizmo(null);
 }
 
@@ -989,6 +996,18 @@ let displayPose: ((a: AssemblyDocument) => AssemblyDocument) | null = null;
 
 export function setDisplayPose(fn: ((a: AssemblyDocument) => AssemblyDocument) | null): void {
   displayPose = fn;
+  pushItems();
+}
+
+// --- Exploded view ----------------------------------------------------------------------------
+
+/** Offsets of the exploded view, applied to the displayed occurrences only (the document is not modified). */
+let explodeItems: ((items: AsmItem[]) => boolean) | null = null;
+/** True if the last display was exploded (the manipulator is then disabled). */
+let exploding = false;
+
+export function setExplode(fn: ((items: AsmItem[]) => boolean) | null): void {
+  explodeItems = fn;
   pushItems();
 }
 
@@ -1367,6 +1386,7 @@ function mirroredDoc(partId: string, id: string, name: string): PartDocument | n
   delete doc.family;
   delete doc.familyOrigin;
   delete doc.comments;
+  delete doc.pmi;
   const label = t("asm.pattern.mirror");
   const added = bodies.flatMap((b): Feature[] => {
     const split = newId();
@@ -2476,6 +2496,35 @@ export async function closeDocument(id: string): Promise<void> {
   else if (ws.activeId === id) activate(others[0]!.id);
   dropDocument(e);
   releaseBackground();
+}
+
+/**
+ * Before the window closes: each modified document gets the same question as when its tab is closed (save,
+ * don't save, cancel). Assemblies come first: saving one also saves its modified parts. False = stay open.
+ */
+export async function confirmCloseAll(): Promise<boolean> {
+  const skipped = new Set<string>();
+  const next = () => {
+    const dirty = ws.entries.filter((e) => !skipped.has(e.id) && isDirty(e.id));
+    return dirty.find((e) => e.kind === "assembly") ?? dirty.find((e) => e.kind !== "part") ?? dirty[0];
+  };
+  for (let e = next(); e; e = next()) {
+    activate(e.id);
+    const choice = await ask(
+      t("ws.unsavedTitle"),
+      t("ws.unsavedText").replace("{name}", e.name),
+      [
+        { id: "save", label: t("ws.save"), primary: true },
+        { id: "discard", label: t("ws.discard") },
+        { id: "cancel", label: t("ws.cancel") },
+      ],
+      "cancel",
+    );
+    if (choice === "cancel") return false;
+    if (choice === "discard") skipped.add(e.id);
+    else if (ws.activeId !== e.id || !(await saveActive())) return false;
+  }
+  return true;
 }
 
 /** Forgets a closed document. */

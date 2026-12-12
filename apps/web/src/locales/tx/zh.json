@@ -295,5 +295,8 @@
  "The sheet is flattened: place the closed corner before Flatten": "钣金已展开：请把闭合角放在展开之前",
  "Two consecutive segments are aligned: merge them": "两条相邻线段共线：请合并",
  "Empty sketch": "草图为空",
- "The profile self-intersects": "轮廓自相交"
+ "The profile self-intersects": "轮廓自相交",
+ "Up to vertex": "到顶点",
+ "End vertex": "终止顶点",
+ "Click the vertex where the extrusion stops (highlighted on hover): the length follows it when the model changes.": "单击拉伸终止的顶点(悬停时高亮):模型变化时长度随之变化。"
 }

@@ -1,10 +1,10 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from "three-mesh-bvh";
+import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree, type MeshBVH } from "three-mesh-bvh";
 import type { DatumRef, DatumRole, Finish, GeomRef, MateRefKind, MeshPayload, PlaneFrame } from "@solidus-cad/sdk";
 import { pickDatumRef } from "./datum-pick.ts";
-import { acceptsRef, edgeRef, faceRef, matchRef, pickEdge, planarFace, type RefFilter } from "./refpick.ts";
+import { acceptsRef, cylinderOfFace, edgeRef, faceOfTriangle, faceRef, matchRef, pickEdge, planarFace, vertexRef, type RefFilter } from "./refpick.ts";
 import { disposePaint, paintMesh, tintBackFaces } from "./paint.ts";
 import { createFinishMaterial, disposeFinishTextures } from "./finish.ts";
 import { freeEdgeLines } from "./bodies.ts";
@@ -103,11 +103,37 @@ export interface SketchRegion {
 }
 const SELECT_COLOR = 0x2f80ed;
 const MEASURE_COLOR = 0xd6336c;
+/** PMI annotations: dark blue, orange when their reference is lost. */
+const PMI_COLOR = 0x1c4f9c;
+const PMI_LOST_COLOR = 0xe8590c;
+/** Trail lines of the exploded view: neutral, readable on the light and the dark background. */
+const TRAIL_COLOR = 0x7d8796;
 const SNAP_COLOR = 0x2f9e5b;
+
+/** Pixel ratio of still frames (limited to 2). */
+const fullPixelRatio = () => Math.min(window.devicePixelRatio || 1, 2);
+/** Heavy scene thresholds (still frame) above which a moving camera lowers the quality. */
+const HEAVY_TRIANGLES = 400_000;
+const HEAVY_CALLS = 150;
+/** Delay after the last camera move before the full quality comes back. */
+const MOTION_SETTLE_MS = 200;
 
 /**
  * 3D view: rendering on demand (nothing is drawn while nothing moves), picking accelerated by BVH.
  */
+/** Tracking mode of the pointer (see `Viewer.setTrackPicking`). */
+export interface TrackPicking {
+  /** Topological name prefix of the faces ignored (feature being previewed: its identifier). */
+  exclude?: string;
+  /**
+   * Edge picking stays active (setRefPicking "edge"): an edge of the model under the pointer is highlighted and a click
+   * toggles it, unless a vertex is snapped (vertices first, then edges, then the tracking).
+   */
+  edges?: boolean;
+  move(p: SnapPoint | null, ray: { origin: [number, number, number]; dir: [number, number, number] }): void;
+  click(p: SnapPoint | null, ray: { origin: [number, number, number]; dir: [number, number, number] }): void;
+}
+
 export class Viewer {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
@@ -141,6 +167,14 @@ export class Viewer {
   private capture: { scale: number; ratio: number } | null = null;
   /** Draw calls and triangles of the last scene render (excluding the view cube). */
   private lastRender = { calls: 0, triangles: 0 };
+  /**
+   * Fluid motion of heavy assemblies: while the camera moves, lower resolution, no batch edges, small parts hidden;
+   * full quality again 200 ms after the last move.
+   */
+  private fluidMotion = true;
+  private moving = false;
+  private movedAt = 0;
+  private readonly camLast = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), zoom: 0 };
   private frame = 0;
   private animation: { from: THREE.Vector3; to: THREE.Vector3; up0: THREE.Vector3; up1: THREE.Vector3; t0: number } | null = null;
   /** Camera flight towards a located part: target and zoom, the view direction is kept. */
@@ -188,6 +222,7 @@ export class Viewer {
   private hatchPitch = 1;
   /** Measurement: clicks pick snapped points instead of selecting. */
   private pointPick: ((p: SnapPoint) => void) | null = null;
+  private trackPick: TrackPicking | null = null;
   /** Diameter / radius measurement: clicks pick a circular edge or a cylindrical face. */
   private circlePick: ((c: CirclePick) => void) | null = null;
   private circlePreview: THREE.Group | null = null;
@@ -207,6 +242,10 @@ export class Viewer {
   private mateRefHoverObj: THREE.Object3D | null = null;
   private snapMarker: THREE.Points | null = null;
   private measureOverlay: THREE.Group | null = null;
+  /** Lines of the PMI annotations (3D dimensions kept in the document). */
+  private pmiOverlay: THREE.Group | null = null;
+  /** Trail lines of the exploded view (assembled position → exploded position of each part). */
+  private trailOverlay: THREE.LineSegments | null = null;
   private readonly dotTextures = new Map<number, THREE.Texture>();
   /** Center of gravity / center of volume (mass measurement). */
   private massMarkers: THREE.Group | null = null;
@@ -260,7 +299,7 @@ export class Viewer {
     // Stencil: section fill of the cut parts.
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, stencil: true, powerPreference: "high-performance" });
     this.renderer.localClippingEnabled = true;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(fullPixelRatio());
     this.renderer.autoClear = false;
     container.appendChild(this.renderer.domElement);
     liveViewers++;
@@ -288,6 +327,8 @@ export class Viewer {
     this.assembly = new AssemblyLayer(this.scene, this.camera, this.renderer.domElement, this.controls, () => this.requestRender(), (k, m, final) =>
       this.events.componentMoved?.(k, m, final),
     );
+    // One draw call per finish for the faces of an assembly, where the GPU can draw several ranges at once.
+    this.assembly.pooled = this.renderer.extensions.has("WEBGL_multi_draw");
     this.assembly.hitFilter = (key, p) => this.keeps(key, p);
     this.assembly.onHover = (key) => this.events.componentHover?.(key);
     this.assembly.finishMaterial = (kind, color) => this.finishMaterial(kind, color);
@@ -832,6 +873,17 @@ export class Viewer {
     this.refreshEdgeOverlay();
   }
 
+  /**
+   * Tracking mode (length of a feature following the pointer): at each move and at the click, the snapped point under
+   * the pointer (vertex, center, edge, face; null in empty space) and the pointer ray. The faces whose topological name
+   * starts with `exclude` (those of the feature being previewed) are transparent to it, and so are their edges.
+   */
+  setTrackPicking(track: TrackPicking | null): void {
+    this.trackPick = track;
+    this.setSnapMarker(null);
+    this.setHover(null);
+  }
+
   /** Measurement mode: each click picks a snapped point (vertex, circle center, edge, face); null: exits the mode. */
   setPointPicking(onPick: ((p: SnapPoint) => void) | null): void {
     this.pointPick = onPick;
@@ -972,8 +1024,86 @@ export class Viewer {
     this.requestRender();
   }
 
+  /**
+   * Lines of the PMI annotations (3D dimensions kept in the document): segments and polylines in world coordinates,
+   * `lost` ones in orange (reference no longer found). Drawn over the model; empty lists remove them.
+   */
+  setPmiGraphics(segments: [[number, number, number], [number, number, number]][], polylines: [number, number, number][][] = [], lost: [[number, number, number], [number, number, number]][] = []): void {
+    if (this.pmiOverlay) {
+      this.scene.remove(this.pmiOverlay);
+      this.pmiOverlay.traverse((o) => {
+        const m = o as THREE.Mesh;
+        m.geometry?.dispose();
+        (m.material as THREE.Material | undefined)?.dispose();
+      });
+      this.pmiOverlay = null;
+    }
+    if (segments.length || polylines.length || lost.length) {
+      const g = new THREE.Group();
+      const lines = (segs: [number, number, number][][], color: number) => {
+        if (!segs.length) return;
+        const lg = new THREE.BufferGeometry();
+        lg.setAttribute("position", new THREE.Float32BufferAttribute(segs.flat(2), 3));
+        const line = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color, depthTest: false }));
+        line.renderOrder = 4;
+        line.raycast = () => {};
+        g.add(line);
+      };
+      lines(segments, PMI_COLOR);
+      lines(lost, PMI_LOST_COLOR);
+      for (const pl of polylines) g.add(this.polyline(pl, PMI_COLOR));
+      this.pmiOverlay = g;
+      this.scene.add(g);
+    }
+    this.requestRender();
+  }
+
+  /**
+   * Trail lines of the exploded view: dashed segments in world coordinates, from the assembled position of each part
+   * to its exploded position. `dash` is the length of a dash (mm); an empty list removes them.
+   */
+  setTrailLines(segments: [[number, number, number], [number, number, number]][], dash = 4): void {
+    if (this.trailOverlay) {
+      this.scene.remove(this.trailOverlay);
+      this.trailOverlay.geometry.dispose();
+      (this.trailOverlay.material as THREE.Material).dispose();
+      this.trailOverlay = null;
+    }
+    if (segments.length) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(segments.flat(2), 3));
+      const line = new THREE.LineSegments(g, new THREE.LineDashedMaterial({ color: TRAIL_COLOR, dashSize: dash, gapSize: dash * 0.6 }));
+      line.computeLineDistances();
+      line.renderOrder = 3;
+      line.raycast = () => {};
+      this.trailOverlay = line;
+      this.scene.add(line);
+    }
+    this.requestRender();
+  }
+
+  /** Viewing direction (unit vector from the model towards the camera). */
+  viewBack(): [number, number, number] {
+    const b = this.cameraAxes().back;
+    return [b.x, b.y, b.z];
+  }
+
+  /** Cylinder carried by a face of the current part mesh (point of the axis, axis, radius), null: not cylindrical. */
+  cylinderOfFace(index: number): { p: [number, number, number]; d: [number, number, number]; r: number } | null {
+    return this.payload && index >= 0 ? cylinderOfFace(this.payload, index) : null;
+  }
+
+  /** Face of the current part mesh closest to a point (index into faceGroups), -1: none. */
+  faceNear(p: [number, number, number]): number {
+    const geo = this.mesh?.geometry;
+    const tree = geo?.boundsTree;
+    if (!geo || !tree || !this.payload) return -1;
+    const hit = (tree as MeshBVH).closestPointToPoint(new THREE.Vector3(...p));
+    return hit ? this.groupOf(hit.faceIndex * 3) : -1;
+  }
+
   /** Cost of the last render and split of the assembly occurrences (instanced or drawn alone). */
-  renderStats(): { calls: number; triangles: number; occurrences: number; parts: number; alone: number } {
+  renderStats(): { calls: number; triangles: number; occurrences: number; parts: number; alone: number; pools: number } {
     return { ...this.lastRender, ...this.assembly.stats() };
   }
 
@@ -1214,6 +1344,16 @@ export class Viewer {
     const v = new THREE.Vector3(p.x, p.y, p.z).project(this.camera);
     const { width, height } = this.size();
     return { x: ((v.x + 1) / 2) * width, y: ((1 - v.y) / 2) * height };
+  }
+
+  /** Current part mesh shown (read only): geometry of a previewed feature read from its named faces and edges. */
+  meshShown(): Readonly<MeshPayload> | null {
+    return this.payload;
+  }
+
+  /** Reference of the vertex of the current part mesh at `p` (snapped vertex): named after its faces. */
+  vertexRefAt(p: [number, number, number]): GeomRef | null {
+    return this.payload ? vertexRef(this.payload, p) : null;
   }
 
   /** Face of the current part mesh matching a reference, with its current representative point; null: not found. */
@@ -1530,6 +1670,52 @@ export class Viewer {
     this.needsRender = true;
   }
 
+  /** Fluid motion of heavy assemblies (on by default): reduced quality while the camera moves. */
+  setFluidMotion(on: boolean): void {
+    this.fluidMotion = on;
+    if (!on && this.moving) this.setMoving(false);
+  }
+
+  /** Heavy scene: assembly whose still frames cost many triangles or draw calls. */
+  private heavy(): boolean {
+    return this.assembly.active && (this.lastRender.triangles > HEAVY_TRIANGLES || this.lastRender.calls > HEAVY_CALLS);
+  }
+
+  /** Enters or leaves the reduced quality of a moving camera. */
+  private setMoving(on: boolean): void {
+    this.moving = on;
+    const full = fullPixelRatio();
+    this.renderer.setPixelRatio(on ? Math.max(0.75, full / 2) : full);
+    this.assembly.setMotion(on, on ? this.smallDiameter() : 0);
+    this.needsRender = true;
+  }
+
+  /** Diameter (world units) under which a part is hidden while moving: about 1.2 % of the view, at least 8 px. */
+  private smallDiameter(): number {
+    const { width, height } = this.size();
+    return Math.max(8, Math.min(width, height) * 0.012) / this.camera.zoom;
+  }
+
+  /** Detects the camera moves (controls, keys, animations): reduced quality while it moves, if the scene is heavy. */
+  private trackMotion(): void {
+    const c = this.camera;
+    const last = this.camLast;
+    const moved = !c.position.equals(last.pos) || !c.quaternion.equals(last.quat) || c.zoom !== last.zoom;
+    const now = performance.now();
+    if (moved) {
+      last.pos.copy(c.position);
+      last.quat.copy(c.quaternion);
+      const zoomed = c.zoom !== last.zoom;
+      last.zoom = c.zoom;
+      this.movedAt = now;
+      if (!this.moving) {
+        if (this.fluidMotion && this.heavy()) this.setMoving(true);
+      } else if (zoomed) this.assembly.setMotion(true, this.smallDiameter());
+    } else if (this.moving && now - this.movedAt > MOTION_SETTLE_MS) {
+      this.setMoving(false);
+    }
+  }
+
   private loop = (): void => {
     this.frame = requestAnimationFrame(this.loop);
     // Video capture in progress: the view is not redrawn (size and framing are those of the video).
@@ -1537,6 +1723,7 @@ export class Viewer {
     if (this.animation) this.stepAnimation();
     if (this.flight) this.stepFlight();
     if (this.nudge) this.stepNudge();
+    this.trackMotion();
     if (!this.needsRender) return;
     this.needsRender = false;
     this.renderFrame();
@@ -1549,7 +1736,8 @@ export class Viewer {
     this.renderer.clear();
     this.applyClipping();
     this.renderer.render(this.scene, this.camera);
-    this.lastRender = { calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles };
+    // Cost of a still frame (status bar, heavy scene threshold): not that of the reduced quality.
+    if (!this.moving) this.lastRender = { calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles };
     if (withViewCube) this.viewCube.render(this.renderer, this.camera, width, height);
   }
 
@@ -1558,6 +1746,7 @@ export class Viewer {
    * again right before, the WebGL buffer being cleared once displayed.
    */
   drawTo(ctx: CanvasRenderingContext2D): void {
+    if (this.moving) this.setMoving(false);
     if (!this.capture) this.renderFrame();
     ctx.drawImage(this.renderer.domElement, 0, 0, ctx.canvas.width, ctx.canvas.height);
   }
@@ -1568,6 +1757,7 @@ export class Viewer {
    * (file thumbnails).
    */
   snapshot(maxSize = 1024, { grid = true }: { grid?: boolean } = {}): string {
+    if (this.moving) this.setMoving(false);
     // Camera animation in progress: its final position.
     if (this.animation) {
       this.animation.t0 = -Infinity;
@@ -2049,6 +2239,49 @@ export class Viewer {
     return m ? snapAt(m.targets, this.camera, m.width, m.height, m.sx, m.sy, this.raycaster.ray, m.hit, m.slack) : null;
   }
 
+  /** Snapped point for the tracking mode: the faces and edges of the excluded feature are ignored. */
+  private trackEv(ev: { clientX: number; clientY: number }): SnapPoint | null {
+    const t = this.trackPick;
+    if (!t || !this.mesh?.visible || !this.payload) return null;
+    const m = this.payload;
+    const names = m.names;
+    const prefix = t.exclude ? `${t.exclude}/` : null;
+    const excludedFace = (f: number) => !!prefix && !!names && (names.faces[f] ?? "").startsWith(prefix);
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const sx = ev.clientX - rect.left;
+    const sy = ev.clientY - rect.top;
+    this.raycaster.setFromCamera(new THREE.Vector2((sx / rect.width) * 2 - 1, -(sy / rect.height) * 2 + 1), this.camera);
+    this.raycaster.firstHitOnly = false;
+    const h = this.raycaster.intersectObject(this.mesh, false).find((x) => !excludedFace(faceOfTriangle(m, x.faceIndex ?? 0)) && this.keeps(null, x.point));
+    const hit = h ? { key: null, point: h.point, triangle: h.faceIndex ?? 0 } : null;
+    const slack = Math.max((this.mesh.geometry.boundingSphere?.radius ?? 100) * 2e-3, 1e-3) + 3 * this.pixelSize();
+    const skipEdge = prefix && names ? (tg: SnapTarget, e: number) => (names.edges[tg.payload.edgeGroups[3 * e + 2]!] ?? "").includes(prefix) : undefined;
+    return snapAt([{ key: null, payload: m, matrix: new THREE.Matrix4() }], this.camera, rect.width, rect.height, sx, sy, this.raycaster.ray, hit, slack, skipEdge);
+  }
+
+  /**
+   * Tracking with edge picking (TrackPicking.edges): pickable edge under the pointer (not one of the previewed feature),
+   * -1 if none or if a vertex is snapped there.
+   */
+  private trackEdgeAt(ev: { clientX: number; clientY: number }): number {
+    const t = this.trackPick;
+    if (!t?.edges || this.refMode?.kind !== "edge" || !this.payload) return -1;
+    if (this.trackEv(ev)?.kind === "vertex") return -1;
+    const e = this.pickEdgeAt(ev);
+    if (e < 0) return -1;
+    const name = this.payload.names?.edges[this.payload.edgeGroups[3 * e + 2]!] ?? "";
+    return t.exclude && name.includes(`${t.exclude}/`) ? -1 : e;
+  }
+
+  private trackEmit(ev: PointerEvent, kind: "move" | "click"): void {
+    const t = this.trackPick!;
+    const p = this.trackEv(ev);
+    this.setSnapMarker(p && p.kind !== "face" ? p : null);
+    this.renderer.domElement.style.cursor = "crosshair";
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    t[kind](p, this.rayAt(ev.clientX - rect.left, ev.clientY - rect.top));
+  }
+
   /** Measurement targets (single part or visible occurrences) and ray hit under the pointer (the ray stays in `raycaster`). */
   private measureContext(ev: { clientX: number; clientY: number }): {
     targets: SnapTarget[];
@@ -2197,6 +2430,18 @@ export class Viewer {
       this.setSnapMarker(this.snapEv(ev));
       return;
     }
+    if (this.trackPick) {
+      const e = this.trackEdgeAt(ev);
+      if (e !== this.hoverEdge) {
+        this.hoverEdge = e;
+        this.refreshEdgeOverlay();
+      }
+      if (e >= 0) {
+        this.setSnapMarker(null);
+        this.renderer.domElement.style.cursor = "";
+      } else this.trackEmit(ev, "move");
+      return;
+    }
     if (this.circlePick) {
       this.setCirclePreview(this.circleEv(ev));
       return;
@@ -2260,6 +2505,12 @@ export class Viewer {
     if (this.pointPick) {
       const p = this.snapEv(ev);
       if (p) this.pointPick(p);
+      return;
+    }
+    if (this.trackPick) {
+      const e = this.trackEdgeAt(ev);
+      if (e >= 0 && this.refMode && this.payload) this.refMode.onPick(edgeRef(this.payload, e));
+      else this.trackEmit(ev, "click");
       return;
     }
     if (this.circlePick) {

@@ -294,5 +294,8 @@
  "The sheet is flattened: place the closed corner before Flatten": "Plech je rozvinutý: umístěte uzavřený roh před rozvinutí",
  "Two consecutive segments are aligned: merge them": "Dvě po sobě jdoucí úsečky jsou v zákrytu: spojte je",
  "Empty sketch": "Prázdná skica",
- "The profile self-intersects": "Profil protíná sám sebe"
+ "The profile self-intersects": "Profil protíná sám sebe",
+ "Up to vertex": "Po vrchol",
+ "End vertex": "Koncový vrchol",
+ "Click the vertex where the extrusion stops (highlighted on hover): the length follows it when the model changes.": "Klikněte na vrchol, kde vysunutí končí (zvýrazní se při najetí): délka jej sleduje, když se model změní."
 }

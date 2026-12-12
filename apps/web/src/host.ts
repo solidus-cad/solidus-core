@@ -137,8 +137,16 @@ export interface Slots {
   menuBarMenus: { id: string; component: Component<{ open: boolean; toggle(): void; hover(): void; close(): void }> };
   /** Button at the right end of the menu bar, after the bug report (profile and sign-in of the account module…). */
   menuBarEnd: { id: string; order?: number; component: Component };
-  /** Banner at the top of the first-startup wizard (offer, edition…). */
+  /** Unused since the Home tab replaced the first-startup wizard; kept for modules built against older versions. */
   firstRunBanners: { id: string; component: Component };
+  /** Card of the Home tab's side column (account…), by increasing `order`; replaced by a tip from the sixth opening. */
+  homeCards: { id: string; order?: number; component: Component };
+  /**
+   * Question asked in the Home tab from the `from`-th opening of the application while `pending()` (create an account…):
+   * one question per opening, the first pending one; "Later" asks it again at the next opening, none from the sixth.
+   * `hidesCard`: id of a `homeCards` card hidden while the question is shown (same subject).
+   */
+  homeQuestions: { id: string; from: number; order?: number; hidesCard?: string; pending: () => boolean; title: () => string; text: () => string; component: Component<{ done: () => void }> };
   /** Paragraph of the About window, after its text (licence agreement of the official builds…). */
   aboutItems: { id: string; component: Component };
   /** Banner under the menu bar (read-only state…). */
@@ -171,7 +179,7 @@ export interface AiToolOutcome {
 }
 
 type Store = { [S in keyof Slots]: Slots[S][] };
-const [store, setStore] = createSignal<Store>({ dialogs: [], leftPanels: [], assemblyBanners: [], viewportTools: [], viewportOverlays: [], centerFooters: [], stages: [], rightPanels: [], rightTabs: [], classes: [], viewerBinders: [], componentMenuItems: [], viewerEditors: [], appearanceFields: [], statusFlags: [], statusItems: [], menuBarMenus: [], menuBarEnd: [], firstRunBanners: [], appBanners: [], centerViews: [], aboutItems: [], motionTools: [], aiTools: [] });
+const [store, setStore] = createSignal<Store>({ dialogs: [], leftPanels: [], assemblyBanners: [], viewportTools: [], viewportOverlays: [], centerFooters: [], stages: [], rightPanels: [], rightTabs: [], classes: [], viewerBinders: [], componentMenuItems: [], viewerEditors: [], appearanceFields: [], statusFlags: [], statusItems: [], menuBarMenus: [], menuBarEnd: [], firstRunBanners: [], homeCards: [], homeQuestions: [], appBanners: [], centerViews: [], aboutItems: [], motionTools: [], aiTools: [] });
 
 export function contribute<S extends keyof Slots>(slot: S, item: Slots[S]): void {
   setStore((s) => ({ ...s, [slot]: [...(s[slot] as { id: string }[]).filter((x) => x.id !== item.id), item] }) as Store);

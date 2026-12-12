@@ -46,7 +46,8 @@ fn main() {
         )
         // Windows 11: hovering the maximize button of the integrated title bar shows the Snap Layouts.
         .plugin(tauri_plugin_snap_layout::init().button_id("titlebar-maximize").build())
-        .manage(kernel::Kernel::default());
+        .manage(kernel::Kernel::default())
+        .manage(windows::CloseGuard::default());
     #[cfg(not(feature = "official"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
         kernel::kernel_exchange,
@@ -61,6 +62,8 @@ fn main() {
         convert::converter_folder_open,
         convert::converter_run,
         windows::window_new,
+        windows::window_guard_close,
+        windows::window_close_now,
         links::open_external,
         oauth::oauth_loopback,
     ]);
@@ -78,6 +81,8 @@ fn main() {
         convert::converter_folder_open,
         convert::converter_run,
         windows::window_new,
+        windows::window_guard_close,
+        windows::window_close_now,
         links::open_external,
         oauth::oauth_loopback,
         updates::check_updates,
@@ -86,11 +91,18 @@ fn main() {
         device::device_sign,
     ]);
     builder
-        .on_window_event(|window, event| {
-            // A closed window no longer needs its kernel.
-            if let WindowEvent::Destroyed = event {
-                window.app_handle().state::<kernel::Kernel>().release(window.label());
+        .on_window_event(|window, event| match event {
+            // Modified documents: the interface asks about them first, then closes the window itself (windows.rs).
+            WindowEvent::CloseRequested { api, .. } => {
+                if let Some(w) = window.app_handle().get_webview_window(window.label()) {
+                    if window.app_handle().state::<windows::CloseGuard>().hold(&w) {
+                        api.prevent_close();
+                    }
+                }
             }
+            // A closed window no longer needs its kernel.
+            WindowEvent::Destroyed => window.app_handle().state::<kernel::Kernel>().release(window.label()),
+            _ => {}
         })
         .setup(move |app| {
             migrate::former_identifier(app.handle());

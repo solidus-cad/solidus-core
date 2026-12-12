@@ -295,5 +295,8 @@
  "The sheet is flattened: place the closed corner before Flatten": "板は展開されています：閉じたコーナーは展開の前に置いてください",
  "Two consecutive segments are aligned: merge them": "連続する 2 本の線分が一直線上にあります：まとめてください",
  "Empty sketch": "空のスケッチ",
- "The profile self-intersects": "輪郭が自己交差しています"
+ "The profile self-intersects": "輪郭が自己交差しています",
+ "Up to vertex": "頂点まで",
+ "End vertex": "終了頂点",
+ "Click the vertex where the extrusion stops (highlighted on hover): the length follows it when the model changes.": "押し出しが終わる頂点をクリックします(ホバーでハイライト)。モデルが変わると長さが追従します。"
 }

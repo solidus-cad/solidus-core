@@ -38,7 +38,34 @@
   ${EndIf}
 !macroend
 
+; Native kernel (cad-kernel.exe, one process per window, apps/desktop/src-tauri/src/kernel.rs): the updater ends the
+; application with process::exit, which kills nothing, and Tauri's "application running" check only looks at
+; cad-desktop.exe. A kernel still computing (or not yet stopped) keeps its exe locked and the copy fails with
+; "Error opening file for writing: cad-kernel.exe". The kernels left are stopped, then the installer waits (5 s at
+; most) until the file can be replaced.
+!macro SOLIDUS_KERNEL_STOP
+  ${If} ${FileExists} "$INSTDIR\cad-kernel.exe"
+    nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM cad-kernel.exe'
+    Pop $R0
+    StrCpy $R1 0
+    ${Do}
+      ClearErrors
+      FileOpen $R0 "$INSTDIR\cad-kernel.exe" a
+      ${IfNot} ${Errors}
+        FileClose $R0
+        ${Break}
+      ${EndIf}
+      IntOp $R1 $R1 + 1
+      ${If} $R1 > 25
+        ${Break}
+      ${EndIf}
+      Sleep 200
+    ${Loop}
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_PREINSTALL
+  !insertmacro SOLIDUS_KERNEL_STOP
   !insertmacro SOLIDUS_THUMB_MOVE_ASIDE
 !macroend
 
@@ -60,6 +87,7 @@
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
+  !insertmacro SOLIDUS_KERNEL_STOP
   !insertmacro SOLIDUS_THUMB_MOVE_ASIDE
 !macroend
 

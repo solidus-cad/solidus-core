@@ -1,4 +1,5 @@
 import { createEffect, createRoot, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
+import { fluidMotion } from "../fluid.ts";
 import { faceColorsOf, hideBodies, Viewer } from "@solidus-cad/viewer";
 import { t } from "../i18n.ts";
 import { theme } from "../theme.ts";
@@ -54,6 +55,7 @@ function PreviewCell(props: { index: number }) {
     createEffect(() => v.setDisplayMode(state.displayMode));
     createEffect(() => v.setGridVisible(state.gridVisible));
     createEffect(() => v.setRealistic(state.realistic));
+    createEffect(() => v.setFluidMotion(fluidMotion()));
     createEffect(() =>
       v.setViewCubeLabels({ front: t("cube.front"), back: t("cube.back"), top: t("cube.top"), bottom: t("cube.bottom"), left: t("cube.left"), right: t("cube.right") }),
     );

@@ -3,19 +3,27 @@ import { Dynamic } from "solid-js/web";
 import { MATERIALS, type Inertia } from "@solidus-cad/sdk";
 import type { Viewer } from "@solidus-cad/viewer";
 import { t, type TKey } from "../i18n.ts";
+import { pmiMode, setPmiMode, type PmiMode } from "../measure.ts";
+import { editPmi, pmiHover, pmiNotes, pmiShown, pmiView, setPmiHover, togglePmiShown } from "../pmi.ts";
+import type { PmiNote } from "@solidus-cad/sdk";
 import { angleResult, assignMaterial, AXIS_COLORS, axisLegs, type MassReport, clearPoints, closeMeasure, currentModuleTool, distance, hasMeasure, massReport, measure, modulePicking, pointOwner, radiusEnd, setMeasure, setTool, type MeasureTool } from "../measure.ts";
 import { activeKind, ws } from "../workspace.ts";
+import { getViewer } from "../store.ts";
 import { previewUrl } from "./HoverPreview.tsx";
 import { LiaisonResults } from "./LiaisonGraph.tsx";
 import { featureNote, hasFeature, requireFeature } from "../license.ts";
 import { comingSoonGroupLabel, comingSoonTools, toolGroups, type ToolButton } from "../plugins/tools.ts";
 import { openSoonBubble } from "../soon/SoonBubble.tsx";
-import { fmtVol, isInch, MM_PER_INCH, toUnit, unitLabel } from "../units.ts";
+import { cycleInertiaUnit, cycleMassUnit, fmtMass, fmtVol, inertiaDigits, inertiaUnit, inertiaValue, isInch, massDigits, massUnit, massValue, toUnit, unitLabel } from "../units.ts";
+import { UnitButton } from "./UnitButton.tsx";
 
 const svg = (body: string) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round">${body}</svg>`;
 
 const n = (v: number, digits = 2) => v.toLocaleString(undefined, { maximumFractionDigits: digits, minimumFractionDigits: Math.min(digits, 2) });
+
+const PMI_ICON = svg('<path d="M3 17h18M3 14v6M21 14v6"/><path d="M6 17l-2.5-1.5M6 17l-2.5 1.5M18 17l2.5-1.5M18 17l2.5 1.5"/><rect x="7" y="4" width="10" height="7" rx="1.5"/><path d="M10 7.5h4"/>');
+const PMI_SHOW_ICON = svg('<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/><path d="M4 21h6M4 19.5v3M10 19.5v3"/>');
 
 const TOOLS: { tool: MeasureTool; label: TKey; icon: string }[] = [
   { tool: "distance", label: "meas.distance", icon: svg('<circle cx="5" cy="17" r="2"/><circle cx="19" cy="7" r="2"/><path d="M6.7 15.8 17.3 8.2" stroke-dasharray="2 1.6"/>') },
@@ -107,11 +115,24 @@ export function MeasureRibbon() {
         </div>
         <div class="ribbon-group-label">{t("meas.g.tools")}</div>
       </div>
+      <div class="ribbon-group">
+        <div class="ribbon-buttons">
+          <button class="ribbon-btn" classList={{ pressed: measure.tool === "pmi" }} title={t("pmi.dimTip")} onClick={() => setTool("pmi")}>
+            <span class="icon" innerHTML={PMI_ICON} />
+            <span>{t("pmi.dim")}</span>
+          </button>
+          <button class="ribbon-btn" classList={{ pressed: pmiShown() }} aria-pressed={pmiShown()} title={t("pmi.showTip")} onClick={togglePmiShown}>
+            <span class="icon" innerHTML={PMI_SHOW_ICON} />
+            <span>{t("pmi.show")}</span>
+          </button>
+        </div>
+        <div class="ribbon-group-label">{t("pmi.group")}</div>
+      </div>
       <For each={toolGroups()}>
         {(g) => (
           <Show when={g.group === "assembly" || g.tools.length > 0 || comingSoonTools(g.group).length > 0}>
             <div class="ribbon-group">
-              <div class="ribbon-buttons">
+              <div class="ribbon-buttons" classList={{ stacked: !!g.stacked, wide: !!g.stacked }}>
                 <Show when={g.group === "assembly"}>
                   <button
                     class="ribbon-btn"
@@ -151,9 +172,6 @@ const fmtDir = (p: number[]) => `(${p.map((c) => n(Math.abs(c) < 0.005 ? 0 : c, 
 const fmtPoint = (p: number[]) => fmtDir(p.map(toUnit).map((c) => (isInch() ? Math.round(c * 1000) / 1000 : c)));
 /** Length (mm) in the display unit, with its unit (3 decimals in mm, 4 in inches). */
 const len = (mm: number, digits = 3) => `${n(toUnit(mm), isInch() ? digits + 1 : digits)} ${unitLabel()}`;
-/** Inertia unit: kg·mm² or kg·in² (the mass stays in kg). */
-const inertiaUnit = () => (isInch() ? "kg·in²" : "kg·mm²");
-const inertiaValue = (kgmm2: number) => (isInch() ? kgmm2 / MM_PER_INCH ** 2 : kgmm2);
 
 function DistanceResults() {
   return (
@@ -227,7 +245,10 @@ function InertiaResults(props: { report: MassReport }) {
       {(v) => (
         <div class="meas-inertia">
           <div class="meas-subhead">
-            <span title={t("meas.inertiaHint")}>{t("meas.inertia")} ({inertiaUnit()})</span>
+            <span>
+              <span title={t("meas.inertiaHint")}>{t("meas.inertia")}</span>{" "}
+              <UnitButton unit={inertiaUnit()} onClick={cycleInertiaUnit} />
+            </span>
             <button class="icon-btn" title={t("meas.copy")} aria-label={t("meas.copy")} onClick={copy}>
               ⧉
             </button>
@@ -245,7 +266,7 @@ function InertiaResults(props: { report: MassReport }) {
               {([k, label]) => (
                 <div>
                   <dt>{label}</dt>
-                  <dd>{n(inertiaValue(clean(v()[k])), isInch() ? 4 : 2)}</dd>
+                  <dd>{n(inertiaValue(clean(v()[k])), inertiaDigits(inertiaValue(Math.max(Math.abs(v().xx), Math.abs(v().yy), Math.abs(v().zz)))))}</dd>
                 </div>
               )}
             </For>
@@ -283,7 +304,8 @@ function MassResults() {
         <dt>{t("meas.massTotal")}</dt>
         <dd classList={{ "meas-warn": report().missing > 0 }}>
           <Show when={report().mass > 0 || report().missing === 0} fallback="—">
-            {n(report().mass, 3)} kg
+            {n(massValue(report().mass), massDigits())}{" "}
+            <UnitButton unit={massUnit()} onClick={cycleMassUnit} />
           </Show>
           <Show when={report().missing > 0 && report().mass > 0}>
             <span class="muted"> ({t("meas.partial")})</span>
@@ -362,7 +384,7 @@ function MassResults() {
                       {l().material}
                     </Show>
                   </td>
-                  <td class="num">{l().mass === null ? "—" : `${n(l().mass!, 3)} kg`}</td>
+                  <td class="num">{l().mass === null ? "—" : fmtMass(l().mass!, massDigits(), 2)}</td>
                 </tr>
               )}
             </Index>
@@ -453,7 +475,101 @@ function AngleResults() {
   );
 }
 
-const TITLES: Partial<Record<MeasureTool, TKey>> = { distance: "meas.distance", angle: "meas.angle", circle: "meas.circle", mass: "meas.mass", liaisons: "lia.graph" };
+const TITLES: Partial<Record<MeasureTool, TKey>> = { distance: "meas.distance", angle: "meas.angle", circle: "meas.circle", mass: "meas.mass", liaisons: "lia.graph", pmi: "pmi.dim" };
+
+const PMI_MODES: { mode: PmiMode; label: TKey; hint: TKey }[] = [
+  { mode: "distance", label: "meas.distance", hint: "pmi.hint.distance" },
+  { mode: "circle", label: "meas.circle", hint: "pmi.hint.circle" },
+  { mode: "angle", label: "meas.angle", hint: "pmi.hint.angle" },
+];
+const PMI_KIND: Record<PmiNote["kind"], TKey> = { distance: "meas.distance", diameter: "pmi.diameter", radius: "pmi.radius", angle: "meas.angle" };
+
+/** PMI tool: kind of dimension to create, then the list of the annotations of the document (tolerance, deletion). */
+function PmiResults(props: { viewer: Viewer | null }) {
+  const [tick, setTick] = createSignal(0);
+  if (props.viewer) onCleanup(props.viewer.onViewChange(() => setTick((x) => x + 1)));
+  const views = () => {
+    void tick();
+    const v = props.viewer;
+    return new Map(pmiNotes().flatMap((n) => {
+      const pv = v ? pmiView(v, n) : null;
+      return pv ? [[n.id, pv] as const] : [];
+    }));
+  };
+  return (
+    <>
+      <div class="seg" role="radiogroup" aria-label={t("pmi.kind")}>
+        <For each={PMI_MODES}>
+          {(m) => (
+            <button role="radio" aria-checked={pmiMode() === m.mode} classList={{ active: pmiMode() === m.mode }} onClick={() => setPmiMode(m.mode)}>
+              {t(m.label)}
+            </button>
+          )}
+        </For>
+      </div>
+      <div class="muted">{t(PMI_MODES.find((m) => m.mode === pmiMode())!.hint)}</div>
+      <Show when={pmiNotes().length} fallback={<div class="muted">{t("pmi.none")}</div>}>
+        <ul class="pmi-list" aria-label={t("pmi.list")}>
+          <For each={pmiNotes()}>
+            {(note, i) => (
+              <li classList={{ hover: pmiHover() === note.id, lost: !!views().get(note.id)?.lost }} onMouseEnter={() => setPmiHover(note.id)} onMouseLeave={() => setPmiHover(null)}>
+                <span class="pmi-num">{i() + 1}</span>
+                <span class="pmi-value" title={t(PMI_KIND[note.kind])}>
+                  {views().get(note.id)?.text ?? "—"}
+                </span>
+                <input
+                  class="pmi-tol"
+                  value={note.tol ?? ""}
+                  placeholder={t("pmi.tol")}
+                  aria-label={`${t("pmi.tol")} ${i() + 1}`}
+                  onChange={(e) => {
+                    const tol = e.currentTarget.value.trim();
+                    editPmi((l) => {
+                      const x = l.find((y) => y.id === note.id);
+                      if (!x) return;
+                      if (tol) x.tol = tol;
+                      else delete x.tol;
+                    });
+                  }}
+                />
+                <button class="icon-btn" title={t("pmi.delete")} aria-label={`${t("pmi.delete")} ${i() + 1}`} onClick={() => editPmi((l) => l.splice(l.findIndex((y) => y.id === note.id), 1))}>
+                  ×
+                </button>
+              </li>
+            )}
+          </For>
+        </ul>
+        <Show when={[...views().values()].some((x) => x.lost)}>
+          <div class="muted meas-warn">{t("pmi.lost")}</div>
+        </Show>
+      </Show>
+    </>
+  );
+}
+
+/** Labels of the PMI annotations (value and tolerance), which follow the view. */
+export function PmiLabels(props: { viewer: Viewer }) {
+  const [tick, setTick] = createSignal(0);
+  onCleanup(props.viewer.onViewChange(() => setTick((x) => x + 1)));
+  const labels = () => {
+    void tick();
+    if (!pmiShown() || activeKind() === "drawing") return [];
+    return pmiNotes().flatMap((n) => {
+      const pv = pmiView(props.viewer, n);
+      if (!pv) return [];
+      return [{ id: pv.id, text: pv.text, lost: pv.lost, ...props.viewer.worldToScreen({ x: pv.label[0], y: pv.label[1], z: pv.label[2] }) }];
+    });
+  };
+  return (
+    <For each={labels()}>
+      {(l) => (
+        <div class="pmi-label" classList={{ lost: l.lost, hover: pmiHover() === l.id }} style={{ left: `${l.x}px`, top: `${l.y}px` }} data-pmi={l.id}>
+          {l.text}
+        </div>
+      )}
+    </For>
+  );
+}
 const toolTitle = (): string => { const k = TITLES[measure.tool]; return k ? t(k) : (currentModuleTool()?.title() ?? ""); };
 
 /** Floating panel of the measurement results. */
@@ -481,6 +597,9 @@ export function MeasurePanel() {
         </Show>
         <Show when={measure.tool === "liaisons"}>
           <LiaisonResults />
+        </Show>
+        <Show when={measure.tool === "pmi"}>
+          <PmiResults viewer={getViewer()} />
         </Show>
         <Show when={currentModuleTool()}>{(m) => <Dynamic component={m().panel} />}</Show>
       </div>

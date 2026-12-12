@@ -81,13 +81,11 @@ function middle(plane: SectionPlane): number {
   return Math.round(((r.min + r.max) / 2) * 100) / 100;
 }
 
-/** Off → on, on with the panel closed → panel reopened, on with the panel open → off. */
+/** Off → on (panel open), on → off, whether its panel is open or closed. */
 export function toggleSection(): void {
   const id = ws.activeId;
   if (activeKind() === "drawing") return;
-  const s = sections[id];
-  if (s?.panelClosed) setSections(id, "panelClosed", false);
-  else if (s) setSections(id, undefined);
+  if (sections[id]) setSections(id, undefined);
   else {
     const size = modelSize();
     setSections(id, {
@@ -108,6 +106,16 @@ export function toggleSection(): void {
 /** Closes the settings panel and keeps the section. */
 export function closeSectionPanel(): void {
   updateSection({ panelClosed: true });
+}
+
+/** Reopens the settings panel of the displayed section. */
+export function openSectionPanel(): void {
+  updateSection({ panelClosed: false });
+}
+
+/** Turns the section off: the whole model is displayed again. */
+export function sectionOff(): void {
+  if (sections[ws.activeId]) setSections(ws.activeId, undefined);
 }
 
 export function setSectionPlane(plane: SectionPlane): void {

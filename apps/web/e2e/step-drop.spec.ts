@@ -62,3 +62,38 @@ test("STEP dropped on the window: warning, then inserted into the active assembl
   await expect(status).toContainText("Format non pris en charge : notes.txt");
   expect(errors).toEqual([]);
 });
+
+const ASSEMBLY = new URL("../test/fixtures/step-assembly.step", import.meta.url);
+
+test("STEP assembly: one part per product, subassembly kept, progress bar while the parts compute", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.addInitScript(() => {
+    localStorage.clear();
+    localStorage.setItem("cad.lang", "fr");
+  });
+  await page.goto("/");
+  const status = page.locator(".statusbar");
+  await expect(status).toContainText("Prêt", { timeout: 30_000 });
+
+  await dropFile(page, "banc.step", [...readFileSync(ASSEMBLY)]);
+  const dialog = page.locator(".step-import-dialog");
+  await expect(dialog).toContainText("une pièce par composant");
+  await dialog.getByRole("button", { name: "Ouvrir", exact: true }).click();
+
+  // The bar follows the computation of the 2 distinct parts, then goes away.
+  const bar = page.locator(".import-progress");
+  await expect(bar).toContainText("banc.step");
+  await expect(status).toContainText("STEP importé : 4 composants, 2 pièces différentes");
+  await expect(bar).toHaveCount(0, { timeout: 60_000 });
+
+  // The assembly tab, with the subassembly and the parts in the tree.
+  await expect(page.locator("[role=tab][aria-selected=true]", { hasText: "banc" }).first()).toBeVisible();
+  // Components: the plate (fixed: also listed under the constraints), the rigid subassembly, the third pin.
+  const rows = page.locator(".tree-row");
+  await expect(rows.filter({ hasText: "translator 7.9 1.1" })).toHaveCount(2);
+  await expect(rows.filter({ hasText: "translator 7.9 1.2 <1>" })).toHaveCount(1);
+  await expect(rows.filter({ hasText: "translator 7.9 1.2.1 <1>" })).toHaveCount(1);
+  await expect(status).toContainText("3 occurrence(s)");
+  expect(errors).toEqual([]);
+});

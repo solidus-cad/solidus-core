@@ -66,8 +66,9 @@ export interface GeomRef {
    * it follows the element when the model changes upstream. Absent with a kernel without naming.
    */
   name?: string;
-  kind: "edge" | "face";
-  /** Representative point (edge midpoint, face center). */
+  /** Vertex: limit of an extrusion « up to a vertex » (named by the faces that meet there). */
+  kind: "edge" | "face" | "vertex";
+  /** Representative point (edge midpoint, face center, the vertex). */
   p: [number, number, number];
   /** Face normal or edge direction (optional). */
   d?: [number, number, number];
@@ -119,6 +120,45 @@ export interface PartDocument {
   bodies?: Record<string, BodyDisplay>;
   /** Discussion and to-do list of the document (Comments tab of the left panel). No effect on the recompute. */
   comments?: DocComment[];
+  /** PMI annotations: 3D dimensions kept on the model (Tools tab). No effect on the recompute. */
+  pmi?: PmiNote[];
+}
+
+/**
+ * PMI annotation: 3D dimension kept on the model and shown in the view (product and manufacturing information).
+ * Its anchors follow the faces of the part, or the occurrences of an assembly; its value is measured again from them.
+ */
+export interface PmiNote {
+  id: string;
+  kind: "distance" | "diameter" | "radius" | "angle";
+  /** Anchors: distance, the two points; diameter / radius, a point of the circle; angle, a point on each element. */
+  at: PmiAnchor[];
+  /** Distance: offset of the dimension line from the measured points (coordinates of the document). Diameter / radius: direction of the dimension line in the plane of the circle (coordinates of the anchor). */
+  offset?: [number, number, number];
+  /** Diameter / radius: axis of the circle (coordinates of the anchor) and radius (mm). */
+  normal?: [number, number, number];
+  radius?: number;
+  /** Angle: kind and direction of the two elements (edge or axis direction, outward normal of a face; coordinates of each anchor). */
+  elements?: [PmiAngleElement, PmiAngleElement];
+  /** Tolerance or fit written after the value ("±0.1", "H7", "+0.2/0"). */
+  tol?: string;
+}
+
+/**
+ * Point of a PMI annotation. Part: picked point and face closest to it, the point follows the face when the model
+ * changes. Assembly: path of the occurrence and point in the coordinate system of its part.
+ */
+export interface PmiAnchor {
+  p: [number, number, number];
+  ref?: GeomRef;
+  occ?: string;
+}
+
+/** Element of a PMI angle: straight edge (with its ends), cylinder axis or planar face. */
+export interface PmiAngleElement {
+  kind: "edge" | "face" | "axis";
+  dir: [number, number, number];
+  ends?: [[number, number, number], [number, number, number]];
 }
 
 /** Message or task of a document discussion, saved in the .vpart / .vasm. */

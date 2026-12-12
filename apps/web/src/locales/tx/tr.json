@@ -294,5 +294,8 @@
  "The sheet is flattened: place the closed corner before Flatten": "Sac düzleştirilmiş: kapalı köşeyi düzleştirmeden önce yerleştirin",
  "Two consecutive segments are aligned: merge them": "Ardışık iki parça aynı doğrultuda: birleştirin",
  "Empty sketch": "Boş eskiz",
- "The profile self-intersects": "Profil kendini kesiyor"
+ "The profile self-intersects": "Profil kendini kesiyor",
+ "Up to vertex": "Köşeye kadar",
+ "End vertex": "Bitiş köşesi",
+ "Click the vertex where the extrusion stops (highlighted on hover): the length follows it when the model changes.": "Ekstrüzyonun bittiği köşeye tıklayın (üzerine gelince vurgulanır): model değiştiğinde uzunluk onu izler."
 }

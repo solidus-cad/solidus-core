@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { For, Show, type JSX } from "solid-js";
 import { t, type TKey } from "../i18n.ts";
 import { canPasteComponents, checkInterferences, copySelection, copyToClipboard, cutToClipboard, pasteFromClipboard, deleteSelection, groupSelection, insertSkeleton, mateTypeAllowed, pickComponent, rebuildAssembly, redoAsm, returnToSelection, setGizmo, setWs, startMate, undoAsm, updateComponent, ws } from "../workspace.ts";
 import { startSketch3D } from "../sketch3d/session.ts";
@@ -12,6 +12,7 @@ import { registerActions, type ShortcutAction } from "../keymap/registry.ts";
 import { asmPattern, beginPattern, cancelPattern, editingPattern, PATTERN_KINDS } from "./patternEdit.ts";
 import { PATTERN_ICONS } from "./patternIcons.ts";
 import { FIXED_ICON, MATE_ICONS } from "./mateIcons.ts";
+import { explodeAxis, explodeDistance, explodeReach, explodeTrails, isExploded, setExplodeAxis, setExplodeDistance, setExplodeTrails, toggleExplode, type ExplodeAxis } from "./explode.ts";
 
 const svg = (body: string) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round">${body}</svg>`;
@@ -43,8 +44,47 @@ const backToSelection = () => {
 };
 const selecting = () => ws.gizmo === "none" && !ws.mateDraft && !asmPattern.edit && !asmPlanes.edit;
 
+const EXPLODE_ICON = svg('<rect x="9" y="9" width="6" height="6"/><path d="M4 4l3 3M20 4l-3 3M4 20l3-3M20 20l-3-3"/><path d="M4 4h3M4 4v3M20 4h-3M20 4v3M4 20h3M4 20v-3M20 20h-3M20 20v-3"/>');
+
+/** Settings of the exploded view, beside its button: travel of the farthest part (mm), direction and trail lines. */
+function ExplodeControls() {
+  const max = () => Math.max(50, Math.ceil((explodeReach() * 4) / 10) * 10, explodeDistance());
+  return (
+    <Show when={isExploded()}>
+      <div class="explode-controls">
+        <label title={t("asm.explode.distanceTip")}>
+          <span>{t("asm.explode.distance")}</span>
+          <input type="range" min="0" max={max()} step="1" value={explodeDistance()} onInput={(e) => setExplodeDistance(Number(e.currentTarget.value))} />
+          <input
+            type="number"
+            class="explode-value"
+            min="0"
+            value={Math.round(explodeDistance())}
+            onChange={(e) => setExplodeDistance(Number(e.currentTarget.value.replace(",", ".")))}
+            aria-label={t("asm.explode.distance")}
+          />
+          <span class="unit">mm</span>
+        </label>
+        <label>
+          <span>{t("asm.explode.axis")}</span>
+          <select value={explodeAxis()} onChange={(e) => setExplodeAxis(e.currentTarget.value as ExplodeAxis)}>
+            <option value="radial">{t("asm.explode.radial")}</option>
+            <option value="x">X</option>
+            <option value="y">Y</option>
+            <option value="z">Z</option>
+          </select>
+        </label>
+        <label class="explode-trails" title={t("asm.explode.trailsTip")}>
+          <input type="checkbox" checked={explodeTrails()} onChange={(e) => setExplodeTrails(e.currentTarget.checked)} />
+          <span>{t("asm.explode.trails")}</span>
+        </label>
+      </div>
+    </Show>
+  );
+}
+
 /** Group without a label: attached to the next group (same visual block). */
-const GROUPS: { label?: TKey; buttons: Btn[]; stacked?: boolean }[] = [
+const GROUPS: { label?: TKey; buttons: Btn[]; stacked?: boolean; extra?: () => JSX.Element }[] = [
   {
     label: "asm.g.select",
     buttons: [
@@ -88,6 +128,11 @@ const GROUPS: { label?: TKey; buttons: Btn[]; stacked?: boolean }[] = [
       { label: "asm.rotate", icon: svg('<path d="M20 12a8 8 0 1 1-3-6.2"/><path d="M20 4v5h-5"/>'), run: () => setGizmo("rotate"), active: () => ws.gizmo === "rotate", action: "assembly.rotate" },
       { label: "asm.fix", icon: FIXED_ICON, run: toggleFixed, needsSelection: true, action: "assembly.fix" },
     ],
+  },
+  {
+    label: "asm.explode",
+    buttons: [{ label: "asm.explode", icon: EXPLODE_ICON, run: toggleExplode, active: isExploded, action: "assembly.explode" }],
+    extra: ExplodeControls,
   },
   {
     label: "datum.group",
@@ -164,9 +209,22 @@ const textSelected = (): boolean => !!window.getSelection()?.toString();
 
 /** CAD profile shortcuts for assembly actions. */
 const ASM_DEFAULTS: Record<string, string[]> = {
+  "assembly.insert": ["I"],
+  "assembly.copy": ["Ctrl+D"],
+  "assembly.group": ["Ctrl+G"],
   "assembly.move": ["M"],
   "assembly.rotate": ["R"],
+  "assembly.fix": ["Shift+F"],
+  "assembly.explode": ["E"],
+  "assembly.datum": ["Shift+P"],
+  "assembly.mate.coincident": ["C"],
+  "assembly.mate.concentric": ["Shift+C"],
+  "assembly.mate.distance": ["D"],
+  "assembly.mate.angle": ["A"],
+  "assembly.mate.parallel": ["Shift+L"],
+  "assembly.mate.perpendicular": ["Shift+T"],
   "assembly.rebuild": ["Ctrl+B"],
+  "assembly.interferences": ["Shift+I"],
 };
 
 /** Registry actions derived from the buttons (declared once). */
@@ -224,6 +282,7 @@ export function AssemblyRibbon() {
                   );
                 }}
               </For>
+              {g.extra?.()}
             </div>
             <div class="ribbon-group-label">{g.label ? t(g.label) : "\u00a0"}</div>
           </div>

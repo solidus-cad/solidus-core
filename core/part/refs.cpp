@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-Solidus-Plugin-Exception
-// Resolution of the references (GeomRef) to the edges and faces designated in the view.
+// Resolution of the references (GeomRef) to the edges, faces and vertices designated in the view.
 // The element kept is the one that passes through the stored point
 // and whose size (length, area) is the closest. If the reference carries a topological name (`name`,
 // core/NAMING.md), it is resolved first; the geometric signature serves as a fallback.
@@ -22,9 +22,16 @@
 namespace cad {
 namespace {
 
-const char* kindName(TopAbs_ShapeEnum kind) { return kind == TopAbs_EDGE ? "edge" : "face"; }
+const char* kindName(TopAbs_ShapeEnum kind) { return kind == TopAbs_EDGE ? "edge" : kind == TopAbs_VERTEX ? "vertex" : "face"; }
+
+const char* notFound(TopAbs_ShapeEnum kind) {
+  return kind == TopAbs_EDGE     ? "Arête introuvable : le modèle a changé en amont, sélectionnez-la à nouveau"
+         : kind == TopAbs_VERTEX ? "Sommet introuvable : le modèle a changé en amont, sélectionnez-le à nouveau"
+                                 : "Face introuvable : le modèle a changé en amont, sélectionnez-la à nouveau";
+}
 
 double sizeOf(const TopoDS_Shape& s, TopAbs_ShapeEnum kind) {
+  if (kind == TopAbs_VERTEX) return 0;
   GProp_GProps g;
   if (kind == TopAbs_EDGE)
     BRepGProp::LinearProperties(s, g);
@@ -90,9 +97,7 @@ std::vector<TopoDS_Shape> resolveRefs(const Json& refs, const Body& body, TopAbs
         }
       }
     }
-    if (best == 0)
-      throw FeatureError(kind == TopAbs_EDGE ? "Arête introuvable : le modèle a changé en amont, sélectionnez-la à nouveau"
-                                             : "Face introuvable : le modèle a changé en amont, sélectionnez-la à nouveau");
+    if (best == 0) throw FeatureError(notFound(kind));
     taken[best] = true;
     picked.push_back(candidates(best));
   }
@@ -120,9 +125,7 @@ std::vector<GroupRef> resolveGroup(const BuildContext& ctx, TopAbs_ShapeEnum kin
       if (found) break;
     }
     if (!found)
-      throw FeatureError(error.empty() ? (kind == TopAbs_EDGE ? "Arête introuvable : le modèle a changé en amont, sélectionnez-la à nouveau"
-                                                              : "Face introuvable : le modèle a changé en amont, sélectionnez-la à nouveau")
-                                       : error);
+      throw FeatureError(error.empty() ? notFound(kind) : error);
     out.push_back(std::move(*found));
   }
   return out;

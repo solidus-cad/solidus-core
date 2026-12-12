@@ -60,15 +60,24 @@ test("section view: part, then assembly with a non-sectioned part", async ({ pag
   await expect.poll(async () => Buffer.compare(held, await page.screenshot({ clip }))).not.toBe(0);
   await panel.getByRole("button", { name: "Plan", exact: true }).click();
   await expect(panel.getByLabel("Inverser le côté conservé")).toBeChecked();
-  // Closing the panel keeps the section; the button reopens the panel, then turns the section off.
+  // Closing the panel keeps the section; the settings button reopens the panel, the Section button turns it off.
   const toggle = page.locator(".view-tools button", { hasText: "Coupe" });
+  const settings = page.getByRole("button", { name: "Réglages de la coupe" });
   await panel.getByRole("button", { name: "Fermer" }).click();
   await expect(panel).toHaveCount(0);
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await settings.click();
+  await expect(panel).toBeVisible();
+  await expect(settings).toHaveCount(0);
+  await expect(panel.getByLabel("Inverser le côté conservé")).toBeChecked();
+  await panel.getByRole("button", { name: "Fermer" }).click();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(settings).toHaveCount(0);
+  // Turned off from its panel.
   await toggle.click();
   await expect(panel).toBeVisible();
-  await expect(panel.getByLabel("Inverser le côté conservé")).toBeChecked();
-  await toggle.click();
+  await panel.getByRole("button", { name: "Désactiver la coupe" }).click();
   await expect(panel).toHaveCount(0);
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
 

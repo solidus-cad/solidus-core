@@ -4,7 +4,8 @@ import { t } from "../i18n.ts";
 import { contributions } from "../host.ts";
 import { getViewer, state } from "../store.ts";
 import { activeKind, ws } from "../workspace.ts";
-import { fmtLen, fmtVol, toggleLengthUnit, unitLabel } from "../units.ts";
+import { cycleMassUnit, fmtLen, fmtVol, massDigits, massUnit, massValue, toggleLengthUnit, unitLabel } from "../units.ts";
+import { UnitButton } from "./UnitButton.tsx";
 import { openExternal } from "../desktop.ts";
 import { canRecord, elapsed, fmtElapsed, recording, toggleRecording } from "../screenRecord.ts";
 
@@ -52,7 +53,8 @@ export function StatusBar() {
             <Show when={state.doc.material}>
               {(mat) => (
                 <span title={mat().name}>
-                  {t("status.mass")} {n((m().volume / 1000) * mat().density / 1000, 3)} kg
+                  {t("status.mass")} {n(massValue(((m().volume / 1000) * mat().density) / 1000), massDigits())}{" "}
+                  <UnitButton class="units" unit={massUnit()} onClick={cycleMassUnit} />
                 </span>
               )}
             </Show>

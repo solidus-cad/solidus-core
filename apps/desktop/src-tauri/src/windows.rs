@@ -5,7 +5,9 @@
 //! Position, size and screen of each window are restored from one session to the next (window-state plugin,
 //! keyed by window label: the first additional window of a session reopens where the previous one was).
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Mutex;
 
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
@@ -110,6 +112,43 @@ pub async fn window_new(app: AppHandle) -> Result<(), String> {
     let window = build(&app, &label, &[]).map_err(|e| e.to_string())?;
     let _ = window.set_focus();
     Ok(())
+}
+
+/// Windows whose interface holds modified documents (`window_guard_close`): their close request (title bar,
+/// Alt+F4, taskbar, Dock) is held and handed to the interface, which asks about each document (apps/web/src/App.tsx).
+#[derive(Default)]
+pub struct CloseGuard(Mutex<HashSet<String>>);
+
+impl CloseGuard {
+    /// A close request for this window: true = held, the interface asks first.
+    pub fn hold(&self, window: &WebviewWindow) -> bool {
+        if !self.0.lock().map(|g| g.contains(window.label())).unwrap_or(false) {
+            return false;
+        }
+        let _ = window.eval("window.__cadCloseRequested && window.__cadCloseRequested();");
+        true
+    }
+}
+
+/// The interface reports whether the window holds modified documents.
+#[tauri::command]
+pub fn window_guard_close(window: WebviewWindow, guard: tauri::State<'_, CloseGuard>, on: bool) {
+    if let Ok(mut g) = guard.0.lock() {
+        if on {
+            g.insert(window.label().to_string());
+        } else {
+            g.remove(window.label());
+        }
+    }
+}
+
+/// The user has answered about each modified document: the window closes without asking again.
+#[tauri::command]
+pub fn window_close_now(window: WebviewWindow, guard: tauri::State<'_, CloseGuard>) -> Result<(), String> {
+    if let Ok(mut g) = guard.0.lock() {
+        g.remove(window.label());
+    }
+    window.destroy().map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

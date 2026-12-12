@@ -13,8 +13,10 @@ export interface ToolButton {
   id: string;
   /** Ribbon group: "calc" (Calculations) or "assembly" for the built-in groups, otherwise a new group. */
   group: string;
-  /** Label of a new group (ignored for the built-in groups). */
+  /** Label of a new group (or of the "gears" slot, which has no label of its own). */
   groupLabel?: () => string;
+  /** Small buttons stacked in columns (like the Part tab) instead of large ones: applies to the whole group. */
+  stacked?: boolean;
   label: () => string;
   /** SVG markup of the 24×24 icon. */
   icon: string;
@@ -34,8 +36,8 @@ export interface ToolButton {
 
 export const toolRegistry = createRegistry<ToolButton>();
 
-/** Built-in groups and their position (modules' own groups come after "calc"). */
-export const TOOL_GROUPS = ["assembly", "calc"] as const;
+/** Built-in groups and their position (modules' own groups come after "calc"); "gears" is a slot before Calculations. */
+export const TOOL_GROUPS = ["assembly", "gears", "calc"] as const;
 
 /** Utility tool of a module that is not part of this build: shown greyed out, "Coming soon". */
 export interface ComingSoonTool {
@@ -53,7 +55,7 @@ const soonIcon = (body: string) =>
 
 /** Known utilities provided by modules (pipe / cable routing, gears, belts, buckling, tolerance stacks, motor sizing, URDF export, render). */
 const COMING_SOON_TOOLS: readonly ComingSoonTool[] = [
-  { id: "gears", group: "calc", label: "soon.gears", icon: soonIcon('<circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.8"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>') },
+  { id: "gears", group: "gears", groupLabel: "soon.gears", label: "soon.gears", icon: soonIcon('<circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.8"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>') },
   { id: "belt", group: "calc", label: "soon.belt", icon: soonIcon('<circle cx="7" cy="14" r="4"/><circle cx="17.5" cy="8" r="2.5"/><path d="M4.2 11.2 15.6 6.1M9.4 17.3l9.6-7.3"/>') },
   { id: "buckling", group: "calc", label: "soon.buckling", icon: soonIcon('<path d="M5 3h6M5 21h6M8 3c5 5 5 13 0 18"/><path d="M19 3v5M17 6l2 2 2-2"/>') },
   { id: "route", group: "assembly", label: "soon.route", icon: soonIcon('<path d="M3 6h3M3 4v4M21 18h-3M21 16v4"/><path d="M6 6h5a4 4 0 0 1 4 4v4a4 4 0 0 0 4 4h-1" stroke-width="3"/>') },
@@ -71,12 +73,14 @@ export const comingSoonTools = (group: string): ComingSoonTool[] =>
 export const comingSoonGroupLabel = (group: string): TKey | undefined => COMING_SOON_TOOLS.find((s) => s.group === group && s.groupLabel)?.groupLabel;
 
 /** Contributed tools, by group, in order (plus the groups that only hold "Coming soon" tools). */
-export function toolGroups(): { group: string; label?: () => string; tools: ToolButton[] }[] {
-  const out = new Map<string, { group: string; label?: () => string; tools: ToolButton[] }>();
+export function toolGroups(): { group: string; label?: () => string; stacked?: boolean; tools: ToolButton[] }[] {
+  const out = new Map<string, { group: string; label?: () => string; stacked?: boolean; tools: ToolButton[] }>();
   for (const g of TOOL_GROUPS) out.set(g, { group: g, tools: [] });
   for (const tool of toolRegistry.list()) {
     const g = out.get(tool.group) ?? { group: tool.group, label: tool.groupLabel, tools: [] };
     g.tools.push(tool);
+    g.label ??= tool.groupLabel;
+    if (tool.stacked) g.stacked = true;
     out.set(tool.group, g);
   }
   for (const s of COMING_SOON_TOOLS) if (!out.has(s.group)) out.set(s.group, { group: s.group, tools: [] });

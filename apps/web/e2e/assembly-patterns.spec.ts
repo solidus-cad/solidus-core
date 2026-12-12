@@ -16,7 +16,7 @@ test("assembly: linear, circular and mirror patterns of occurrences", async ({ p
   await expect(status).toContainText("Volume 240 cm³");
 
   await page.getByRole("tab", { name: "Assemblage", exact: true }).click();
-  await page.getByRole("button", { name: "Insérer" }).click();
+  await page.getByRole("button", { name: "Insérer", exact: true }).click();
   await page.locator(".insert-row", { hasText: "Pièce1" }).click();
   await expect(status).toContainText("1 occurrence(s)");
   const row = (name: string) => page.locator(".tree-row:not(.mate-row)", { hasText: name });
@@ -101,9 +101,9 @@ test("assembly: patterns on the points and along the curve of a skeleton sketch"
   await expect(status).toContainText("Volume 240 cm³");
 
   await page.getByRole("tab", { name: "Assemblage", exact: true }).click();
-  await page.getByRole("button", { name: "Insérer" }).click();
+  await page.getByRole("button", { name: "Insérer", exact: true }).click();
   await page.locator(".insert-row", { hasText: "Pièce1" }).click();
-  await page.getByRole("button", { name: "Insérer" }).click();
+  await page.getByRole("button", { name: "Insérer", exact: true }).click();
   await page.getByRole("button", { name: "+ Nouveau squelette" }).click();
   const skel = page.locator(".tree-row", { hasText: "Squelette1" });
 
@@ -179,7 +179,7 @@ test("assembly: pattern along the edges of a part, from a picked start point", a
   await page.waitForTimeout(1500);
   await page.getByRole("tab", { name: "Assemblage", exact: true }).click();
   for (let i = 0; i < 2; i++) {
-    await page.getByRole("button", { name: "Insérer" }).click();
+    await page.getByRole("button", { name: "Insérer", exact: true }).click();
     await page.locator(".insert-row", { hasText: "Pièce1" }).click();
   }
   await expect(status).toContainText("2 occurrence(s)");
@@ -247,13 +247,14 @@ test("assembly: mirror of a sub-assembly about the mid-plane of its bounding box
   // Sub-assembly: two parts side by side (its origin at one end, far from its middle).
   await page.getByRole("tab", { name: "Assemblage", exact: true }).click();
   for (let i = 0; i < 2; i++) {
-    await page.getByRole("button", { name: "Insérer" }).click();
+    await page.getByRole("button", { name: "Insérer", exact: true }).click();
     await page.locator(".insert-row", { hasText: "Pièce1" }).click();
   }
   await expect(status).toContainText("2 occurrence(s)");
   await page.getByRole("tab", { name: "Documents", exact: true }).click();
-  await page.getByRole("button", { name: "+ Assemblage" }).click();
-  await page.getByRole("button", { name: "Insérer" }).click();
+  await page.getByRole("button", { name: "Nouveau document" }).click();
+  await page.getByRole("button", { name: "Nouvel assemblage" }).click();
+  await page.getByRole("button", { name: "Insérer", exact: true }).click();
   await page.locator(".insert-row", { hasText: "Assemblage1" }).click();
   await expect(status).toContainText("1 occurrence(s)");
   const panel = page.locator(".pattern-panel");

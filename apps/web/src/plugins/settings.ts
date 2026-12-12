@@ -2,10 +2,10 @@ import { createSignal } from "solid-js";
 import { setMessage } from "../store.ts";
 import { readUserFile, writeUserFile } from "../userdata.ts";
 import { activatePlugin, deactivatePlugin } from "./manager.ts";
-import { completeFirstRun, MODULES, prefs, setModuleEnabled, updatePrefs, type StoredPlugin } from "./modules.ts";
+import { prefs, updatePrefs, type StoredPlugin } from "./modules.ts";
 import { readPluginPackage } from "./package.ts";
 
-/** Catalog plugins: installation, activation, reactivation at startup, and the first-startup wizard. */
+/** Catalog plugins: installation, activation, reactivation at startup,  */
 
 /** Plugin of the catalog (latest published version). Texts per language (`fr`, `en`…). */
 export interface PluginSummary {
@@ -130,17 +130,3 @@ export async function refreshCatalog(): Promise<PluginSummary[]> {
   return list;
 }
 
-/** Applied when the wizard is validated: installs the checked plugins and remembers the module choice. */
-export async function applyFirstRun(choice: { modules: Record<string, boolean>; plugins: string[] }): Promise<string[]> {
-  for (const m of MODULES()) setModuleEnabled(m.id, choice.modules[m.id] !== false);
-  const failed: string[] = [];
-  for (const id of choice.plugins) {
-    try {
-      await installPlugin(id);
-    } catch (e) {
-      failed.push(`${id} : ${e instanceof Error ? e.message : String(e)}`);
-    }
-  }
-  completeFirstRun();
-  return failed;
-}

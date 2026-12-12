@@ -5,7 +5,7 @@ import { t } from "../i18n.ts";
  * User choices on modules and plugins, kept from one session to the next (no dependency: imported by the ribbon).
  * - Modules: optional built-in workbenches (Sheet metal, CAM…), enabled by default; when disabled, their tab disappears from the ribbon.
  * - Installed catalog plugins: see settings.ts.
- * - First startup: `done` stays false until the wizard has been validated.
+ * - `done`: set by the first-startup wizard of earlier versions (replaced by the Home tab), no longer read.
  */
 
 export interface ModuleDef {
@@ -83,5 +83,3 @@ export const moduleEnabled = (id: string): boolean => moduleShipped(id) && !pref
 export const setModuleEnabled = (id: string, on: boolean): void =>
   updatePrefs((s) => ({ ...s, off: on ? s.off.filter((x) => x !== id) : s.off.includes(id) ? s.off : [...s.off, id] }));
 
-export const firstRunPending = (): boolean => !prefs().done;
-export const completeFirstRun = (): void => updatePrefs((s) => ({ ...s, done: true }));

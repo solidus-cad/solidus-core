@@ -72,6 +72,47 @@ export function edgeRef(m: MeshPayload, edge: number): GeomRef {
   return named({ kind: "edge", p: [a.x, a.y, a.z], size: total }, nameOf(m, "edge", edge), bodyOf(m, "edge", edge));
 }
 
+/** Faces named in an edge name `e(A|B)` (core/NAMING.md), without the free edge marker `~`. */
+function facesOfEdgeName(name: string): string[] {
+  const m = /^e\((.*)\)(#\d+)?$/.exec(name);
+  if (!m) return [];
+  const out: string[] = [];
+  let depth = 0;
+  let cur = "";
+  for (const c of m[1]!) {
+    if (c === "(") depth++;
+    else if (c === ")") depth--;
+    if (c === "|" && depth === 0) {
+      out.push(cur);
+      cur = "";
+    } else cur += c;
+  }
+  out.push(cur);
+  return out.filter((f) => f && f !== "~");
+}
+
+/**
+ * Reference of the mesh vertex at `p`: named `v(A|B|C)` after the faces of the edges that end there, sorted, as the
+ * kernel names a vertex (core/NAMING.md); without a name when the mesh has none (geometric fallback of the kernel).
+ */
+export function vertexRef(m: MeshPayload, p: [number, number, number]): GeomRef {
+  const q = new THREE.Vector3(...p);
+  const tol = 1e-5 * (1 + q.length());
+  const faces = new Set<string>();
+  let body: string | undefined;
+  for (let e = 0; e < m.edgeGroups.length / 3; e++) {
+    const start = m.edgeGroups[e * 3]!;
+    const count = m.edgeGroups[e * 3 + 1]!;
+    if (count < 2) continue;
+    if (P(m.edges, start).distanceTo(q) > tol && P(m.edges, start + count - 1).distanceTo(q) > tol) continue;
+    const name = nameOf(m, "edge", e);
+    if (name) for (const f of facesOfEdgeName(name)) faces.add(f);
+    body ??= bodyOf(m, "edge", e);
+  }
+  const name = faces.size >= 2 ? `v(${[...faces].sort().join("|")})` : undefined;
+  return named({ kind: "vertex", p: [...p], size: 0 }, name, body);
+}
+
 /** Face reference: center of the largest triangle (always on the face), normal and area. */
 export function faceRef(m: MeshPayload, face: number): GeomRef {
   const start = m.faceGroups[face * 3]!;

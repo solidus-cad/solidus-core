@@ -227,6 +227,8 @@ export function snapAt(
   ray: THREE.Ray,
   hit: { key: string | null; point: THREE.Vector3 } | null,
   slack: number,
+  /** Edges to ignore (by target and edge index of its payload). */
+  skipEdge?: (t: SnapTarget, edge: number) => boolean,
 ): SnapPoint | null {
   const toScreen = (p: THREE.Vector3) => {
     const v = p.clone().project(camera);
@@ -248,6 +250,7 @@ export function snapAt(
     if (hit && t.key !== hit.key) continue;
     const m = t.payload;
     for (let e = 0; e < m.edgeGroups.length / 3; e++) {
+      if (skipEdge?.(t, e)) continue;
       const pts = edgePolyline(m, e, t.matrix);
       if (pts.length < 2) continue;
       const center = circleCenter(pts);

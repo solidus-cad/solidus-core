@@ -49,8 +49,12 @@ export interface DrawingView {
   hiddenComponents?: string[];
   /** Occurrences not cut in a section view (shafts, screws, pins...). */
   uncutComponents?: string[];
-  /** Section view: plane perpendicular to the viewing direction, at `depth` mm; label (A, B...). */
-  section?: { depth: number; label: string };
+  /**
+   * Section view: plane perpendicular to the viewing direction, at `depth` mm; label (A, B...).
+   * Offset section (stepped cutting line, ISO 128-44): `steps` change the depth of the plane from the coordinate `at`
+   * on, along the `along` axis of the section view (x by default); sorted by `at`.
+   */
+  section?: { depth: number; label: string; along?: "x" | "y"; steps?: { at: number; depth: number }[] };
   /** Detail view: enlargement of a disk (coordinates of the parent view); label (C, D...). */
   detail?: { parent: string; cx: number; cy: number; r: number; label: string };
   /** Projected or section view: stays aligned with this parent view (same vertical or same horizontal) and at the same scale. */
@@ -105,6 +109,8 @@ export interface DrawingDimension {
   prefix?: string;
   /** Tolerance: symmetric (±upper), deviations (upper / lower) or ISO 286 fit ("H7"). */
   tolerance?: DimensionTolerance;
+  /** Imported from this PMI annotation of the part or the assembly (PmiNote.id): imported again, it is updated. */
+  pmi?: string;
 }
 
 /** Drawing attached to the PDF export, for an exact inventory of the requirements when reading the PDF (quoting). */

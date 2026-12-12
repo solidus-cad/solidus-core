@@ -16,10 +16,34 @@ export interface RecentFile {
   when: number;
   /** JPEG thumbnail as data URL (parts and assemblies). */
   thumb?: string;
+  /** Pinned: always listed first, never pushed out by newer files. */
+  pinned?: boolean;
+}
+
+/** Kind of a recent file, from its extension: one row per kind in the dialog. */
+export type RecentKind = "assembly" | "part" | "drawing" | "cam" | "other";
+export const RECENT_KINDS: RecentKind[] = ["assembly", "part", "drawing", "cam", "other"];
+const KIND_OF: Record<string, RecentKind> = { ".vasm": "assembly", ".vpart": "part", ".vdrw": "drawing", ".vcam": "cam" };
+export function recentKind(e: RecentFile): RecentKind {
+  const dot = e.path.lastIndexOf(".");
+  return (dot >= 0 && KIND_OF[e.path.slice(dot).toLowerCase()]) || "other";
 }
 
 const KEY = "cad.recentFiles";
+/** Unpinned files kept per kind (so that a series of parts does not push the last drawing out). */
 const MAX = 12;
+
+/** Pinned files, then the most recent of each kind (MAX per kind), newest first. */
+function trim(list: RecentFile[]): RecentFile[] {
+  const count = new Map<RecentKind, number>();
+  return list.filter((e) => {
+    if (e.pinned) return true;
+    const k = recentKind(e);
+    const n = (count.get(k) ?? 0) + 1;
+    count.set(k, n);
+    return n <= MAX;
+  });
+}
 
 function load(): RecentFile[] {
   try {
@@ -35,8 +59,9 @@ export { recent as recentFiles };
 
 function store(list: RecentFile[]): void {
   setRecent(list);
-  // Full storage: thumbnails dropped first, then the oldest entries.
-  for (const l of [list, list.map(({ thumb: _, ...e }) => e), list.slice(0, 4).map(({ thumb: _, ...e }) => e)]) {
+  // Full storage: thumbnails dropped first, then the oldest entries (pinned files kept).
+  const bare = list.map(({ thumb: _, ...e }) => e);
+  for (const l of [list, bare, [...bare.filter((e) => e.pinned), ...bare.filter((e) => !e.pinned).slice(0, 4)]]) {
     try {
       localStorage.setItem(KEY, JSON.stringify(l));
       return;
@@ -59,8 +84,13 @@ export function touchRecent(path: string, id: string, name: string): void {
   const root = docFs.rootName();
   const old = recent().find((e) => same(e, path, root));
   const t = storedThumbnail(id);
-  const entry: RecentFile = { path, root, name: name || basename(path), when: Date.now(), thumb: t ? toDataUrl(t) : old?.thumb };
-  store([entry, ...recent().filter((e) => e !== old)].slice(0, MAX));
+  const entry: RecentFile = { path, root, name: name || basename(path), when: Date.now(), thumb: t ? toDataUrl(t) : old?.thumb, ...(old?.pinned ? { pinned: true } : {}) };
+  store(trim([entry, ...recent().filter((e) => e !== old)]));
+}
+
+/** Pins or unpins a recent file. */
+export function togglePinned(e: RecentFile): void {
+  store(trim(recent().map((x) => (x === e ? { ...x, pinned: !x.pinned || undefined } : x))));
 }
 
 export function forgetRecent(e: RecentFile): void {

@@ -1,4 +1,4 @@
-import { newId, type DocComment, type DocumentProperties, type GeomRef } from "./document.ts";
+import { newId, type DocComment, type DocumentProperties, type GeomRef, type PmiNote } from "./document.ts";
 import type { FixtureDefinition, MachineDefinition } from "./cam.ts";
 import type { AssemblyPlane, DatumRef } from "./datum.ts";
 import type { MotionStudy } from "./motion.ts";
@@ -266,6 +266,8 @@ export interface AssemblyDocument {
   modules?: Record<string, unknown>;
   /** Discussion and to-do list of the document (Comments tab of the left panel). No effect on the solve. */
   comments?: DocComment[];
+  /** PMI annotations: 3D dimensions kept on the assembly (Tools tab). No effect on the solve. */
+  pmi?: PmiNote[];
 }
 
 /** What a document records of its provenance in the catalog: (library, family, version, configuration). */

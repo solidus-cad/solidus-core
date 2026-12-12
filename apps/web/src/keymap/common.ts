@@ -11,7 +11,7 @@ export const COMMON_ACTIONS: CommonAction[] = [
   common("undo", "cmd.undo", ["Ctrl+Z"], ["edit.undo", "sketch.undo", "sketch3d.undo", "assembly.undo", "frame.undo", "drawing.undo", "cam.undo", "quote.undo"]),
   common("redo", "cmd.redo", ["Ctrl+Y", "Ctrl+Shift+Z"], ["edit.redo", "sketch.redo", "sketch3d.redo", "assembly.redo", "frame.redo", "drawing.redo", "cam.redo", "quote.redo"]),
   common("delete", "tree.delete", ["Delete", "Backspace"], ["sketch.delete", "sketch3d.delete", "assembly.delete", "drawing.delete"]),
-  common("select", "sk.select", ["S"], ["sketch.select", "sketch3d.select", "drawing.select"]),
+  common("select", "sk.select", ["S"], ["sketch.select", "sketch3d.select", "assembly.select", "drawing.select"]),
   common("dimension", "sk.dim", ["D"], ["sketch.dim", "sketch3d.dimension", "drawing.dimension"]),
   common("line", "sk.line", ["L"], ["sketch.line", "sketch3d.line", "drawing.line"]),
   common("rect", "sk.rect", ["R"], ["sketch.rect", "drawing.rect"]),

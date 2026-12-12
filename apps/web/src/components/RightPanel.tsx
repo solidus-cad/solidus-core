@@ -3,11 +3,11 @@ import { Dynamic } from "solid-js/web";
 import { t, tx, type TKey } from "../i18n.ts";
 import { FINISHES, type CustomProperty, type Finish, type TextProperty } from "@solidus-cad/sdk";
 import { clearPartialColors, faceColorOf, setColor, setDocName, setFaceColor, setFeatureColor, setCustomProperties, setFinish, setProperty, state } from "../store.ts";
-import { activate, activeKind, canDropInto, closeDocument, draggedDoc, dropInto, newAssembly, newPart, setDraggedDoc, partDoc, setOccurrenceColor, ws } from "../workspace.ts";
+import { activate, activeKind, canDropInto, closeDocument, draggedDoc, dropInto, setDraggedDoc, partDoc, setOccurrenceColor, ws, type DocEntry } from "../workspace.ts";
+import { insertFromFile } from "../files.ts";
+import { readOnly } from "../edition.ts";
 import { COLOR_SWATCHES } from "./colorPick.ts";
-import { moduleEnabled } from "../plugins/modules.ts";
-import { requireFeature } from "../license.ts";
-import { contributions, docKind, docKinds } from "../host.ts";
+import { contributions, docKind } from "../host.ts";
 import { TipsPane } from "./TipsPane.tsx";
 import { panels } from "./PanelToggle.tsx";
 
@@ -141,88 +141,32 @@ export function RightPanel() {
             <TipsPane legend={presented()} anchor={tabEls[presented().tab]!} onOpen={openTab} />
           </Match>
           <Match when={tab() === "right.documents"}>
-            <ul class="doc-list">
-              <For each={ws.entries}>
-                {(e) => (
-                  <li
-                    classList={{ active: e.id === ws.activeId, "drop-target": dropOver() === e.id }}
-                    onDragOver={(ev) => {
-                      const dragged = draggedDoc();
-                      const onModuleDoc = !!dragged && !!docKind(e.kind)?.acceptsDrop?.(dragged);
-                      if (dragged === e.id || (!onModuleDoc && !canDropInto(dragged, e.id))) return;
-                      ev.preventDefault();
-                      ev.dataTransfer!.dropEffect = "copy";
-                      setDropOver(e.id);
-                    }}
-                    onDragLeave={() => dropOver() === e.id && setDropOver(null)}
-                    onDrop={(ev) => {
-                      ev.preventDefault();
-                      setDropOver(null);
-                      const id = draggedDoc();
-                      if (!id) return;
-                      // On a module document (drawing): it receives the dragged document (a view of it).
-                      const k = docKind(e.kind);
-                      if (k?.drop && k.acceptsDrop?.(id)) k.drop(e.id, id);
-                      else dropInto(id, e.id);
-                    }}
-                  >
-                    {/* The name is only dragged (into an assembly, a drawing...): opening goes through its own button. */}
-                    <div
-                      class="doc-entry"
-                      title={`${e.kind === "part" ? t("ws.part") : e.kind === "assembly" ? t("ws.assembly") : (docKind(e.kind)?.label() ?? "")} — ${t("ws.dragHint")}`}
-                      draggable={e.kind === "part" || e.kind === "assembly"}
-                      onDragStart={(ev) => {
-                        ev.dataTransfer!.effectAllowed = "copy";
-                        ev.dataTransfer!.setData("text/plain", e.name);
-                        setDraggedDoc(e.id);
-                      }}
-                      onDragEnd={() => {
-                        setDraggedDoc(null);
-                        setDropOver(null);
-                      }}
-                    >
-                      <span class="doc-kind">{e.kind === "part" ? "◇" : e.kind === "assembly" ? "⧉" : (docKind(e.kind)?.icon ?? "▭")}</span>
-                      <span class="doc-name">{e.name}</span>
-                    </div>
-                    <Show when={e.kind === "part" || e.kind === "assembly"}>
-                      <button
-                        class="icon-btn doc-act"
-                        disabled={e.id === ws.activeId || !canDropInto(e.id, ws.activeId)}
-                        title={activeKind() === "assembly" ? t("ws.insertHere") : t("ws.insertNeedsAsm")}
-                        aria-label={t("ws.insertHere")}
-                        onClick={() => dropInto(e.id, ws.activeId)}
-                        innerHTML={INSERT_ICON}
-                      />
-                    </Show>
-                    <button
-                      class="icon-btn doc-act"
-                      disabled={e.id === ws.activeId}
-                      title={t("ws.open")}
-                      aria-label={t("ws.open")}
-                      onClick={() => activate(e.id)}
-                      innerHTML={OPEN_ICON}
-                    />
-                    <button class="icon-btn" title={t("ws.close")} onClick={() => void closeDocument(e.id)}>
-                      ×
-                    </button>
-                  </li>
-                )}
-              </For>
-            </ul>
-            <div class="family-actions">
-              <button class="link-btn" onClick={newPart}>
-                + {t("ws.part")}
-              </button>
-              <button class="link-btn" onClick={newAssembly}>
-                + {t("ws.assembly")}
-              </button>
-              <For each={docKinds().filter((k) => k.create && k.module && moduleEnabled(k.module))}>
-                {(k) => (
-                  <button class="link-btn" onClick={() => (k.feature ? requireFeature(k.feature, () => k.create!()) : k.create!())}>
-                    + {k.label()}
-                  </button>
-                )}
-              </For>
+            <div class="docs-pane">
+              {/* What can be done here: insert into the open assembly (files, STEP) and drag documents onto each other. */}
+              <Show
+                when={activeKind() === "assembly" && !readOnly()}
+                fallback={<p class="docs-hint">{t("docs.hintNoAsm")}</p>}
+              >
+                <button class="btn primary docs-insert" title={t("docs.insertFileTip")} onClick={() => void insertFromFile()}>
+                  <span class="docs-insert-ico" innerHTML={INSERT_ICON} />
+                  {t("docs.insertFile")}
+                </button>
+                <p class="docs-hint">{t("docs.hintAsm")}</p>
+              </Show>
+              <Show when={ws.entries.length} fallback={<p class="docs-hint">{t("docs.empty")}</p>}>
+                <For each={docGroups()}>
+                  {(g) => (
+                    <section class="docs-group">
+                      <h4 class="docs-group-title">
+                        {t(g.title)} <span class="docs-count">{g.entries.length}</span>
+                      </h4>
+                      <ul class="doc-list" classList={{ dragging: !!draggedDoc() }}>
+                        <For each={g.entries}>{(e) => <DocRow entry={e} dropOver={dropOver()} setDropOver={setDropOver} />}</For>
+                      </ul>
+                    </section>
+                  )}
+                </For>
+              </Show>
             </div>
           </Match>
           <Match when={tab() === "right.properties"}>
@@ -314,6 +258,93 @@ export function RightPanel() {
 }
 
 /** Characteristics of the part: label / value pairs, editable (filled by the modules that generate the part). */
+/** Open documents grouped by kind: assemblies (where parts are dropped), parts, then drawings and module documents. */
+function docGroups(): { title: TKey; entries: DocEntry[] }[] {
+  const all = ws.entries;
+  return [
+    { title: "docs.assemblies" as TKey, entries: all.filter((e) => e.kind === "assembly") },
+    { title: "docs.parts" as TKey, entries: all.filter((e) => e.kind === "part") },
+    { title: "docs.others" as TKey, entries: all.filter((e) => e.kind !== "part" && e.kind !== "assembly") },
+  ].filter((g) => g.entries.length);
+}
+
+/**
+ * One open document: its name is dragged onto an assembly or a drawing (the rows that accept it are outlined while
+ * dragging); the buttons insert it into the active assembly, open it, close it.
+ */
+function DocRow(props: { entry: DocEntry; dropOver: string | null; setDropOver: (id: string | null) => void }) {
+  const e = props.entry;
+  const accepts = () => {
+    const dragged = draggedDoc();
+    if (!dragged || dragged === e.id) return false;
+    return !!docKind(e.kind)?.acceptsDrop?.(dragged) || canDropInto(dragged, e.id);
+  };
+  const kindLabel = () => (e.kind === "part" ? t("ws.part") : e.kind === "assembly" ? t("ws.assembly") : (docKind(e.kind)?.label() ?? ""));
+  return (
+    <li
+      classList={{ active: e.id === ws.activeId, "drop-target": props.dropOver === e.id, "drop-ok": accepts() }}
+      onDragOver={(ev) => {
+        if (!accepts()) return;
+        ev.preventDefault();
+        ev.dataTransfer!.dropEffect = "copy";
+        props.setDropOver(e.id);
+      }}
+      onDragLeave={() => props.dropOver === e.id && props.setDropOver(null)}
+      onDrop={(ev) => {
+        ev.preventDefault();
+        props.setDropOver(null);
+        const id = draggedDoc();
+        if (!id) return;
+        // On a module document (drawing): it receives the dragged document (a view of it).
+        const k = docKind(e.kind);
+        if (k?.drop && k.acceptsDrop?.(id)) k.drop(e.id, id);
+        else dropInto(id, e.id);
+      }}
+    >
+      {/* The name is only dragged (into an assembly, a drawing...): opening goes through its own button. */}
+      <div
+        class="doc-entry"
+        title={`${kindLabel()} — ${t("ws.dragHint")}`}
+        draggable={e.kind === "part" || e.kind === "assembly"}
+        onDragStart={(ev) => {
+          ev.dataTransfer!.effectAllowed = "copy";
+          ev.dataTransfer!.setData("text/plain", e.name);
+          setDraggedDoc(e.id);
+        }}
+        onDragEnd={() => {
+          setDraggedDoc(null);
+          props.setDropOver(null);
+        }}
+      >
+        <Show when={e.kind === "part" || e.kind === "assembly"}>
+          <span class="doc-grip" aria-hidden="true">
+            ⠿
+          </span>
+        </Show>
+        <span class="doc-kind">{e.kind === "part" ? "◇" : e.kind === "assembly" ? "⧉" : (docKind(e.kind)?.icon ?? "▭")}</span>
+        <span class="doc-name">{e.name}</span>
+        <Show when={e.id === ws.activeId}>
+          <span class="doc-current">{t("docs.current")}</span>
+        </Show>
+      </div>
+      <Show when={(e.kind === "part" || e.kind === "assembly") && activeKind() === "assembly" && e.id !== ws.activeId}>
+        <button
+          class="icon-btn doc-act"
+          disabled={!canDropInto(e.id, ws.activeId)}
+          title={t("ws.insertHere")}
+          aria-label={t("ws.insertHere")}
+          onClick={() => dropInto(e.id, ws.activeId)}
+          innerHTML={INSERT_ICON}
+        />
+      </Show>
+      <button class="icon-btn doc-act" disabled={e.id === ws.activeId} title={t("ws.open")} aria-label={t("ws.open")} onClick={() => activate(e.id)} innerHTML={OPEN_ICON} />
+      <button class="icon-btn" title={t("ws.close")} aria-label={t("ws.close")} onClick={() => void closeDocument(e.id)}>
+        ×
+      </button>
+    </li>
+  );
+}
+
 function CustomProperties() {
   const rows = (): CustomProperty[] => state.doc.properties?.custom ?? [];
   const change = (i: number, patch: Partial<CustomProperty>) => setCustomProperties(rows().map((r, j) => (j === i ? { ...r, ...patch } : r)));

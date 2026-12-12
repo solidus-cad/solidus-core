@@ -1,8 +1,10 @@
-import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { contributions } from "./host.ts";
 import { installShortcuts } from "./commands.ts";
-import { FirstRunDialog, PluginsDialog } from "./plugins/PluginsDialog.tsx";
+import { PluginsDialog } from "./plugins/PluginsDialog.tsx";
+import { HomeView } from "./home/HomeView.tsx";
+import { homeActive } from "./home/home.ts";
 import { FilesUi } from "./docfiles/FilesUi.tsx";
 import { AppearanceDialog } from "./components/AppearanceDialog.tsx";
 import { PluginForm } from "./plugins/PluginForm.tsx";
@@ -25,7 +27,8 @@ import { openFlatPattern } from "./sheetmetal/flat.ts";
 import { registerAction } from "./store.ts";
 
 registerAction("sheetmetal.exportFlatDxf", () => void openFlatPattern());
-import { activeKind, canDropInto, draggedDoc, dropInto, isDirty, returnToAssembly, ws } from "./workspace.ts";
+import { activeKind, canDropInto, confirmCloseAll, draggedDoc, dropInto, isDirty, returnToAssembly, ws } from "./workspace.ts";
+import { invokeDesktop, isDesktop } from "./desktop.ts";
 import { t } from "./i18n.ts";
 import { MenuBar } from "./components/MenuBar.tsx";
 import { Ribbon } from "./components/Ribbon.tsx";
@@ -40,7 +43,9 @@ import { Dialog } from "./components/Dialog.tsx";
 import { CheckpointDialog, VersionPanel } from "./components/CheckpointDialog.tsx";
 import { RecentDialog } from "./docfiles/RecentDialog.tsx";
 import { ExportAssemblyDialog } from "./components/ExportAssemblyDialog.tsx";
+import { BatchExportDialog } from "./components/BatchExportDialog.tsx";
 import { StepImportDialog } from "./components/StepImportDialog.tsx";
+import { ImportProgress } from "./components/ImportProgress.tsx";
 import { ImportFormatsDialog } from "./components/ImportFormatsDialog.tsx";
 import { ConversionDialog } from "./components/ConversionDialog.tsx";
 import { importFiles } from "./files.ts";
@@ -133,9 +138,24 @@ export function App() {
     window.addEventListener("beforeunload", warn);
     onCleanup(() => window.removeEventListener("beforeunload", warn));
   });
+  if (isDesktop) {
+    // Desktop: the webview's beforeunload never stops a window from closing. While a document is modified, the
+    // window asks Rust to hold its close request (title bar, Alt+F4, taskbar…; main.rs) and to call
+    // __cadCloseRequested, which asks about each modified document and then closes the window for good.
+    const anyDirty = createMemo(() => ws.entries.some((e) => isDirty(e.id)));
+    createEffect(() => void invokeDesktop("window_guard_close", { on: anyDirty() }).catch(() => {}));
+    let asking = false;
+    (window as { __cadCloseRequested?: () => void }).__cadCloseRequested = () => {
+      if (asking) return;
+      asking = true;
+      void confirmCloseAll()
+        .then((ok) => (ok ? invokeDesktop("window_close_now") : undefined))
+        .finally(() => (asking = false));
+    };
+  }
 
   return (
-    <div class="app" classList={{ "read-only": readOnly(), "file-drop": fileHover(), ...classesFor("app") }}>
+    <div class="app" classList={{ "read-only": readOnly(), "file-drop": fileHover(), "home-active": homeActive(), ...classesFor("app") }}>
       <MenuBar searchRef={(el) => (search = el)} />
       <For each={contributions("appBanners")}>{(b) => <Dynamic component={b.component} />}</For>
       <Ribbon />
@@ -180,6 +200,7 @@ export function App() {
         {/* The 3D view stays mounted (hidden while a module view replaces it: drawing sheet) to keep its state. */}
         <div class="center" classList={{ hidden: !!centerView(), "drop-target": dropHover(), ...classesFor("center") }} {...dropZone}>
           <SplitView />
+          <ImportProgress />
           <For each={contributions("centerFooters")}>{(f) => <Show when={f.when()}><Dynamic component={f.component} /></Show>}</For>
         </div>
         <Show when={centerView()}>{(c) => <Dynamic component={c().component} />}</Show>
@@ -193,6 +214,7 @@ export function App() {
           </Show>
           <PanelToggle id="right" />
         </Show>
+        <HomeView />
       </main>
       <StatusBar />
       <ContextMenu />
@@ -205,13 +227,13 @@ export function App() {
       <Dialog />
       <PluginsDialog />
       <FilesUi />
-      <FirstRunDialog />
       <PluginForm />
       <AppearanceDialog />
       <BomDialog />
       <CheckpointDialog />
       <RecentDialog />
       <ExportAssemblyDialog />
+      <BatchExportDialog />
       <StepImportDialog />
       <ImportFormatsDialog />
       <ConversionDialog />

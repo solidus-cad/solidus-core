@@ -21,8 +21,10 @@ import type { FileExportFormat } from "./store.ts";
 import { exportAs, importDocument, openDocument, packActive, saveActive, saveActiveAs } from "./files.ts";
 import { lastConversion, openLastConversion } from "./components/ConversionDialog.tsx";
 import { openRecentDialog } from "./docfiles/RecentDialog.tsx";
+import { showHome } from "./home/home.ts";
 import { docFs } from "./docfiles/fs.ts";
 import { openAssemblyExport } from "./components/ExportAssemblyDialog.tsx";
+import { openBatchExport } from "./components/BatchExportDialog.tsx";
 import { openCheckpointCreate, openCheckpointList } from "./components/CheckpointDialog.tsx";
 import * as wsp from "./workspace.ts";
 import { toggleSection } from "./section.ts";
@@ -41,6 +43,7 @@ import { openPluginsDialog } from "./plugins/PluginsDialog.tsx";
 import { openAppearance } from "./components/AppearanceDialog.tsx";
 import { theme, toggleTheme } from "./theme.ts";
 import { toggleLengthUnit } from "./units.ts";
+import { fluidMotion, toggleFluidMotion } from "./fluid.ts";
 import { initGesturesPersistence } from "./gestures/gestures.ts";
 import "./keymap/common.ts";
 import { openBugReport } from "./bugreport/BugReportDialog.tsx";
@@ -90,6 +93,7 @@ const exportCommand = (format: FileExportFormat) => (wsp.activeKind() === "assem
 const KEY_STEP = Math.PI / 12;
 
 const builtin: AppCommand[] = [
+  { id: "file.home", label: fixed("home.title"), run: showHome },
   { id: "file.new", label: fixed("cmd.new"), run: newDocument },
   { id: "file.open", label: fixed("cmd.open"), run: openDocument },
   { id: "file.openRecent", label: fixed("file.openRecent"), run: openRecentDialog },
@@ -116,6 +120,7 @@ const builtin: AppCommand[] = [
   { id: "file.exportUsd", label: fixed("cmd.exportUsd"), menuLabel: () => "OpenUSD (.usda)", enabled: () => isDesktop && exportEnabled(), run: () => exportCommand("usd") },
   { id: "file.exportFreecad", label: fixed("cmd.exportFreecad"), menuLabel: () => "FreeCAD (.FCStd)", enabled: exportEnabled, run: () => exportCommand("fcstd") },
   { id: "file.exportSolidcraft", label: fixed("cmd.exportSolidcraft"), menuLabel: () => "SolidCraft (.sc)", enabled: exportEnabled, run: () => exportCommand("sc") },
+  { id: "file.exportBatch", label: fixed("cmd.exportBatch"), enabled: exportEnabled, run: () => openBatchExport(wsp.ws.activeId) },
   { id: "file.pack", label: fixed("cmd.pack"), enabled: () => wsp.activeKind() === "assembly" || wsp.activeKind() === "drawing", run: () => void packActive() },
   { id: "edit.undo", label: fixed("cmd.undo"), enabled: () => state.canUndo || !!state.editing, run: undo },
   { id: "edit.redo", label: fixed("cmd.redo"), enabled: () => state.canRedo, run: redo },
@@ -136,6 +141,7 @@ const builtin: AppCommand[] = [
   // Light/dark toggle: search and shortcuts only; the menu goes through Appearance (themes, accent, activation code).
   { id: "settings.theme", label: () => t(theme() === "dark" ? "theme.toLight" : "theme.toDark"), run: toggleTheme },
   { id: "settings.units", label: fixed("units.cmd"), run: toggleLengthUnit },
+  { id: "settings.fluidMotion", label: () => t(fluidMotion() ? "fluid.disable" : "fluid.enable"), run: toggleFluidMotion },
   { id: "settings.shortcuts", label: fixed("cmd.shortcutsSettings"), run: () => openShortcutsDialog() },
   { id: "settings.user", label: fixed("cmd.userSettings"), run: () => openUserSettings() },
   { id: "settings.gestures", label: fixed("cmd.gesturesSettings"), run: () => openGesturesDialog() },
@@ -181,10 +187,10 @@ export function runCommand(id: string): void {
 export type MenuEntry = string | { label: TKey; items: string[] };
 
 export const menus: { label: TKey; items: MenuEntry[] }[] = [
-  { label: "menu.file", items: ["file.newPart", "file.newAssembly", "file.open", "file.openRecent", "file.save", "file.saveAs", "-", ...(docFs.kind === "desktop" ? [] : ["file.projectFolder"]), "file.import", ...(isDesktop ? ["file.lastConversion"] : []), "-", "file.checkpoint", "file.versions", "-", { label: "cmd.exportMenu", items: ["file.exportStep", "file.exportIges", "file.exportStl", "file.exportObj", "file.export3mf", "-", "file.exportFreecad", "file.exportSolidcraft", "file.exportRhino", "file.exportUsd"] }, "file.pack"] },
+  { label: "menu.file", items: ["file.home", "-", "file.newPart", "file.newAssembly", "file.open", "file.openRecent", "file.save", "file.saveAs", "-", ...(docFs.kind === "desktop" ? [] : ["file.projectFolder"]), "file.import", ...(isDesktop ? ["file.lastConversion"] : []), "-", "file.checkpoint", "file.versions", "-", { label: "cmd.exportMenu", items: ["file.exportStep", "file.exportIges", "file.exportStl", "file.exportObj", "file.export3mf", "-", "file.exportFreecad", "file.exportSolidcraft", "file.exportRhino", "file.exportUsd", "-", "file.exportBatch"] }, "file.pack"] },
   { label: "menu.edit", items: ["edit.undo", "edit.redo"] },
   { label: "menu.view", items: ["view.fit", "-", ...views.map((v) => `view.${v}`), "-", ...modes.map((m) => `mode.${m}`), "-", "view.section", "view.grid", "view.realistic", "-", "view.newWindow"] },
-  { label: "menu.settings", items: ["settings.user", "settings.shortcuts", "settings.gestures", "-", "settings.appearance"] },
+  { label: "menu.settings", items: ["settings.user", "settings.shortcuts", "settings.gestures", "-", "settings.appearance", "settings.fluidMotion"] },
   { label: "menu.help", items: ["help.tour", "-", "help.bugReport", "help.about"] },
 ];
 
@@ -224,15 +230,45 @@ const scopeOf = (id: string): Scope =>
         ? "sheetmetal"
         : "global";
 
-/** CAD profile shortcuts (undo/redo: common actions, keymap/common.ts). */
+/**
+ * CAD profile shortcuts (undo/redo: common actions, keymap/common.ts). Inspired by the usual modelers:
+ * views on Shift+1…7 (Onshape order, that of SolidWorks' Ctrl+1…7, which the browser keeps for its tabs),
+ * E extrude / H hole (Fusion, Onshape), Shift+F fillet / Shift+C chamfer (Onshape), F = zoom to fit.
+ */
 const CAD_DEFAULTS: Record<string, string[]> = {
   "file.open": ["Ctrl+O"],
   "file.save": ["Ctrl+S"],
+  "file.saveAs": ["Ctrl+Shift+S"],
+  "file.import": ["Ctrl+I"],
   "view.fit": ["F"],
   "view.rotateLeft": ["ArrowLeft"],
   "view.rotateRight": ["ArrowRight"],
   "view.rotateUp": ["ArrowUp"],
   "view.rotateDown": ["ArrowDown"],
+  "view.front": ["Shift+1"],
+  "view.back": ["Shift+2"],
+  "view.left": ["Shift+3"],
+  "view.right": ["Shift+4"],
+  "view.top": ["Shift+5"],
+  "view.bottom": ["Shift+6"],
+  "view.iso": ["Shift+7"],
+  "view.section": ["Shift+X"],
+  // Part.
+  "part.sketch": ["Shift+S"],
+  "part.plane": ["Shift+P"],
+  "part.extrude": ["E"],
+  "part.revolve": ["R"],
+  "part.hole": ["H"],
+  "part.fillet": ["Shift+F"],
+  "part.chamfer": ["Shift+C"],
+  "part.shell": ["Shift+H"],
+  "part.mirror": ["Shift+M"],
+  "part.linearPattern": ["Shift+L"],
+  "part.circularPattern": ["Shift+O"],
+  // Sheet metal (same context as the part: no key in common with it).
+  "sheetmetal.sheetBase": ["Shift+B"],
+  "sheetmetal.edgeFlange": ["B"],
+  "sheetmetal.sheetFlat": ["U"],
 };
 
 const shortcutOf = (c: AppCommand): ShortcutAction => ({

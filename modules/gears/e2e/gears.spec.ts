@@ -15,7 +15,7 @@ async function open(page: Page) {
   });
   await page.goto("/");
   await expect(page.locator(".statusbar")).toContainText("Prêt", { timeout: 30_000 });
-  await page.locator(".ribbon-tabs").getByRole("tab", { name: "Engrenages" }).click();
+  await page.locator(".ribbon-tabs").getByRole("tab", { name: "Outils", exact: true }).click();
   return errors;
 }
 

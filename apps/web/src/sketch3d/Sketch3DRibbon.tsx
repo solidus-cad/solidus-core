@@ -55,6 +55,9 @@ const CONSTRAINTS: { cmd: ConstraintCmd; label: TKey; icon: string; action: stri
 /** CAD profile shortcuts for the 3D sketch tools. */
 const S3D_DEFAULTS: Record<string, string[]> = {
   "sketch3d.point": ["P"],
+  "sketch3d.c.coincident": ["Shift+C"],
+  "sketch3d.c.equal": ["E"],
+  "sketch3d.lookAt": ["N"],
 };
 
 /** Current drawing tool (the X/Y/Z locks only apply to the line, the spline and the point). */
@@ -77,13 +80,13 @@ registerActions([
       scope: "sketch3d",
       label: () => t(b.label),
       icon: b.icon,
-      defaults: [],
+      defaults: S3D_DEFAULTS[b.action] ?? [],
       run: () => constrain(b.cmd),
       enabled: () => canConstrain(b.cmd),
     }),
   ),
   { id: "sketch3d.plane", scope: "sketch3d", label: () => t("s3d.pickPlane"), defaults: [], run: () => setTool("plane") },
-  { id: "sketch3d.lookAt", scope: "sketch3d", label: () => t("s3d.normalView"), defaults: [], run: lookAtPlane },
+  { id: "sketch3d.lookAt", scope: "sketch3d", label: () => t("s3d.normalView"), defaults: S3D_DEFAULTS["sketch3d.lookAt"]!, run: lookAtPlane },
   { id: "sketch3d.delete", scope: "sketch3d", label: () => t("tree.delete"), defaults: [], run: deleteSelection3 },
   { id: "sketch3d.undo", scope: "sketch3d", label: () => t("cmd.undo"), defaults: [], run: undo3, enabled: () => s3.canUndo },
   { id: "sketch3d.redo", scope: "sketch3d", label: () => t("cmd.redo"), defaults: [], run: redo3, enabled: () => s3.canRedo },
@@ -125,6 +128,7 @@ export function Sketch3DRibbon() {
                 classList={{ pressed: s3.tool === b.tool }}
                 title={previewUrl(b.action) ? undefined : shortcutTitle(t(b.label), b.action)}
                 data-preview={previewUrl(b.action)}
+                data-preview-label={shortcutTitle(t(b.label), b.action)}
                 onClick={() => setTool(b.tool)}
               >
                 <span class="icon" innerHTML={b.icon} />
@@ -174,8 +178,9 @@ export function Sketch3DRibbon() {
               <button
                 class="ribbon-btn"
                 disabled={!canConstrain(b.cmd)}
-                title={previewUrl(b.action) ? undefined : t(b.label)}
+                title={previewUrl(b.action) ? undefined : shortcutTitle(t(b.label), b.action)}
                 data-preview={previewUrl(b.action)}
+                data-preview-label={shortcutTitle(t(b.label), b.action)}
                 onClick={() => constrain(b.cmd)}
               >
                 <span class="icon" innerHTML={b.icon} />

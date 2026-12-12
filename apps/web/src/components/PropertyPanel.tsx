@@ -25,6 +25,7 @@ import { LengthInput } from "./LengthInput.tsx";
 import { decodeLen, fmtLen, lenDigits, unitLabel } from "../units.ts";
 import { isPlainNumber } from "@solidus-cad/sdk";
 import { preview } from "./FeatureTree.tsx";
+import { setTrackFollow, trackable, trackFollow } from "../extrudeTrack.ts";
 
 const UNITS: Record<string, () => string> = { length: unitLabel, angle: () => "°", number: () => "" };
 
@@ -399,6 +400,15 @@ export function PropertyPanel() {
             </Show>
           )}
         </For>
+        <Show when={trackable()}>
+          <label class="check">
+            <input type="checkbox" checked={trackFollow()} onChange={(e) => setTrackFollow(e.currentTarget.checked)} />
+            {t("prop.track")}
+          </label>
+          <Show when={trackFollow()}>
+            <p class="field-hint track-hint">{t("prop.trackHint")}</p>
+          </Show>
+        </Show>
       </div>
     </Show>
     </Show>

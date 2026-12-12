@@ -27,7 +27,10 @@ const write = (k: string, v: string) => {
   }
 };
 
-const [lengthUnit, setUnitSignal] = createSignal<LengthUnit>(read(KEY) === "in" ? "in" : "mm");
+/** No choice yet: inches where the system language is US English (Liberia, Myanmar), mm elsewhere; never under automation. */
+const systemUnit = (): LengthUnit => (!navigator.webdriver && /^(en-US|en-LR|my)\b/i.test(navigator.language) ? "in" : "mm");
+const stored = read(KEY);
+const [lengthUnit, setUnitSignal] = createSignal<LengthUnit>(stored === "in" || stored === "mm" ? stored : systemUnit());
 const [inchFractions, setFracSignal] = createSignal(read(FKEY) === "1");
 export { inchFractions, lengthUnit };
 
@@ -134,10 +137,56 @@ export function fmtVol(mm3: number, digits = 2, minDigits = 0): string {
   return `${v.toLocaleString(undefined, { maximumFractionDigits: digits, minimumFractionDigits: minDigits })} ${isInch() ? "in³" : "cm³"}`;
 }
 
-/** Inertia (kg·mm²) in kg·mm² or kg·in² (the mass stays in kg). */
-export function fmtInertia(kgmm2: number, digits = 2): string {
-  const v = isInch() ? kgmm2 / MM_PER_INCH ** 2 : kgmm2;
-  return `${v.toLocaleString(undefined, { maximumFractionDigits: digits })} ${isInch() ? "kg·in²" : "kg·mm²"}`;
+/**
+ * Display units of masses and inertias (user preference, cycled by a click on the unit wherever it is shown: status bar,
+ * material panel, Measure panel). Values are always computed in kg and kg·mm².
+ */
+function unitChoice<U extends string>(key: string, all: readonly U[]) {
+  const stored = read(key);
+  const [get, set] = createSignal<U | null>((all as readonly string[]).includes(stored ?? "") ? (stored as U) : null);
+  const choose = (u: U) => {
+    set(() => u);
+    write(key, u);
+  };
+  return [get, choose] as const;
+}
+const nextOf = <U,>(list: readonly U[], current: U) => list[(list.indexOf(current) + 1) % list.length]!;
+
+export type MassUnit = "kg" | "g" | "mg";
+const MASS_UNITS = ["kg", "g", "mg"] as const;
+const MASS_FACTOR: Record<MassUnit, number> = { kg: 1, g: 1e3, mg: 1e6 };
+const MASS_DIGITS: Record<MassUnit, number> = { kg: 3, g: 2, mg: 1 };
+const [massChoice, chooseMass] = unitChoice<MassUnit>("cad.units.mass", MASS_UNITS);
+export const massUnit = (): MassUnit => massChoice() ?? "kg";
+export const cycleMassUnit = () => chooseMass(nextOf(MASS_UNITS, massUnit()));
+/** kg → current mass unit. */
+export const massValue = (kg: number) => kg * MASS_FACTOR[massUnit()];
+/** Default decimals of the current mass unit (3 in kg, 2 in g, 1 in mg). */
+export const massDigits = () => MASS_DIGITS[massUnit()];
+/** Mass (kg) in the current unit, with its unit. */
+export function fmtMass(kg: number, digits = massDigits(), minDigits = 0): string {
+  return `${massValue(kg).toLocaleString(undefined, { maximumFractionDigits: digits, minimumFractionDigits: Math.min(minDigits, digits) })} ${massUnit()}`;
+}
+
+export type InertiaUnit = "kg·mm²" | "kg·cm²" | "kg·m²" | "kg·in²";
+const INERTIA_UNITS = ["kg·mm²", "kg·cm²", "kg·m²", "kg·in²"] as const;
+const INERTIA_FACTOR: Record<InertiaUnit, number> = { "kg·mm²": 1, "kg·cm²": 1e-2, "kg·m²": 1e-6, "kg·in²": 1 / MM_PER_INCH ** 2 };
+const [inertiaChoice, chooseInertia] = unitChoice<InertiaUnit>("cad.units.inertia", INERTIA_UNITS);
+/** Inertia units offered: kg·in² only in inches (and first). */
+const inertiaUnits = (): InertiaUnit[] => (isInch() ? ["kg·in²", "kg·mm²", "kg·cm²", "kg·m²"] : ["kg·mm²", "kg·cm²", "kg·m²"]);
+export const inertiaUnit = (): InertiaUnit => {
+  const c = inertiaChoice();
+  return c && inertiaUnits().includes(c) ? c : inertiaUnits()[0]!;
+};
+export const cycleInertiaUnit = () => chooseInertia(nextOf(inertiaUnits(), inertiaUnit()));
+/** kg·mm² → current inertia unit. */
+export const inertiaValue = (kgmm2: number) => kgmm2 * INERTIA_FACTOR[inertiaUnit()];
+/** Decimals giving about 4 significant digits on `largest` (in the display unit), at least 2. */
+export const inertiaDigits = (largest: number) => (largest > 0 ? Math.min(10, Math.max(2, 3 - Math.floor(Math.log10(largest)))) : 2);
+/** Inertia (kg·mm²) in the current unit, with its unit; decimals adapted to the value unless `digits` is given. */
+export function fmtInertia(kgmm2: number, digits?: number): string {
+  const v = inertiaValue(kgmm2);
+  return `${v.toLocaleString(undefined, { maximumFractionDigits: digits ?? inertiaDigits(Math.abs(v)) })} ${inertiaUnit()}`;
 }
 
 const num = (s: string) => Number(s.trim().replace(",", "."));

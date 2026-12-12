@@ -1,17 +1,14 @@
-import { createComponent } from "solid-js";
 import { defineExtension } from "@solidus-cad/sdk";
-import { previewUrl } from "@app/components/HoverPreview.tsx";
-import { pluginTab } from "@app/plugins/builtin.tsx";
 import { pluginFeatureTypes } from "@app/plugins/features.ts";
-import { tabRegistry } from "@app/plugins/tabs.ts";
+import { toolRegistry } from "@app/plugins/tools.ts";
 import { beginFeature } from "@app/store.ts";
-import { GEAR_ICONS, GearsRibbon } from "./ui/GearsRibbon.tsx";
+import { GEAR_ICONS } from "./ui/icons.ts";
 import { BEVEL, BEVEL_DEF, buildBevel, buildRack, buildSpur, PLUGIN_ID, RACK, RACK_DEF, SPUR, SPUR_DEF } from "./ui/features.ts";
 import { gt } from "./ui/i18n.ts";
 
 /**
  * Gears module (free, no license): parametric features (straight or helical spur gear, rack,
- * simplified bevel gear) created on the fly from a tab of the Part workbench ribbon. The features go through the plugin
+ * simplified bevel gear) created from the Gears group of the Tools tab (just before Calculations) in a part. The features go through the plugin
  * feature registry: property panel with preview, re-editing and a geometric recipe interpreted by the kernel.
  */
 export default defineExtension({
@@ -25,20 +22,15 @@ export default defineExtension({
     ] as const)
       pluginFeatureTypes.add({ id: def.type, pluginId: PLUGIN_ID, version, definition: def, build: async (values) => build(values) });
 
+    // Small stacked buttons of the Tools tab, own "Gears" group just before Calculations (belt, cable chain…). The first one keeps the id
+    // "gears" (the "Coming soon" placeholder of builds without the module); hover previews: keys "tool.<id>".
     const buttons = [
-      { label: "spur", title: "spurHint", icon: GEAR_ICONS.spur, preview: previewUrl("gears.spur"), run: () => beginFeature(SPUR) },
-      { label: "rack", title: "rackHint", icon: GEAR_ICONS.rack, preview: previewUrl("gears.rack"), run: () => beginFeature(RACK) },
-      { label: "bevel", title: "bevelHint", icon: GEAR_ICONS.bevel, preview: previewUrl("gears.bevel"), run: () => beginFeature(BEVEL) },
+      { id: "gears", label: "spur", title: "spurHint", icon: GEAR_ICONS.spur, run: () => beginFeature(SPUR) },
+      { id: "gears.rack", label: "rack", title: "rackHint", icon: GEAR_ICONS.rack, run: () => beginFeature(RACK) },
+      { id: "gears.bevel", label: "bevel", title: "bevelHint", icon: GEAR_ICONS.bevel, run: () => beginFeature(BEVEL) },
     ] as const;
-
-    tabRegistry.add(
-      pluginTab({
-        id: "gears",
-        label: () => gt("bench"),
-        order: 70,
-        docKinds: ["part"],
-        body: () => createComponent(GearsRibbon, { buttons: [...buttons] }),
-      }),
+    buttons.forEach((b, i) =>
+      toolRegistry.add({ id: b.id, group: "gears", groupLabel: () => gt("bench"), stacked: true, order: 10 + i, label: () => gt(b.label), title: () => gt(b.title), icon: b.icon, docKinds: ["part"], run: b.run }),
     );
   },
 });

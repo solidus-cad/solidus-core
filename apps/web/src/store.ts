@@ -293,7 +293,7 @@ function designates(f: Feature): boolean {
  * What a click in the view designates while editing `f`: element kind, filter, and group (absent: default
  * group). null if the feature designates nothing.
  */
-export function refTarget(f: Feature): { kind: "edge" | "face"; filter?: RefGroup["filter"]; group?: string } | null {
+export function refTarget(f: Feature): { kind: "edge" | "face" | "vertex"; filter?: RefGroup["filter"]; group?: string } | null {
   const def = definitionOf(f.type);
   const groups = def?.refGroups?.filter((g) => paramShown(g, f.params, def.params));
   if (groups?.length) {
@@ -358,6 +358,23 @@ function advanceRefGroup(): void {
   if (active?.max === undefined || count(active.key) < active.max) return;
   const next = def.refGroups.find((g) => g !== active && paramShown(g, f.params, def.params) && count(g.key) < Math.max(g.min ?? 1, 1));
   if (next) setState("refGroup", next.key);
+}
+
+/**
+ * Limit of the edited extrusion or edge flange « up to a vertex »: the limit parameter `modeKey` and the vertex (group
+ * `upToVertex`) in one step; the view keeps showing the result (preview), since the vertex is picked by the pointer
+ * tracking.
+ */
+export function setVertexLimit(ref: GeomRef, modeKey = "mode"): void {
+  const id = state.editing?.featureId;
+  if (!id) return;
+  setState("refPreview", true);
+  preview((d) => {
+    const f = d.features.find((x) => x.id === id);
+    if (!f) return;
+    f.params[modeKey] = "upToVertex";
+    f.refs = [...(f.refs ?? []).filter((r) => r.group !== "upToVertex"), { ...ref, group: "upToVertex" }];
+  });
 }
 
 /** Clears the picked elements of a group (`group` absent: default group). */
@@ -754,6 +771,17 @@ export function commit(mutate: (doc: PartDocument) => void, before: PartDocument
   syncHistoryFlags();
   autosave();
   recompute();
+}
+
+/** Modifies the document with history but without recompute: annotations that do not change the geometry (PMI). */
+export function commitAnnotation(mutate: (doc: PartDocument) => void): void {
+  if (editBlocked()) return;
+  past.push(clone(state.doc));
+  if (past.length > MAX_HISTORY) past.shift();
+  future.length = 0;
+  setState("doc", produce(mutate));
+  syncHistoryFlags();
+  autosave();
 }
 
 /** Modifies the document without history or preview: consequence of another document (external references re-snapped). */

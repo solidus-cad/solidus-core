@@ -48,14 +48,31 @@ interface Built {
   opacity: number;
   /** Visibility asked by the document (the occurrence may be shown anyway while it is located). */
   wantVisible: boolean;
+  /** Instance in the batch of its finish (pooled rendering). */
+  inst: { pool: Pool; id: number; src: MeshPayload } | null;
 }
 
-/** Regular occurrences of the same part, drawn in two calls (faces, edges). */
+/**
+ * Regular occurrences of the same part: instanced edges, and instanced faces unless the faces are pooled (then they are
+ * drawn by the batch of their finish).
+ */
 interface Batch {
-  mesh: THREE.InstancedMesh;
+  mesh: THREE.InstancedMesh | null;
+  /** Instance matrices (those of `mesh` when there is one). */
+  matrices: THREE.InstancedBufferAttribute;
   finish: Finish | null;
   lines: THREE.LineSegments;
   capacity: number;
+}
+
+/**
+ * Faces of all the parts sharing a finish, in one BatchedMesh (one draw call with WEBGL_multi_draw): every occurrence
+ * with a mesh has an instance there, hidden while it is drawn alone.
+ */
+interface Pool {
+  mesh: THREE.BatchedMesh;
+  geos: Map<MeshPayload, { id: number; users: number }>;
+  boundsDirty: boolean;
 }
 
 interface Shared {
@@ -125,6 +142,16 @@ export class AssemblyLayer {
   onHover: ((key: string | null) => void) | null = null;
   /** Material of a finish (provided by the view: shared reflections and patterns); absent: color only. */
   finishMaterial: ((finish: Finish, color: THREE.ColorRepresentation) => THREE.MeshStandardMaterial) | null = null;
+  /**
+   * Faces of the regular occurrences pooled by finish (BatchedMesh): a few draw calls whatever the number of distinct
+   * parts. Only worth it with WEBGL_multi_draw (otherwise one call per instance): set by the view before the first items.
+   */
+  pooled = false;
+  private readonly pools = new Map<string, Pool>();
+  /** Camera moving: batch edges hidden. */
+  private moving = false;
+  /** Parts whose diameter is below (world units) are hidden while the camera moves (0: none). */
+  private smallBelow = 0;
 
   constructor(
     scene: THREE.Scene,
@@ -172,10 +199,32 @@ export class AssemblyLayer {
   }
 
   /** Occurrences, distinct parts and occurrences drawn alone (status bar). */
-  stats(): { occurrences: number; parts: number; alone: number } {
+  stats(): { occurrences: number; parts: number; alone: number; pools: number } {
     let alone = 0;
     for (const b of this.items.values()) if (b.alone && b.mesh && b.group.visible) alone++;
-    return { occurrences: this.items.size, parts: this.geometries.size, alone };
+    return { occurrences: this.items.size, parts: this.geometries.size, alone, pools: this.pools.size };
+  }
+
+  /**
+   * Camera moving (rotation, pan, zoom): the edges of the batches are hidden, and so are the parts smaller than
+   * `minDiameter` (world units, 0: none) outside the occurrences drawn alone. Back to normal with `false`.
+   */
+  setMotion(on: boolean, minDiameter = 0): void {
+    const below = on ? minDiameter : 0;
+    if (on !== this.moving) {
+      this.moving = on;
+      for (const g of this.geometries.values()) if (g.batch) g.batch.lines.visible = !on;
+    }
+    if (below === this.smallBelow) return;
+    const before = this.smallBelow;
+    this.smallBelow = below;
+    // Parts whose state changes (shown / hidden) only.
+    for (const [src, g] of this.geometries) if (this.isSmallAt(g, before) !== this.isSmallAt(g, below)) this.dirty.add(src);
+    this.flush();
+  }
+
+  private isSmallAt(g: Shared, below: number): boolean {
+    return below > 0 && 2 * (g.geo.boundingSphere?.radius ?? Infinity) < below;
   }
 
   setItems(items: AsmItem[] | null): void {
@@ -316,9 +365,10 @@ export class AssemblyLayer {
     }
     for (const g of this.geometries.values()) {
       if (!g.batch) continue;
-      fade(g.batch.mesh.material as THREE.Material, on);
+      if (g.batch.mesh) fade(g.batch.mesh.material as THREE.Material, on);
       fade(g.batch.lines.material as THREE.Material, on);
     }
+    for (const p of this.pools.values()) fade(p.mesh.material as THREE.Material, on);
   }
 
   /** Moves occurrences already displayed (animation): matrices only, without rebuilding or repainting. */
@@ -480,13 +530,21 @@ export class AssemblyLayer {
     const members = new Map<MeshPayload, Built[]>();
     for (const src of this.dirty) members.set(src, []);
     for (const b of this.items.values()) {
-      if (!b.source || b.alone || !b.group.visible) continue;
-      members.get(b.source)?.push(b);
+      if (!b.source || !members.has(b.source)) continue;
+      if (this.pooled && b.mesh) this.syncInstance(b);
+      if (b.alone || !b.group.visible) continue;
+      members.get(b.source)!.push(b);
     }
     this.dirty.clear();
     for (const [src, list] of members) {
       const g = this.geometries.get(src);
       if (g) this.fillBatch(g, list);
+    }
+    for (const p of this.pools.values()) {
+      if (!p.boundsDirty) continue;
+      p.boundsDirty = false;
+      p.mesh.computeBoundingBox();
+      p.mesh.computeBoundingSphere();
     }
     // Batches created during a location are faded like the rest.
     if (this.locating?.ghost || this.seeThrough) this.applyGhost();
@@ -504,47 +562,147 @@ export class AssemblyLayer {
       this.dropBatch(g);
       g.batch = this.makeBatch(g, capacity, finish);
     }
-    const { mesh, lines } = g.batch;
+    const { mesh, lines, matrices } = g.batch;
+    const box = new THREE.Box3();
+    const part = new THREE.Box3();
     list.forEach((b, i) => {
       if (b.group.matrixAutoUpdate) b.group.updateMatrix();
-      mesh.setMatrixAt(i, b.group.matrix);
-      mesh.setColorAt(i, b.material.color);
+      b.group.matrix.toArray(matrices.array, i * 16);
+      mesh?.setColorAt(i, b.material.color);
+      box.union(part.copy(g.geo.boundingBox!).applyMatrix4(b.group.matrix));
     });
-    mesh.count = list.length;
     (lines.geometry as THREE.InstancedBufferGeometry).instanceCount = list.length;
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.instanceColor!.needsUpdate = true;
+    matrices.needsUpdate = true;
+    lines.visible = !this.moving;
     // Bounds of the instances: framing (Box3.setFromObject) and off-screen culling.
-    mesh.computeBoundingBox();
-    mesh.computeBoundingSphere();
-    lines.geometry.boundingBox = mesh.boundingBox!.clone();
-    lines.geometry.boundingSphere = mesh.boundingSphere!.clone();
+    lines.geometry.boundingBox = box;
+    lines.geometry.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+    if (!mesh) return;
+    mesh.count = list.length;
+    mesh.instanceColor!.needsUpdate = true;
+    mesh.boundingBox = box.clone();
+    mesh.boundingSphere = lines.geometry.boundingSphere.clone();
+    // Small part hidden while the camera moves.
+    mesh.visible = !this.isSmallAt(g, this.smallBelow);
   }
 
   private makeBatch(g: Shared, capacity: number, finish: Finish | null): Batch {
-    // White: the color of each occurrence comes from its instance.
-    const mesh = new THREE.InstancedMesh(g.geo, this.materialOf(finish, 0xffffff), capacity);
-    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    mesh.setColorAt(0, new THREE.Color(0xffffff));
+    let mesh: THREE.InstancedMesh | null = null;
+    let matrices: THREE.InstancedBufferAttribute;
+    if (this.pooled) {
+      // Faces drawn by the pool of their finish: matrices of the edges only.
+      matrices = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 16), 16);
+      matrices.setUsage(THREE.DynamicDrawUsage);
+    } else {
+      // White: the color of each occurrence comes from its instance.
+      mesh = new THREE.InstancedMesh(g.geo, this.materialOf(finish, 0xffffff), capacity);
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.setColorAt(0, new THREE.Color(0xffffff));
+      matrices = mesh.instanceMatrix;
+    }
     // Edges: instanced geometry that reads the matrices of the face batch (same attribute, uploaded once).
     // Position attribute distinct from that of the lone occurrences, so that the batch can be released without touching them.
     const lg = new THREE.InstancedBufferGeometry();
     lg.setAttribute("position", new THREE.BufferAttribute(g.edges.getAttribute("position").array, 3));
-    lg.setAttribute("instanceMatrix", mesh.instanceMatrix);
+    lg.setAttribute("instanceMatrix", matrices);
     const lm = new THREE.LineBasicMaterial({ color: EDGE });
     // Enables the shader instancing block (normally reserved for InstancedMesh).
     lm.defines = { USE_INSTANCING: "" };
     const lines = new THREE.LineSegments(lg, lm);
-    this.root.add(mesh, lines);
-    return { mesh, lines, capacity, finish };
+    this.root.add(lines);
+    if (mesh) this.root.add(mesh);
+    return { mesh, matrices, lines, capacity, finish };
+  }
+
+  /** Pool of a finish, created on demand (small, it grows as parts come in). */
+  private pool(finish: Finish | null): Pool {
+    const key = finish ?? "";
+    let p = this.pools.get(key);
+    if (!p) {
+      const mesh = new THREE.BatchedMesh(64, 1 << 16, 3 << 16, this.materialOf(finish, 0xffffff));
+      mesh.userData.finish = key;
+      p = { mesh, geos: new Map(), boundsDirty: true };
+      this.pools.set(key, p);
+      this.root.add(mesh);
+      if (this.locating?.ghost || this.seeThrough) this.applyGhost();
+    }
+    return p;
+  }
+
+  /** Geometry of a part in a pool (added on first use, the pool grows if needed). */
+  private poolGeometry(p: Pool, src: MeshPayload, geo: THREE.BufferGeometry): number {
+    const e = p.geos.get(src);
+    if (e) {
+      e.users++;
+      return e.id;
+    }
+    const nv = geo.getAttribute("position").count;
+    const ni = geo.getIndex()!.count;
+    const m = p.mesh;
+    if (m.unusedVertexCount < nv || m.unusedIndexCount < ni) {
+      // Space of deleted parts first, then a larger buffer.
+      m.optimize();
+      if (m.unusedVertexCount < nv || m.unusedIndexCount < ni) {
+        const inner = m as unknown as { _maxVertexCount: number; _maxIndexCount: number };
+        m.setGeometrySize(Math.max(inner._maxVertexCount * 2, inner._maxVertexCount + nv), Math.max(inner._maxIndexCount * 2, inner._maxIndexCount + ni));
+      }
+    }
+    const id = m.addGeometry(geo);
+    p.geos.set(src, { id, users: 1 });
+    return id;
+  }
+
+  /** Instance of an occurrence in the pool of its finish: created or moved, then matrix, color and visibility copied. */
+  private syncInstance(b: Built): void {
+    const src = b.source!;
+    if (b.inst && (b.inst.src !== src || b.inst.pool !== this.pools.get(b.finish ?? ""))) this.dropInstance(b);
+    if (!b.inst) {
+      const pool = this.pool(b.finish);
+      const gid = this.poolGeometry(pool, src, b.mesh!.geometry);
+      const m = pool.mesh;
+      const inner = m as unknown as { _instanceInfo: unknown[]; _availableInstanceIds: unknown[] };
+      if (inner._instanceInfo.length >= m.maxInstanceCount && inner._availableInstanceIds.length === 0) m.setInstanceCount(m.maxInstanceCount * 2);
+      b.inst = { pool, id: m.addInstance(gid), src };
+    }
+    const { pool, id } = b.inst;
+    if (b.group.matrixAutoUpdate) b.group.updateMatrix();
+    pool.mesh.setMatrixAt(id, b.group.matrix);
+    pool.mesh.setColorAt(id, b.material.color);
+    const g = this.geometries.get(src);
+    pool.mesh.setVisibleAt(id, !b.alone && b.group.visible && !(g && this.isSmallAt(g, this.smallBelow)));
+    pool.boundsDirty = true;
+  }
+
+  /** Removes the instance of an occurrence (and its geometry, then the pool, when nothing uses them any more). */
+  private dropInstance(b: Built): void {
+    const inst = b.inst;
+    if (!inst) return;
+    b.inst = null;
+    const { pool, id, src } = inst;
+    pool.mesh.deleteInstance(id);
+    pool.boundsDirty = true;
+    const e = pool.geos.get(src);
+    if (e && --e.users === 0) {
+      pool.mesh.deleteGeometry(e.id);
+      pool.geos.delete(src);
+    }
+    if (pool.geos.size === 0) {
+      this.root.remove(pool.mesh);
+      pool.mesh.dispose();
+      (pool.mesh.material as THREE.Material).dispose();
+      this.pools.delete(pool.mesh.userData.finish as string);
+    }
   }
 
   private dropBatch(g: Shared): void {
     const bt = g.batch;
     if (!bt) return;
-    this.root.remove(bt.mesh, bt.lines);
-    bt.mesh.dispose();
-    (bt.mesh.material as THREE.Material).dispose();
+    this.root.remove(bt.lines);
+    if (bt.mesh) {
+      this.root.remove(bt.mesh);
+      bt.mesh.dispose();
+      (bt.mesh.material as THREE.Material).dispose();
+    }
     bt.lines.geometry.dispose();
     (bt.lines.material as THREE.Material).dispose();
     g.batch = null;
@@ -552,6 +710,7 @@ export class AssemblyLayer {
 
   /** Removes an occurrence from the scene and releases what belongs to it (and the shared geometry, if it was the last user). */
   private release(b: Built): void {
+    this.dropInstance(b);
     disposePaint(b.paint);
     this.root.remove(b.group);
     b.group.traverse((o) => {
@@ -584,6 +743,7 @@ export class AssemblyLayer {
       geo.setIndex(new THREE.BufferAttribute(m.indices, 1));
       geo.computeBoundsTree({ indirect: true });
       geo.computeBoundingSphere();
+      geo.computeBoundingBox();
       const edges = new THREE.BufferGeometry();
       edges.setAttribute("position", new THREE.BufferAttribute(m.edges, 3));
       g = { geo, edges, users: 0, batch: null };
@@ -606,7 +766,7 @@ export class AssemblyLayer {
     }
     const finish = it.finish ?? null;
     const material = this.materialOf(finish, it.color);
-    const base = { group, material, finish, source: it.mesh, lines: it.lines, selected: !!it.selected, alone: true, paint: null, paintKey: "", opacity: 1, wantVisible: !it.hidden };
+    const base = { group, material, finish, source: it.mesh, lines: it.lines, selected: !!it.selected, alone: true, paint: null, paintKey: "", opacity: 1, wantVisible: !it.hidden, inst: null };
     if (!it.mesh) return { ...base, mesh: null, edges: null };
     const { geo, edges } = this.shared(it.mesh);
     const mesh = new THREE.Mesh(geo, material);

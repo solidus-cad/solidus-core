@@ -1,9 +1,9 @@
-export { Viewer, type CameraState, type DatumPlaneView, type DisplayMode, type FacePick, type SketchRegion, type StandardView, type ViewerEvents } from "./viewer.ts";
+export { Viewer, type TrackPicking, type CameraState, type DatumPlaneView, type DisplayMode, type FacePick, type SketchRegion, type StandardView, type ViewerEvents } from "./viewer.ts";
 export type { ViewCubeLabels } from "./viewcube.ts";
 export type { AsmItem } from "./assembly-layer.ts";
 export { faceColorsOf } from "./paint.ts";
 export { faceBodies, hideBodies } from "./bodies.ts";
-export { planarFace, faceRef, edgeRef, faceOfTriangle, mateRefOf, matchRef, cylinderOfFace, acceptsRef, bodyOf, nameOf, type RefFilter } from "./refpick.ts";
+export { planarFace, faceRef, edgeRef, vertexRef, faceOfTriangle, mateRefOf, matchRef, cylinderOfFace, acceptsRef, bodyOf, nameOf, type RefFilter } from "./refpick.ts";
 export { isExcluded, sectionPlane, type SectionSettings } from "./section.ts";
 export type { CirclePick, DirectionPick, SnapKind, SnapPoint } from "./snap.ts";
 export { circlePoints } from "./snap.ts";

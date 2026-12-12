@@ -66,6 +66,8 @@ export const PRESETS: Record<PresetId, PresetOverrides> = {
     "sketch.construction": ["G N"],
     "sketch.c.coincident": ["C"],
     "sketch.c.horizontal": ["H"],
+    // "V" starts the view sequences (V F, V 2…): no single V for the vertical constraint.
+    "sketch.c.vertical": [],
   },
 };
 

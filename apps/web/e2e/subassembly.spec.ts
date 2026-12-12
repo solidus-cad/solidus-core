@@ -18,16 +18,17 @@ test("assembly: sub-assembly inserted, rigid then flexible", async ({ page }) =>
   // Sub-assembly: two occurrences of the part.
   await page.getByRole("tab", { name: "Assemblage", exact: true }).click();
   for (let i = 0; i < 2; i++) {
-    await page.getByRole("button", { name: "Insérer" }).click();
+    await page.getByRole("button", { name: "Insérer", exact: true }).click();
     await page.locator(".insert-row", { hasText: "Pièce1" }).click();
   }
   await expect(status).toContainText("2 occurrence(s)");
 
   // Assembly: the inserted sub-assembly as a single occurrence.
   await page.getByRole("tab", { name: "Documents", exact: true }).click();
-  await page.getByRole("button", { name: "+ Assemblage" }).click();
+  await page.getByRole("button", { name: "Nouveau document" }).click();
+  await page.getByRole("button", { name: "Nouvel assemblage" }).click();
   await expect(page.locator(".asm-name")).toHaveValue("Assemblage2");
-  await page.getByRole("button", { name: "Insérer" }).click();
+  await page.getByRole("button", { name: "Insérer", exact: true }).click();
   await expect(page.getByText("Sous-assemblages")).toBeVisible();
   await expect(page.locator(".insert-row", { hasText: "Assemblage2" })).toHaveCount(0); // no loop
   await page.locator(".insert-row", { hasText: "Assemblage1" }).click();

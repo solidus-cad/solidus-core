@@ -58,7 +58,23 @@ const features: FeatureDefinition[] = [
     label: { fr: "Bord tombé", en: "Edge flange" },
     icon: ICONS.flange,
     params: [
-      { key: "length", label: { fr: "Longueur (partie droite)", en: "Length (straight part)" }, kind: "length", default: "20" },
+      {
+        key: "lengthMode",
+        label: { fr: "Limite", en: "End condition" },
+        kind: "enum",
+        default: "length",
+        options: [
+          { value: "length", label: { fr: "Longueur", en: "Blind" } },
+          { value: "upToVertex", label: { fr: "Jusqu'à un sommet", en: "Up to vertex" } },
+        ],
+      },
+      {
+        key: "length",
+        label: { fr: "Longueur (partie droite)", en: "Length (straight part)" },
+        kind: "length",
+        default: "20",
+        when: { key: "lengthMode", is: ["length"] },
+      },
       { key: "angle", label: { fr: "Angle de pliage", en: "Bend angle" }, kind: "angle", default: "90" },
       {
         key: "direction",

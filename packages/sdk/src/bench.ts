@@ -102,7 +102,8 @@ export interface FeatureDefinition {
 export interface RefGroup {
   /** Key written to `GeomRef.group`. */
   key: string;
-  kind: "edge" | "face";
+  /** Vertex: picked by the pointer tracking of the length (not by the reference picking of the view). */
+  kind: "edge" | "face" | "vertex";
   label: I18nText;
   hint: I18nText;
   /** Expected number of elements (bounds included); the UI flags an incomplete group. */

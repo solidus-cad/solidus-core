@@ -293,5 +293,8 @@
  "The sheet is flattened: place the closed corner before Flatten": "A chapa está planificada: coloque o canto fechado antes da planificação",
  "Two consecutive segments are aligned: merge them": "Dois segmentos consecutivos estão alinhados: una-os",
  "Empty sketch": "Esboço vazio",
- "The profile self-intersects": "O perfil se autointersecta"
+ "The profile self-intersects": "O perfil se autointersecta",
+ "Up to vertex": "Até vértice",
+ "End vertex": "Vértice final",
+ "Click the vertex where the extrusion stops (highlighted on hover): the length follows it when the model changes.": "Clique no vértice onde a extrusão termina (realçado ao passar o rato): o comprimento segue-o quando o modelo muda."
 }

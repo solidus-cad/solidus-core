@@ -1,6 +1,6 @@
 import type { FeatureDefinition, GeometryRecipe, ParamSpec } from "@solidus-cad/sdk";
 import { bevelRecipe, rackRecipe, spurRecipe, type Representation } from "../engine/index.ts";
-import { GEAR_ICONS } from "./GearsRibbon.tsx";
+import { GEAR_ICONS } from "./icons.ts";
 
 /** Evaluated parameter values (numbers in mm / degrees, raw enumerations). */
 type Values = Record<string, number | string>;

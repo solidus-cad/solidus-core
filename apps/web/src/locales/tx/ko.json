@@ -295,5 +295,8 @@
  "The sheet is flattened: place the closed corner before Flatten": "판이 전개되어 있습니다: 닫힌 모서리를 전개 앞에 두세요",
  "Two consecutive segments are aligned: merge them": "연속된 두 선분이 일직선입니다: 하나로 합치세요",
  "Empty sketch": "빈 스케치",
- "The profile self-intersects": "윤곽이 자기 교차합니다"
+ "The profile self-intersects": "윤곽이 자기 교차합니다",
+ "Up to vertex": "꼭짓점까지",
+ "End vertex": "끝 꼭짓점",
+ "Click the vertex where the extrusion stops (highlighted on hover): the length follows it when the model changes.": "돌출이 끝나는 꼭짓점을 클릭하세요(마우스를 올리면 강조). 모델이 바뀌면 길이가 따라갑니다."
 }

@@ -23,6 +23,7 @@
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepPrimAPI_MakeRevol.hxx>
+#include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
 #include <ShapeFix_Face.hxx>
@@ -578,11 +579,20 @@ FeatureOutput buildEdgeFlange(const BuildContext& ctx) {
   if (!ctx.sheet() || !prev) throw FeatureError("Créez d'abord une tôle de base");
   if (ctx.sheet()->flattened) throw FeatureError("La tôle est mise à plat : placez le bord tombé avant la mise à plat");
   if (!hasRefs(ctx, TopAbs_EDGE)) throw FeatureError("Désignez au moins une arête de la tôle");
-  const double length = ctx.positive("length");
+  // Length: typed, or « up to a vertex » (group "upToVertex"): each flange stops at the height of the vertex along
+  // its own direction, read again at each recomputation; the side of the bend is the one the vertex is on.
+  const bool toVertex = ctx.str("lengthMode") == "upToVertex";
+  std::optional<V> target;
+  if (toVertex) {
+    const std::vector<GroupRef> picked = resolveGroup(ctx, TopAbs_VERTEX, "upToVertex");
+    if (picked.empty()) throw FeatureError("Choisissez le sommet d'arrivée");
+    target = BRep_Tool::Pnt(TopoDS::Vertex(picked.front().shape)).XYZ();
+  }
+  const double length = toVertex ? 0 : ctx.positive("length");
   const double deg = ctx.num("angle");
   if (deg <= 0 || deg >= 180) throw FeatureError("L'angle doit être compris entre 0 et 180° (exclus)");
   const double angle = deg * kPi / 180;
-  const bool up = ctx.str("direction") != "opposite";
+  const bool upParam = ctx.str("direction") != "opposite";
   const double T = ctx.sheet()->thickness;
   const double R = ctx.sheet()->radius;
   // Position of the bend relative to the edge: bend outside (the sheet is not shortened), material inside
@@ -693,8 +703,26 @@ FeatureOutput buildEdgeFlange(const BuildContext& ctx) {
       cut.shape = c;
       body = booleanNamed(ctx, {&body, &cut}, true, "relief");
     }
+    // Straight length « up to a vertex »: from the end of the bend along the direction of the flange, on the side
+    // given by the parameter if the vertex lies beyond the bend there, otherwise on the other side.
+    bool up = upParam;
+    double flangeLength = length;
+    if (target) {
+      const V q = start - w * setback;
+      auto reach = [&](bool side) {
+        const BendGeo bg = zoneGeo(s, q, u, span, w, n, angle, side, found->first);
+        const Rigid rot = rotation(bg.center, u, bg.alpha);
+        return (*target - apply(rot, q)).Dot(applyDir(rot, w));
+      };
+      flangeLength = reach(up);
+      if (flangeLength <= 1e-6) {
+        up = !up;
+        flangeLength = reach(up);
+      }
+      if (flangeLength <= 1e-6) throw FeatureError("Le sommet d'arrivée n'est pas au-delà du pli : choisissez un sommet plus loin");
+    }
     // Corner extensions, only at the ends without setback.
-    const BendResult r = bendFrom(s, found->first, {start - w * setback, u, span, w, n}, angle, up, length,
+    const BendResult r = bendFrom(s, found->first, {start - w * setback, u, span, w, n}, angle, up, flangeLength,
                                   {offStart > 1e-6 ? 0 : ext[k][0], offEnd > 1e-6 ? 0 : ext[k][1]});
     addBend(s, r, folded);
     const std::string key = edgeKey(k);

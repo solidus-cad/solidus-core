@@ -17,7 +17,7 @@ test("assembly: copy, cut and paste of occurrences (same assembly, other tab)", 
 
   await page.getByRole("tab", { name: "Assemblage", exact: true }).click();
   for (let i = 0; i < 2; i++) {
-    await page.getByRole("button", { name: "Insérer" }).click();
+    await page.getByRole("button", { name: "Insérer", exact: true }).click();
     await page.locator(".insert-row", { hasText: "Pièce1" }).click();
   }
   await expect(status).toContainText("2 occurrence(s)");
@@ -45,7 +45,8 @@ test("assembly: copy, cut and paste of occurrences (same assembly, other tab)", 
   await row("Pièce1 <1>").click({ button: "right" });
   await page.getByRole("button", { name: "Copier", exact: true }).click();
   await page.getByRole("tab", { name: "Documents", exact: true }).click();
-  await page.getByRole("button", { name: "+ Assemblage" }).click();
+  await page.getByRole("button", { name: "Nouveau document" }).click();
+  await page.getByRole("button", { name: "Nouvel assemblage" }).click();
   await expect(page.locator(".asm-name")).toHaveValue("Assemblage2");
   await page.locator(".tree").click({ position: { x: 5, y: 5 } });
   await page.keyboard.press("Control+v");
@@ -58,7 +59,7 @@ test("assembly: copy, cut and paste of occurrences (same assembly, other tab)", 
   await expect(status).toContainText("2 occurrence(s)");
 
   // A subassembly is not pasted into an assembly it already contains.
-  await page.getByRole("button", { name: "Insérer" }).click();
+  await page.getByRole("button", { name: "Insérer", exact: true }).click();
   await page.locator(".insert-row", { hasText: "Assemblage1" }).click();
   await expect(status).toContainText("3 occurrence(s)");
   await row("Assemblage1 <1>").click();

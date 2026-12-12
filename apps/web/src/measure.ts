@@ -6,6 +6,7 @@ import { combineInertia, rotateTensor, tensorOf, type M3 } from "./inertia.ts";
 import { circlePoints, type CirclePick, type DirectionPick, type SnapPoint, type Viewer } from "@solidus-cad/viewer";
 import { applyMaterial, editingSketch, setMaterial, state } from "./store.ts";
 import { activeKind, asmLeaves, occurrenceLabel, partDoc, redrawAssembly, setColorOverride, updatePartDoc, ws } from "./workspace.ts";
+import { addPmi, pmiFromAngle, pmiFromCircle, pmiFromDistance, pmiHover, pmiNotes, pmiShown, pmiView } from "./pmi.ts";
 
 /**
  * Tools workbench (formerly Measure), on the active part or assembly:
@@ -15,11 +16,18 @@ import { activeKind, asmLeaves, occurrenceLabel, partDoc, redrawAssembly, setCol
  * - diameter and radius of a circular edge (circle or arc) or of a cylindrical face;
  * - angle between two straight edges, two planar faces, or an edge and a face (cylinder axes count as edges);
  * - volume, mass and centre of gravity of the part, of the selected occurrences, or of the whole assembly.
+ * - PMI: 3D dimensions created like the measurements and kept in the document (pmi.ts).
  * Parts without a material are flagged (list and 3D view): their mass is not counted.
- * Display state, not saved.
+ * Display state, not saved (except the PMI annotations).
  */
 
-export type MeasureTool = "distance" | "angle" | "circle" | "mass" | "liaisons" | (string & {});
+export type MeasureTool = "distance" | "angle" | "circle" | "mass" | "liaisons" | "pmi" | (string & {});
+
+/** Kind of PMI annotation created by the "pmi" tool: it picks like the matching measurement. */
+export type PmiMode = "distance" | "circle" | "angle";
+export const [pmiMode, setPmiMode] = createSignal<PmiMode>("distance");
+/** Measurement whose picking is active: the PMI tool picks like its current kind. */
+export const pickingTool = (): MeasureTool => (measure.tool === "pmi" ? pmiMode() : measure.tool);
 
 /**
  * Tool of the Tools workbench provided by a module (pipe / cable routing…): it takes over the picking in the view
@@ -113,7 +121,8 @@ export function clearPoints(): void {
 
 /** True if a measurement of the current tool is displayed (Clear button, Escape key). */
 export function hasMeasure(): boolean {
-  return (measure.tool === "distance" && measure.points.length > 0) || (measure.tool === "circle" && !!measure.circle) || (measure.tool === "angle" && measure.lines.length > 0) || !!currentModuleTool()?.hasMeasure?.();
+  const tool = pickingTool();
+  return (tool === "distance" && measure.points.length > 0) || (tool === "circle" && !!measure.circle) || (tool === "angle" && measure.lines.length > 0) || !!currentModuleTool()?.hasMeasure?.();
 }
 
 /** End of the displayed radius (point on the circle). */
@@ -326,20 +335,20 @@ export function bindMeasure(v: Viewer): void {
   // Picking the points.
   createEffect(() => {
     const taken = modulePoint();
-    const picking = measure.on && measure.tool === "distance" && activeKind() !== "drawing" && !moduleCircle();
+    const picking = measure.on && pickingTool() === "distance" && activeKind() !== "drawing" && !moduleCircle();
     const mod = measure.on ? currentModuleTool() : undefined;
     v.setPointPicking(taken ?? (picking ? addPoint : (mod?.pointPicking?.() ?? null)));
   });
 
   // Picking the edges and faces (angle).
   createEffect(() => {
-    const picking = measure.on && measure.tool === "angle" && activeKind() !== "drawing" && !moduleCircle() && !modulePoint();
+    const picking = measure.on && pickingTool() === "angle" && activeKind() !== "drawing" && !moduleCircle() && !modulePoint();
     v.setDirectionPicking(picking ? addLine : null);
   });
 
   // Picking the circles.
   createEffect(() => {
-    const picking = measure.on && measure.tool === "circle" && activeKind() !== "drawing";
+    const picking = measure.on && pickingTool() === "circle" && activeKind() !== "drawing";
     const mod = measure.on ? currentModuleTool() : undefined;
     const taken = moduleCircle();
     v.setCirclePicking(taken ?? (modulePoint() ? null : picking ? (c) => setMeasure("circle", c) : (mod?.circlePicking?.() ?? null)));
@@ -353,12 +362,12 @@ export function bindMeasure(v: Viewer): void {
       v.setMeasureGraphics(g?.points ?? [], g?.segments ?? [], g?.polylines ?? []);
       return;
     }
-    const c = measure.on && measure.tool === "circle" ? measure.circle : null;
+    const c = measure.on && pickingTool() === "circle" ? measure.circle : null;
     if (c) {
       v.setMeasureGraphics([[...c.center]], [[[...c.center], radiusEnd(c)]], [circlePoints(c.center, c.normal, c.radius)]);
       return;
     }
-    if (measure.on && measure.tool === "angle") {
+    if (measure.on && pickingTool() === "angle") {
       const ls = measure.lines;
       const segs = ls.flatMap((d) => (d.ends ? [[[...d.ends[0]], [...d.ends[1]]] as [V3, V3]] : []));
       const fills = ls.flatMap((d) => (d.triangles ? [d.triangles] : []));
@@ -366,11 +375,42 @@ export function bindMeasure(v: Viewer): void {
       v.setMeasureGraphics(r?.vertex ? [[...r.vertex.at]] : [], segs, r?.vertex ? [anglePolyline(r.vertex)] : [], [], fills);
       return;
     }
-    const pts = measure.on && measure.tool === "distance" ? measure.points.map((p) => [...p.point] as V3) : [];
+    const pts = measure.on && pickingTool() === "distance" ? measure.points.map((p) => [...p.point] as V3) : [];
     // A single non-zero delta: the axis branch would coincide with the diagonal, no need to duplicate it.
-    const legs = axisLegs();
+    const legs = measure.tool === "pmi" ? [] : axisLegs();
     const colored = legs.length > 1 ? legs.map((l) => ({ a: l.a, b: l.b, color: AXIS_COLORS[l.axis] })) : [];
     v.setMeasureGraphics(pts, pts.length === 2 ? [[pts[0]!, pts[1]!]] : [], [], colored);
+  });
+
+  // PMI tool: a measurement completed becomes an annotation, and the picking starts again.
+  createEffect(() => {
+    if (!measure.on || measure.tool !== "pmi") return;
+    const mode = pmiMode();
+    const [a, b] = measure.points;
+    const c = measure.circle;
+    const [la, lb] = measure.lines;
+    untrack(() => {
+      if (mode === "distance" && a && b) addPmi(pmiFromDistance(v, a, b));
+      else if (mode === "circle" && c) addPmi(pmiFromCircle(v, c));
+      else if (mode === "angle" && la && lb) addPmi(pmiFromAngle(v, la, lb));
+      else return;
+      setMeasure({ points: [], circle: null, lines: [] });
+    });
+  });
+  // Kind changed: the picking in progress is dropped.
+  createEffect(on(pmiMode, () => setMeasure({ points: [], circle: null, lines: [] }), { defer: true }));
+
+  // PMI annotations of the document, shown whatever the tool (lines; the labels are HTML, see PmiLabels).
+  createEffect(() => {
+    const shown = pmiShown() && activeKind() !== "drawing";
+    void state.mass; // the part was recomputed: its faces may have moved
+    const views = shown ? pmiNotes().map((n) => pmiView(v, n)).filter((x) => !!x) : [];
+    const hover = pmiHover();
+    v.setPmiGraphics(
+      views.filter((x) => !x.lost).flatMap((x) => x.segments),
+      views.flatMap((x) => x.polylines),
+      views.filter((x) => x.lost || x.id === hover).flatMap((x) => x.segments),
+    );
   });
 
   // Centre of gravity and volume centre (the second only if it adds information).

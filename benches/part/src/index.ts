@@ -52,6 +52,19 @@ const operation: ParamSpec = {
 
 /** "Up to face" limit of the extrusions: the depth and the direction come from the picked face. */
 const notUpToFace = { key: "mode", is: ["blind", "symmetric", "throughAll"] };
+/** "Up to vertex" limit: the length and the direction come from the vertex, read again at each recomputation. */
+const upToVertexGroup: RefGroup = {
+  key: "upToVertex",
+  kind: "vertex",
+  label: { fr: "Sommet d'arrivée", en: "End vertex" },
+  hint: {
+    fr: "Cliquez le sommet où l'extrusion s'arrête (en surbrillance au survol) : la longueur le suit quand le modèle change.",
+    en: "Click the vertex where the extrusion stops (highlighted on hover): the length follows it when the model changes.",
+  },
+  min: 1,
+  max: 1,
+  when: { key: "mode", is: ["upToVertex"] },
+};
 const upToFaceGroup: RefGroup = {
   key: "upTo",
   kind: "face",
@@ -100,12 +113,13 @@ const sketchFeatures: FeatureDefinition[] = [
           { value: "symmetric", label: { fr: "Symétrique", en: "Mid-plane" } },
           { value: "throughAll", label: { fr: "À travers tout", en: "Through all" } },
           { value: "upToFace", label: { fr: "Jusqu'à une face", en: "Up to face" } },
+          { value: "upToVertex", label: { fr: "Jusqu'à un sommet", en: "Up to vertex" } },
         ],
       },
       { key: "depth", label: { fr: "Longueur", en: "Depth" }, kind: "length", default: "20", when: notUpToFace },
       { ...reverse, when: notUpToFace },
     ],
-    refGroups: [upToFaceGroup],
+    refGroups: [upToFaceGroup, upToVertexGroup],
   },
   {
     type: "twistExtrude",
@@ -146,6 +160,7 @@ const sketchFeatures: FeatureDefinition[] = [
           { value: "symmetric", label: { fr: "Symétrique", en: "Mid-plane" } },
           { value: "throughAll", label: { fr: "À travers tout", en: "Through all" } },
           { value: "upToFace", label: { fr: "Jusqu'à une face", en: "Up to face" } },
+          { value: "upToVertex", label: { fr: "Jusqu'à un sommet", en: "Up to vertex" } },
         ],
       },
       { key: "depth", label: { fr: "Longueur", en: "Depth" }, kind: "length", default: "20", when: notUpToFace },
@@ -163,7 +178,7 @@ const sketchFeatures: FeatureDefinition[] = [
         ],
       },
     ],
-    refGroups: [upToFaceGroup],
+    refGroups: [upToFaceGroup, upToVertexGroup],
   },
   {
     type: "revolve",

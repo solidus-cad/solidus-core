@@ -4,6 +4,8 @@ import { FamilyPanel } from "./FamilyPanel.tsx";
 import { MATERIAL_FIELDS, openMaterialEditor } from "./MaterialDialog.tsx";
 import { allMaterials, customMaterials, isCustomMaterial } from "../materials.ts";
 import { t, tx, type TKey } from "../i18n.ts";
+import { cycleMassUnit, massUnit, massValue } from "../units.ts";
+import { UnitButton } from "./UnitButton.tsx";
 import {
   addParameter,
   definitionOf,
@@ -139,7 +141,11 @@ function MaterialSection() {
               )}
             </For>
             <dt>{t("status.mass")}</dt>
-            <dd>{mass() === null ? "—" : `${n(mass()!)} kg`}</dd>
+            <dd>
+              <Show when={mass() !== null} fallback="—">
+                {n(massValue(mass()!))} <UnitButton unit={massUnit()} onClick={cycleMassUnit} />
+              </Show>
+            </dd>
           </dl>
         )}
       </Show>

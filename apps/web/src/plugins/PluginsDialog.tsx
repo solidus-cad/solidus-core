@@ -1,14 +1,11 @@
 import { createEffect, createSignal, For, on, Show } from "solid-js";
 import { lang, t, tx, uiLang } from "../i18n.ts";
-import { setMessage } from "../store.ts";
-import { Dynamic } from "solid-js/web";
-import { contributions } from "../host.ts";
 import { activePlugins, deactivatePlugin, loadDevPackage } from "./manager.ts";
-import { firstRunPending, hiddenNote, moduleEnabled, moduleShipped, MODULES, setModuleEnabled } from "./modules.ts";
+import { hiddenNote, moduleEnabled, moduleShipped, MODULES, setModuleEnabled } from "./modules.ts";
 import { tabRegistry } from "./tabs.ts";
 import { InterestButton } from "../soon/SoonBubble.tsx";
 import { interestAvailable } from "../soon/interest.ts";
-import { applyFirstRun, catalogSource, installedPlugins, installPlugin, pluginCatalog, refreshCatalog, setPluginEnabled, uninstallPlugin, type PluginSummary } from "./settings.ts";
+import { catalogSource, installedPlugins, installPlugin, pluginCatalog, refreshCatalog, setPluginEnabled, uninstallPlugin, type PluginSummary } from "./settings.ts";
 
 /** Plugin manager (File > Plugins): built-in modules, online catalog, active plugins, development loading. */
 
@@ -241,82 +238,6 @@ export function PluginsDialog() {
             </button>
             <button class="btn primary" onClick={() => setOpen(false)}>
               {t("plg.close")}
-            </button>
-          </div>
-        </div>
-      </div>
-    </Show>
-  );
-}
-
-/**
- * First-startup wizard: choice of the modules and of the recommended catalog plugins.
- * Not displayed under automation (end-to-end tests) unless explicitly requested (`cad.plugins.prompt`).
- */
-export function FirstRunDialog() {
-  const automated = (() => {
-    try {
-      return navigator.webdriver && localStorage.getItem("cad.plugins.prompt") !== "1";
-    } catch {
-      return navigator.webdriver;
-    }
-  })();
-  const [modules, setModules] = createSignal<Record<string, boolean>>({});
-  const [picked, setPicked] = createSignal<Record<string, boolean>>({});
-  const [busy, setBusy] = createSignal(false);
-  const cat = useCatalog();
-
-  createEffect(on(() => firstRunPending() && !automated, (show) => show && void cat.load().then(() => setPicked(Object.fromEntries(pluginCatalog().filter((p) => p.recommended).map((p) => [p.id, true]))))));
-
-  const submit = async () => {
-    setBusy(true);
-    const failed = await applyFirstRun({ modules: modules(), plugins: Object.keys(picked()).filter((id) => picked()[id]) });
-    setBusy(false);
-    if (failed.length) setMessage(failed.join(" ; "));
-  };
-
-  return (
-    <Show when={firstRunPending() && !automated}>
-      <div class="dialog-backdrop">
-        <div class="dialog plugins-dialog" role="dialog" aria-modal="true" aria-label={t("plg.firstTitle")}>
-          <h2>{t("plg.firstTitle")}</h2>
-          <For each={contributions("firstRunBanners")}>{(b) => <Dynamic component={b.component} />}</For>
-          <p>{t("plg.firstIntro")}</p>
-          <h3>{t("plg.modules")}</h3>
-          <ModuleChoices value={(id) => modules()[id] !== false} onChange={(id, on) => setModules((m) => ({ ...m, [id]: on }))} />
-          <Show when={catalogSource()}>
-            <h3>{t("plg.catalog")}</h3>
-            <Show
-              when={signedIn()}
-              fallback={
-                <button class="btn" onClick={() => signIn(() => void cat.load())}>
-                  {t("plg.signIn")}
-                </button>
-              }
-            >
-              <Show when={pluginCatalog().length} fallback={<p>{cat.loading() ? "…" : t("plg.catalogEmpty")}</p>}>
-                <ul class="plugins-list">
-                  <For each={pluginCatalog()}>
-                    {(p) => (
-                      <li>
-                        <label>
-                          <input type="checkbox" checked={picked()[p.id] === true} onChange={(e) => setPicked((s) => ({ ...s, [p.id]: e.currentTarget.checked }))} />
-                          <strong>{localized(p.name)}</strong> <small>{p.version}</small>
-                          <p>{localized(p.description)}</p>
-                        </label>
-                      </li>
-                    )}
-                  </For>
-                </ul>
-              </Show>
-              <Show when={cat.error()}>
-                <p class="field-error">{cat.error()}</p>
-              </Show>
-            </Show>
-          </Show>
-          <div class="dialog-actions">
-            <button class="btn primary" disabled={busy()} onClick={() => void submit()}>
-              {busy() ? t("plg.busy") : t("plg.firstOk")}
             </button>
           </div>
         </div>

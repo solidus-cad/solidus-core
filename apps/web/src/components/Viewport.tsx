@@ -1,3 +1,4 @@
+import { bindExtrudeTrack } from "../extrudeTrack.ts";
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { DATUM_METHODS, evaluate, sketch3DSegments, sketchFrame } from "@solidus-cad/sdk";
 import { sketch3DOf, sketchSegments } from "../sketch/segments.ts";
@@ -5,6 +6,7 @@ import { Viewer, type SketchRegion } from "@solidus-cad/viewer";
 import { analyzeProfiles } from "@solidus-cad/sketch";
 import { t } from "../i18n.ts";
 import { theme } from "../theme.ts";
+import { fluidMotion } from "../fluid.ts";
 import { unwrap } from "solid-js/store";
 import { activeDatums, attachViewer, treeHover, consumedSketches, continueSketchFor, editFeature, editingFeature, editingSketch, faceColorOf, featureAtFace, parameterScope, pickDatumRef, refTarget, selectPlane, setFaceColor, setFeatureColor, setState, showFeatureDims, state, toggleRef } from "../store.ts";
 import { COLOR_SWATCHES, pickColor } from "./colorPick.ts";
@@ -20,13 +22,13 @@ import { SketchEditor } from "../sketch/SketchEditor.tsx";
 import { Sketch3DEditor } from "../sketch3d/Sketch3DEditor.tsx";
 import { SectionPanel } from "./SectionPanel.tsx";
 import { ViewSelector } from "./ViewSelector.tsx";
-import { activeSection, sectionSettings, toggleSection } from "../section.ts";
+import { activeSection, openSectionPanel, sectionSettings, toggleSection } from "../section.ts";
 import { activeKind, canPasteComponents, pasteFromClipboard, inPlaceGhosts, leafMatrix, pickDatumForMate, pickBasePlaneForMate, mateAcceptsRef, moveComponent, pickComponent, pickMateEntity, returnToSelection, selectableOf, setViewHover, ws } from "../workspace.ts";
 import { componentMenuItems } from "../assembly/componentMenu.ts";
 import { Dynamic } from "solid-js/web";
 import { contributions, moduleHidesBody } from "../host.ts";
 import { bindMeasure } from "../measure.ts";
-import { CentreLabels, MeasureLabel, MeasurePanel } from "./MeasurePanel.tsx";
+import { CentreLabels, MeasureLabel, MeasurePanel, PmiLabels } from "./MeasurePanel.tsx";
 import { gesturesEnabled } from "../gestures/gestures.ts";
 import { CommentPins, CommentPinsToggle } from "./CommentPins.tsx";
 import { anchorAt, openComments, setPendingAnchor } from "../comments3d.ts";
@@ -87,9 +89,11 @@ export function Viewport() {
     attachViewer(v);
     setViewer(v);
     bindMeasure(v);
+    bindExtrudeTrack(v);
     for (const b of contributions("viewerBinders")) b.bind(v);
     // Gesture menu active: right drag is left to it (panning stays on left drag).
     createEffect(() => v.setRightDragPan(!gesturesEnabled()));
+    createEffect(() => v.setFluidMotion(fluidMotion()));
     createEffect(() =>
       v.setViewCubeLabels({
         front: t("cube.front"),
@@ -196,7 +200,8 @@ export function Viewport() {
     createEffect(() => {
       const f = editingFeature();
       const target = f ? refTarget(f) : null;
-      if (f && target) {
+      // Vertices (« up to a vertex »): picked by the pointer tracking of the extrusion (extrudeTrack.ts).
+      if (f && target && target.kind !== "vertex") {
         v.setRefPicking(target.kind, toggleRef, target.filter);
         // Marked elements: those of the active group.
         v.setMarkedRefs(JSON.parse(JSON.stringify(unwrap(f.refs ?? []).filter((r) => r.group === target.group))));
@@ -298,6 +303,15 @@ export function Viewport() {
             </svg>
             {t("sec.title")}
           </button>
+          <Show when={activeSection()?.panelClosed}>
+            <button class="section-settings" title={t("sec.settings")} aria-label={t("sec.settings")} onClick={openSectionPanel}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+                <path d="M4 7h10M18 7h2M4 17h2M10 17h10" />
+                <circle cx="16" cy="7" r="2" />
+                <circle cx="8" cy="17" r="2" />
+              </svg>
+            </button>
+          </Show>
           <ViewSelector viewer={viewer()!} />
           <Show when={activeKind() === "part" || activeKind() === "assembly"}>
             <CommentPinsToggle />
@@ -308,6 +322,7 @@ export function Viewport() {
         <MeasurePanel />
         <MeasureLabel viewer={viewer()!} />
         <CentreLabels viewer={viewer()!} />
+        <PmiLabels viewer={viewer()!} />
         <Show when={activeKind() === "part" || activeKind() === "assembly"}>
           <CommentPins viewer={viewer()!} />
         </Show>

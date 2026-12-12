@@ -289,5 +289,8 @@
  "The sheet is flattened: place the closed corner before Flatten": "Das Blech ist abgewickelt: platzieren Sie die geschlossene Ecke vor der Abwicklung",
  "Two consecutive segments are aligned: merge them": "Zwei aufeinanderfolgende Segmente sind fluchtend: fassen Sie sie zusammen",
  "Empty sketch": "Leere Skizze",
- "The profile self-intersects": "Das Profil schneidet sich selbst"
+ "The profile self-intersects": "Das Profil schneidet sich selbst",
+ "Up to vertex": "Bis Eckpunkt",
+ "End vertex": "End-Eckpunkt",
+ "Click the vertex where the extrusion stops (highlighted on hover): the length follows it when the model changes.": "Klicken Sie auf den Eckpunkt, an dem die Extrusion endet (beim Überfahren hervorgehoben): Die Länge folgt ihm, wenn sich das Modell ändert."
 }

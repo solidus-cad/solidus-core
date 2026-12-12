@@ -1,5 +1,5 @@
 import { unwrap } from "solid-js/store";
-import { createAssemblyDocument, createImportedBodiesPart, createImportedPart, newId, type AssemblyComponent, type PartDocument } from "@solidus-cad/sdk";
+import { createAssemblyDocument, createImportedBodiesPart, createImportedPart, newId, type AssemblyComponent, type AssemblyDocument, type PartDocument } from "@solidus-cad/sdk";
 import { exportPlaced, exportShape, setMessage, state, type FileExportFormat } from "./store.ts";
 import { isFreecadFile, readFreecad } from "./exchange/freecad.ts";
 import { isSolidcraftFile, readSolidcraft } from "./exchange/solidcraft.ts";
@@ -20,7 +20,9 @@ import {
 import { assemblyStructure, fileOfPath, matchComponents } from "./exchange/assembly.ts";
 import { recordConversion, type ConversionStep } from "./components/ConversionDialog.tsx";
 import { isDesktop } from "./desktop.ts";
-import { activate, activeKind, addPartDocument, asmLeaves, insertPart, openAssemblyBundle, partDoc, openPartDocument, ws } from "./workspace.ts";
+import { activate, activeKind, addPartDocument, asmLeaves, canDropInto, dropInto, insertAssembly, insertPart, openAssemblyBundle, partDoc, partMeshReady, openPartDocument, ws } from "./workspace.ts";
+import { leafCount, partStep, stepPartColors, stepStructure, type StepColors, type StepStructure } from "./exchange/stepAssembly.ts";
+import { nextFrame, setImportProgress, watchImportProgress } from "./components/ImportProgress.tsx";
 import { ASSEMBLY_FILTER, importNative, isFileDoc, isNativeFile, nameOf, nativeFilters, openFile, PART_FILTER, saveDoc } from "./docfiles/documents.ts";
 import { docFs } from "./docfiles/fs.ts";
 import { buildPack, openPack } from "./docfiles/pack.ts";
@@ -71,10 +73,64 @@ export function saveActiveAs(): Promise<boolean> {
   return isFileDoc(ws.activeId) ? saveDoc(ws.activeId, { as: true }) : saveActive();
 }
 
-/** Opens a part, an assembly, a drawing or a module document (and the documents it references). */
+const STEP_FILTER = { name: "STEP", exts: ["step", "stp"] };
+const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+
+/**
+ * Opens a part, an assembly, a drawing or a module document (and the documents it references), or a STEP file
+ * directly (one part, or an assembly when the file holds one), without going through File › Import.
+ */
 export async function openDocument(): Promise<void> {
-  const path = await docFs.pickOpen(nativeFilters());
-  if (path) await openFile(path);
+  const own = nativeFilters();
+  const path = await docFs.pickOpen([{ name: own[0]!.name, exts: [...own[0]!.exts, ...STEP_FILTER.exts] }, ...own.slice(1), STEP_FILTER]);
+  if (!path) return;
+  if (isStep(path)) await stepFromDisk(path, null);
+  else await openFile(path);
+}
+
+/**
+ * Assembly toolbar and Documents panel: a part or an assembly (.vpart, .vasm, opened with its file) or a STEP
+ * file picked on disk is inserted into the active assembly.
+ */
+export async function insertFromFile(): Promise<void> {
+  const asmId = activeKind() === "assembly" && ws.asm && !readOnly() ? ws.activeId : null;
+  if (!asmId) return;
+  const path = await docFs.pickOpen([{ name: "Solidus, STEP", exts: [...PART_FILTER.exts, ...ASSEMBLY_FILTER.exts, ...STEP_FILTER.exts] }, PART_FILTER, ASSEMBLY_FILTER, STEP_FILTER]);
+  if (!path) return;
+  if (isStep(path)) return stepFromDisk(path, asmId);
+  const id = await openFile(path, { activate: false });
+  if (!id || !ws.entries.some((e) => e.id === asmId)) return;
+  if (ws.activeId !== asmId) activate(asmId);
+  if (canDropInto(id, asmId)) dropInto(id, asmId);
+  else setMessage(t("ws.cannotInsert").replace("{name}", nameOf(id)));
+}
+
+/** STEP file of the disk: opened, or inserted into the assembly `intoAsm`. */
+async function stepFromDisk(path: string, intoAsm: string | null): Promise<void> {
+  try {
+    await importStep(fileName(path), await docFs.read(path), intoAsm);
+  } catch {
+    setMessage(t("status.openError"));
+  }
+}
+
+/**
+ * A STEP file: an assembly when it holds one (one part per product), otherwise one part with the colors of the
+ * file; opened in its own tab, and also inserted into the assembly `intoAsm` when given.
+ */
+async function importStep(name: string, data: Uint8Array, intoAsm: string | null): Promise<void> {
+  if (await importStepAssembly(name, data, intoAsm)) return;
+  const doc = createImportedPart(name, data);
+  try {
+    paintStepPart(doc, stepPartColors(new TextDecoder("latin1").decode(data)));
+  } catch (e) {
+    console.warn(`STEP ${name}: colors not read`, e);
+  }
+  if (intoAsm && ws.entries.some((e) => e.id === intoAsm)) {
+    const id = addPartDocument(doc);
+    if (ws.activeId !== intoAsm) activate(intoAsm);
+    insertPart(id);
+  } else openPartDocument(doc);
 }
 
 /** File name extension and type of each export format. */
@@ -296,13 +352,7 @@ export async function importFiles(files: File[]): Promise<void> {
     try {
       const data = new Uint8Array(await file.arrayBuffer());
       if (isStep(file.name)) {
-        if (!choice) continue;
-        const doc = createImportedPart(file.name, data);
-        if (choice === "insert" && asmId && ws.entries.some((e) => e.id === asmId)) {
-          const id = addPartDocument(doc);
-          if (ws.activeId !== asmId) activate(asmId);
-          insertPart(id);
-        } else openPartDocument(doc);
+        if (choice) await importStep(file.name, data, choice === "insert" ? asmId : null);
         continue;
       }
       await importOther(file.name, data, isConvAsm(file) ? { files: companions, used } : undefined);
@@ -310,6 +360,117 @@ export async function importFiles(files: File[]): Promise<void> {
       setMessage(t("status.openError"));
     }
   }
+}
+
+/**
+ * Colors of the STEP on the imported part: part color, and colored faces named as the kernel names the faces of
+ * an import (`<feature>/face(k)`, core/NAMING.md). The point of the reference is out of reach: a face is found by
+ * its name only, never by position.
+ */
+function paintStepPart(doc: PartDocument, colors: StepColors | null): void {
+  const feature = doc.features[0]?.id;
+  if (!colors || !feature) return;
+  if (colors.color) doc.appearance = { ...doc.appearance, color: colors.color };
+  if (colors.faces.length) {
+    doc.appearance.faces = colors.faces.map(({ rank, color }) => ({ ref: { name: `${feature}/face(${rank})`, kind: "face" as const, p: [1e30, 1e30, 1e30] as [number, number, number], size: 0 }, color }));
+  }
+}
+
+/**
+ * A STEP file holding an assembly: one part per product (its own STEP, cut out of the file), subassemblies kept,
+ * occurrences placed as in the file. False when the file holds no assembly (imported as one part, as before).
+ * A progress bar follows the reading, the splitting and then the computation of the parts by the kernel.
+ * `intoAsm`: the new assembly is also inserted into that open assembly.
+ */
+async function importStepAssembly(name: string, data: Uint8Array, intoAsm: string | null): Promise<boolean> {
+  const base = name.replace(/\.(step|stp)$/i, "");
+  setImportProgress({ file: name, step: "stepAsm.reading", done: 0, total: 0 });
+  await nextFrame();
+  let s: StepStructure | null = null;
+  try {
+    // Byte for byte: the parts are written back the same way (stepAssembly.ts).
+    s = stepStructure(new TextDecoder("latin1").decode(data));
+  } catch (e) {
+    console.warn(`STEP ${name}: structure not read, imported as one part`, e);
+  }
+  if (!s) {
+    setImportProgress(null);
+    return false;
+  }
+  // Products reached from the top ones: parts (own geometry) and assemblies (occurrences).
+  const reached: number[] = [];
+  const seen = new Set<number>();
+  const visit = (pd: number, depth: number) => {
+    if (seen.has(pd) || depth > 32) return;
+    seen.add(pd);
+    for (const c of s.products.get(pd)!.children) visit(c.pd, depth + 1);
+    reached.push(pd); // children first
+  };
+  for (const r of s.roots) visit(r, 0);
+  const withShape = reached.filter((pd) => s.products.get(pd)!.shapes.length);
+  const parts = new Map<number, PartDocument>();
+  for (const [i, pd] of withShape.entries()) {
+    const p = s.products.get(pd)!;
+    const doc = createImportedBodiesPart(p.name, [{ name: `${p.name}.step`, format: "step", bytes: partStep(s, pd) }]);
+    paintStepPart(doc, p.colors ?? null);
+    parts.set(pd, doc);
+    if (i % 4 === 0) {
+      setImportProgress({ file: name, step: "stepAsm.splitting", done: i, total: withShape.length });
+      await nextFrame();
+    }
+  }
+  // Assemblies, children first: each product with occurrences, its own geometry as a first component.
+  const asms = new Map<number, AssemblyDocument>();
+  for (const pd of reached) {
+    const p = s.products.get(pd)!;
+    if (!p.children.length) continue;
+    const a = createAssemblyDocument(p.name);
+    const count = new Map<string, number>();
+    const label = (n: string) => {
+      const k = (count.get(n) ?? 0) + 1;
+      count.set(n, k);
+      return `${n} <${k}>`;
+    };
+    const own = parts.get(pd);
+    if (own) a.components.push({ id: newId(), name: label(p.name), partId: own.id!, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] });
+    for (const c of p.children) {
+      const child = s.products.get(c.pd)!;
+      const sub = asms.get(c.pd);
+      const part = parts.get(c.pd);
+      if (!sub && !part) continue;
+      const n = c.name || label(child.name);
+      a.components.push({ id: newId(), name: n, partId: sub ? "" : part!.id!, ...(sub ? { assemblyId: sub.id } : {}), matrix: [...c.matrix] });
+    }
+    if (a.components[0]) a.components[0].fixed = true;
+    asms.set(pd, a);
+  }
+  // Top assembly: the single top product, or one gathering several.
+  const tops = s.roots.filter((r) => asms.has(r) || parts.has(r));
+  let top: AssemblyDocument;
+  if (tops.length === 1 && asms.has(tops[0]!)) {
+    top = asms.get(tops[0]!)!;
+    asms.delete(tops[0]!);
+  } else {
+    top = createAssemblyDocument(base);
+    for (const r of tops) {
+      const sub = asms.get(r);
+      top.components.push({ id: newId(), name: s.products.get(r)!.name, partId: sub ? "" : parts.get(r)!.id!, ...(sub ? { assemblyId: sub.id } : {}), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] });
+    }
+    if (top.components[0]) top.components[0].fixed = true;
+  }
+  // The file name rather than the product name of the top (often "Assembly1" or the name of the exporter).
+  top.name = base;
+  const into = intoAsm && ws.entries.some((e) => e.id === intoAsm) ? intoAsm : null;
+  const id = openAssemblyBundle({ assembly: top, parts: [...parts.values()], assemblies: [...asms.values()] }, { activate: !into });
+  if (into) {
+    activate(into);
+    insertAssembly(id);
+  }
+  // The kernel computes the parts as the assembly shows them.
+  const ids = [...parts.values()].map((d) => d.id!);
+  watchImportProgress(name, "stepAsm.computing", ids.length, () => ids.filter(partMeshReady).length);
+  setMessage(t("stepAsm.done").replace("{n}", String(leafCount(s))).replace("{parts}", String(ids.length)));
+  return true;
 }
 
 /** Files given with an assembly read through the converter, and those it placed (filled by the import). */

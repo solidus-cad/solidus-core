@@ -211,5 +211,29 @@ test("Measure workbench: inertia and center of gravity of a part", async ({ page
   // At the origin: Huygens theorem, Ixx + m(30² + 20²).
   await panel.getByRole("button", { name: "À l'origine" }).click();
   await expect(cell("Ixx")).toHaveText("3 265,60".replace(" ", " "));
+    // Click on the units: kg·mm² → kg·cm² → kg·m², kg → g → mg.
+  const inertiaUnit = panel.locator(".meas-inertia .meas-unit");
+  await expect(inertiaUnit).toHaveText("kg·mm²");
+  await inertiaUnit.click();
+  await expect(inertiaUnit).toHaveText("kg·cm²");
+  await expect(cell("Ixx")).toHaveText("32,66");
+  await inertiaUnit.click();
+  await expect(inertiaUnit).toHaveText("kg·m²");
+  await expect(cell("Ixx")).toHaveText("0,003266");
+  const massUnit = panel.locator(".meas-grid .meas-unit");
+  await expect(massUnit).toHaveText("kg");
+  await massUnit.click();
+  await expect(massUnit).toHaveText("g");
+  await expect(panel.locator(".meas-table")).toContainText("1 884,00 g");
+  // Same mass unit in the status bar; a click there switches it everywhere.
+  const statusMass = page.locator(".statusbar .units", { hasText: /^m?g$|^kg$/ });
+  await expect(page.locator(".statusbar")).toContainText(/Masse 1\s884 g/);
+  await statusMass.click();
+  await expect(massUnit).toHaveText("mg");
+  await expect(statusMass).toHaveText("mg");
+  await massUnit.click();
+  await expect(massUnit).toHaveText("kg");
+  await inertiaUnit.click();
+  await expect(inertiaUnit).toHaveText("kg·mm²");
   expect(errors).toEqual([]);
 });

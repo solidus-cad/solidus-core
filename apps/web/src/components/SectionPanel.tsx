@@ -1,6 +1,6 @@
 import { For, Show } from "solid-js";
 import { t, type TKey } from "../i18n.ts";
-import { activeSection, closeSectionPanel, modelSize, sectionRange, setSectionPlane, toggleCut, updateSection, type SectionMode, type SectionPlane } from "../section.ts";
+import { activeSection, closeSectionPanel, modelSize, sectionOff, sectionRange, setSectionPlane, toggleCut, updateSection, type SectionMode, type SectionPlane } from "../section.ts";
 import { activeKind, ws } from "../workspace.ts";
 import { fromUnit, isInch, MM_PER_INCH, toUnit, withUnit } from "../units.ts";
 
@@ -121,6 +121,9 @@ export function SectionPanel() {
                 </For>
               </div>
             </Show>
+            <button class="btn section-off" onClick={sectionOff}>
+              {t("sec.off")}
+            </button>
           </div>
         );
       }}

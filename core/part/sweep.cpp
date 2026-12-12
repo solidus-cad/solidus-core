@@ -136,7 +136,7 @@ TopoDS_Face extendedFace(const TopoDS_Face& face, const gp_Pnt& toward, double h
 }
 
 /// Prism of a profile normal to the sketch plane, according to the chosen limit (length, symmetric, through all,
-/// up to a face).
+/// up to a face, up to a vertex).
 Body prismTool(const BuildContext& ctx, const SketchProfile& s, const TopoDS_Shape& profile, const PrismNamer& namer) {
   const std::string mode = ctx.str("mode");
   if (mode == "upToFace") {
@@ -186,10 +186,22 @@ Body prismTool(const BuildContext& ctx, const SketchProfile& s, const TopoDS_Sha
     tool.shape = kept.size() == 1 ? kept.front() : TopoDS_Shape(compoundOf(kept));
     return tool;
   }
-  const double sign = ctx.str("reverse") == "yes" ? -1 : 1;
+  double sign = ctx.str("reverse") == "yes" ? -1 : 1;
   // "Through all": long enough to cross the whole body, wherever the sketch plane is.
-  const double depth =
-      mode == "throughAll" ? (std::max(bodyReach(ctx.prev(), s.frame.Location()), 1.0) + 1) * 2 : ctx.positive("depth");
+  double depth = mode == "throughAll"   ? (std::max(bodyReach(ctx.prev(), s.frame.Location()), 1.0) + 1) * 2
+                 : mode == "upToVertex" ? 0
+                                        : ctx.positive("depth");
+  if (mode == "upToVertex") {
+    // Vertex designated in the group "upToVertex" (any body): length and direction up to its plane parallel to the
+    // sketch, read again at each recomputation (the extrusion follows the vertex when the model changes).
+    const std::vector<GroupRef> picked = resolveGroup(ctx, TopAbs_VERTEX, "upToVertex");
+    if (picked.empty()) throw FeatureError("Choisissez le sommet d'arrivée");
+    const gp_Pnt p = BRep_Tool::Pnt(TopoDS::Vertex(picked.front().shape));
+    const double t = gp_Vec(s.frame.Location(), p).Dot(gp_Vec(s.frame.Direction()));
+    if (std::abs(t) < Precision::Confusion()) throw FeatureError("Le sommet d'arrivée est dans le plan de l'esquisse");
+    sign = t > 0 ? 1 : -1;
+    depth = std::abs(t);
+  }
   const bool both = mode == "symmetric" || (mode == "throughAll" && ctx.str("op") == "cut");
   const gp_Dir n = s.frame.Direction();
 

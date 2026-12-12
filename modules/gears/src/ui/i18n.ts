@@ -1,6 +1,6 @@
 import { defineTexts } from "@app/i18n.ts";
 
-/** Texts of the Gears tab (module-specific dictionary, same mechanism as the core `i18n.ts`). */
+/** Texts of the gear tools (module-specific dictionary, same mechanism as the core `i18n.ts`). */
 const dict = {
   "bench": { fr: "Engrenages", en: "Gears" },
   "g.gears": { fr: "Dentures", en: "Gearing" },

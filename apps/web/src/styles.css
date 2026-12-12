@@ -1985,6 +1985,83 @@ kbd {
   z-index: 50;
 }
 
+.import-progress {
+  position: fixed;
+  left: 50%;
+  bottom: 44px;
+  transform: translateX(-50%);
+  width: min(460px, calc(100% - 32px));
+  padding: 8px 12px 10px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.18);
+  z-index: 40;
+  font-size: 12px;
+}
+
+.import-progress-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.import-progress-file {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 45%;
+}
+
+.import-progress-count {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.import-progress-close {
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.import-progress-close {
+  margin-left: auto;
+}
+
+.import-progress-count + .import-progress-close {
+  margin-left: 0;
+}
+
+.import-progress-track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--panel-2);
+  overflow: hidden;
+}
+
+.import-progress-bar {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 3px;
+  transition: width 0.2s;
+}
+
+.import-progress-bar.indeterminate {
+  animation: import-progress-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes import-progress-slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(340%); }
+}
+
 .step-import-notes {
   margin: 0 0 14px;
   padding-left: 18px;
@@ -2456,6 +2533,11 @@ kbd {
   padding: 2px 6px 2px 4px;
   white-space: nowrap;
   font-size: 12px;
+}
+
+/* Stacked tools of a module (Tools tab, e.g. gears): only three, room for their whole label. */
+.ribbon-buttons.stacked.wide .ribbon-btn {
+  max-width: 168px;
 }
 
 .ribbon-buttons.stacked .ribbon-btn .icon {
@@ -2933,6 +3015,83 @@ kbd {
 
 .doc-kind {
   color: var(--accent);
+}
+
+/* Documents panel: insertion into the open assembly first, then the documents grouped by kind. */
+.docs-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.docs-insert {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  white-space: nowrap;
+}
+
+.docs-pane .doc-entry {
+  align-items: center;
+}
+
+.docs-insert-ico {
+  display: inline-flex;
+}
+
+.docs-hint {
+  margin: 0;
+  padding: 6px 8px;
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  color: var(--muted, inherit);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.docs-group-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 2px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  opacity: 0.75;
+}
+
+.docs-count {
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--border);
+  font-size: 10px;
+}
+
+.doc-grip {
+  cursor: grab;
+  opacity: 0.45;
+}
+
+.doc-current {
+  flex: none;
+  margin-left: auto;
+  font-size: 10px;
+  opacity: 0.7;
+}
+
+/* While a document is dragged: the documents that accept it. */
+.doc-list.dragging li.drop-ok {
+  outline: 1px dashed var(--accent);
+  outline-offset: -1px;
+}
+
+.insert-browse {
+  margin: 6px 8px 0;
+  width: calc(100% - 16px);
 }
 
 .doc-rename {
@@ -3586,6 +3745,10 @@ kbd {
   font-size: 11px;
   line-height: 1.35;
 }
+.section-panel .section-off {
+  width: 100%;
+  margin-top: 8px;
+}
 .section-list {
   display: flex;
   flex-direction: column;
@@ -4183,6 +4346,70 @@ kbd {
   font: inherit;
   font-size: 11px;
 }
+/* PMI annotations: value (and tolerance) of a 3D dimension kept on the model. */
+.pmi-label {
+  position: absolute;
+  z-index: 4;
+  transform: translate(-50%, -120%);
+  padding: 1px 5px;
+  border: 1px solid #1c4f9c;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+  color: #1c4f9c;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+:root[data-theme="dark"] .pmi-label {
+  border-color: #74a7ff;
+  color: #9cc0ff;
+}
+.pmi-label.lost,
+.pmi-label.hover {
+  border-color: #e8590c;
+  color: #e8590c;
+}
+.pmi-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.pmi-list li {
+  display: grid;
+  grid-template-columns: 20px 1fr 76px 22px;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.pmi-list li.hover {
+  border-color: #e8590c;
+}
+.pmi-list li.lost .pmi-value {
+  color: #e8590c;
+}
+.pmi-num {
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+}
+.pmi-value {
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pmi-tol {
+  width: 100%;
+  min-width: 0;
+  font-size: 12px;
+}
 .measure-label {
   position: absolute;
   z-index: 5;
@@ -4398,6 +4625,21 @@ kbd {
   align-items: center;
   margin-top: 4px;
   font-weight: 600;
+}
+.meas-unit {
+  padding: 0 5px;
+  border: 1px dashed var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.meas-unit:hover {
+  border-style: solid;
+  border-color: var(--accent);
+  color: var(--accent);
 }
 .meas-inertia {
   display: flex;
@@ -6322,7 +6564,7 @@ kbd {
 }
 .conversion-status.failed,
 .conversion-step h3 .failed {
-  color: var(--danger, #c0392b);
+  color: var(--danger);
 }
 .conversion-status.partial,
 .conversion-status.lossy {
@@ -6376,4 +6618,379 @@ kbd {
 .conversion-missing {
   margin: 4px 0;
   padding-left: 18px;
+}
+
+/* Batch export (File › Export › Batch export) */
+.batch-dialog {
+  width: min(460px, 92vw);
+}
+.batch-section {
+  margin: 10px 0;
+}
+.batch-head {
+  font-weight: 600;
+}
+.batch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 160px;
+  overflow: auto;
+  margin: 4px 0 0 22px;
+}
+.batch-empty {
+  color: var(--muted);
+  font-size: 12px;
+}
+.batch-add {
+  margin: 6px 0 0 22px;
+}
+.batch-failed {
+  margin-top: 8px;
+  color: var(--danger);
+  font-size: 12px;
+}
+.batch-failed ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.batch-progress {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* Exploded view: travel and direction beside the button of the assembly ribbon. */
+.explode-controls {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 4px 0 6px;
+  font-size: 12px;
+}
+
+.explode-controls label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.explode-controls label > span:first-child {
+  min-width: 58px;
+  color: var(--muted);
+}
+
+.explode-controls input[type="range"] {
+  width: 120px;
+}
+
+.explode-controls .explode-value {
+  width: 56px;
+}
+
+.explode-controls .explode-trails > span {
+  color: var(--text);
+}
+
+.explode-controls select {
+  width: auto;
+}
+
+/* Open recent: display mode (one row per kind / all), pinned files, rows of one line. */
+.recent-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.recent-mode {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  overflow: hidden;
+}
+
+.recent-mode button {
+  padding: 4px 12px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.recent-mode button.active {
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.recent-dialog .recent-body {
+  max-height: min(64vh, 620px);
+  overflow-y: auto;
+}
+
+.recent-dialog .recent-body .recent-grid {
+  max-height: none;
+  overflow: visible;
+}
+
+.recent-section {
+  margin: 12px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.recent-row {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 6px;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 136px;
+  gap: 10px;
+  overflow-x: auto;
+}
+
+.recent-row .recent-thumb {
+  aspect-ratio: 16 / 10;
+}
+
+.recent-row .recent-pin,
+.recent-row .recent-remove {
+  top: 8px;
+}
+
+.recent-pin {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.recent-card:hover .recent-pin,
+.recent-pin:focus-visible,
+.recent-pin.on {
+  opacity: 1;
+}
+
+.recent-pin.on {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+/* ---------- Home tab (home/HomeView.tsx) ---------- */
+.doc-tab-home {
+  display: grid;
+  flex: none;
+  place-items: center;
+  padding: 3px 12px;
+  border: 0;
+  border-top: 2px solid transparent;
+  border-right: 1px solid var(--border);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+.doc-tab-home:hover {
+  background: var(--panel);
+  color: var(--text);
+}
+.doc-tab-home.active {
+  background: var(--panel);
+  border-top-color: var(--accent);
+  color: var(--accent);
+}
+/* Marked separation between the Home tab and the documents. */
+.doc-tabs-sep {
+  flex: none;
+  width: 2px;
+  margin: 5px 6px;
+  border-radius: 2px;
+  background: var(--border);
+}
+.app.home-active .ribbon {
+  opacity: 0.45;
+  pointer-events: none;
+}
+.home-view {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 290px;
+  gap: 22px;
+  padding: 22px 28px;
+  overflow: auto;
+  background: var(--bg);
+}
+.home-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 18px;
+}
+.home-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.home-tile:hover:not(:disabled) {
+  border-color: var(--accent);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.home-tile:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.home-tile-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 8px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.home-tile small {
+  color: var(--muted);
+}
+.home-section-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 6px 0 4px;
+}
+.home-section-head h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.home-main .recent-body .recent-grid {
+  max-height: none;
+}
+.home-examples {
+  margin-top: 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.home-examples > summary {
+  padding: 8px 12px;
+  background: var(--panel-2);
+  font-weight: 600;
+  cursor: pointer;
+}
+.home-examples .example-cards {
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  padding: 10px;
+}
+.home-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.home-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.home-card p {
+  margin: 0;
+  color: var(--muted);
+}
+.home-card .link-btn {
+  margin: 0;
+  padding: 0;
+}
+.home-question {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  background: var(--accent-soft);
+}
+.home-question small {
+  color: var(--muted);
+}
+.home-q-form {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+}
+.home-q-form input {
+  flex: 1;
+  min-width: 0;
+}
+.home-later {
+  align-self: flex-end;
+  color: var(--muted) !important;
+}
+.home-tip {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.home-tip .tip-card {
+  width: 100%;
+}
+.home-os-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.home-prefs {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.home-os-dialog {
+  max-width: 480px;
+}
+.home-os-dialog li {
+  margin: 4px 0;
+}
+@media (max-width: 900px) {
+  .home-view {
+    grid-template-columns: 1fr;
+  }
+  .home-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
