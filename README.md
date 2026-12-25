@@ -1,4 +1,11 @@
-# Solidus
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/cadycam-logo-dark.svg">
+    <img src="docs/media/cadycam-logo.svg" alt="cadycam" height="56">
+  </picture>
+</h1>
+
+cadycam (formerly Solidus) is **CAD and CAM** in one application.
 
 **Simple, fast and open source** mechanical CAD software, available:
 - **in the browser** (kernel compiled to WebAssembly);
@@ -6,9 +13,9 @@
 
 Each workbench is an independent module. Third-party plugins can extend the software.
 
-[![Excavator arm driven in the Motion module (video)](docs/media/excavator-arm-motion.jpg)](https://solidus-cad.com/videos/bras-pelleteuse.mp4)
+[![Excavator arm driven in the Motion module (video)](docs/media/excavator-arm-motion.jpg)](https://cadycam.com/videos/bras-pelleteuse.mp4)
 
-*An excavator arm built from extrusions, assembled and driven in the Motion module: [watch the video](https://solidus-cad.com/videos/bras-pelleteuse.mp4).*
+*An excavator arm built from extrusions, assembled and driven in the Motion module: [watch the video](https://cadycam.com/videos/bras-pelleteuse.mp4).*
 
 The full version you can download adds proprietary modules on top of this core (see below).
 
@@ -18,21 +25,21 @@ What comes next is in [ROADMAP.md](ROADMAP.md).
 | Component | Status | License |
 |---|---|---|
 | Kernel (`core/`, `packages/kernel-*`), sketcher, viewer, web and desktop application | **This repository, open** | AGPL-3.0 with the [Solidus Plugin Exception](LICENSES/AdditionRef-Solidus-Plugin-Exception.txt) |
-| Part, Sheet metal, Assembly and Tools (measure, mass properties, liaison graph) workbenches, Gears module (`modules/gears`: spur and helical gears, racks, bevel gears), Motion module (`modules/motion`: motion studies, collisions, video export) | **This repository, open** | AGPL-3.0 with the Plugin Exception |
+| Part, Sheet metal, Assembly and Tools (measure, mass properties, liaison graph) workbenches, Gears module (`modules/gears`: spur and helical gears, racks, bevel gears), Motion module (`modules/motion`: motion studies, collisions, video export), 3D printing (`modules/print3d`), standard fasteners (`modules/bolts`), film studio (`modules/studio`: scripted videos of the modeler) | **This repository, open** | AGPL-3.0 with the Plugin Exception |
 | SDK (`packages/sdk`) | **Open**: anyone can write a plugin | MIT |
-| Drawing, Weldments, CAM, Structures and FEM analysis, Quoting, Surfaces, Flow, pipe / cable routing, utilities (belts, buckling, tolerance stacks), AI assistant and MCP server, additional themes | Separate modules, **private**; plugged in through the extension points of `apps/web/src/host.ts`. The kernel operations and SDK types they rely on (surfaces, frames, drawing data) are in this repository | Proprietary |
+| Drawing, Weldments, CAM (milling, turning, 5 axes, machine simulation), Meshes, Structures, FEM and topology optimization, Quoting, Surfaces, Flow, pipe / cable routing, utilities (belts, buckling, tolerance stacks), AI assistant and MCP server, additional themes | Separate modules, **private**; plugged in through the extension points of `apps/web/src/host.ts`. The kernel operations and SDK types they rely on (surfaces, frames, drawing data) are in this repository | Proprietary |
 | Online parts library, account, licenses and editions, desktop updates, library server | **Private** | Proprietary |
 
 ## Which Version to Use
-> **Beta**: Solidus is at an early stage. Features arrive progressively and bugs are to be expected.
+> **Beta**: cadycam is at an early stage. Features arrive progressively and bugs are to be expected.
 
-**Use the full version.** The full version (the official installers and app.solidus-cad.com) contains everything: this open
+**Use the full version.** The full version (the official installers and app.cadycam.com) contains everything: this open
 core plus the drawing, weldments and the other modules, the online parts library and automatic updates.
 
 - **Non-commercial use** (personal projects, education, associations, open hardware): the full version is **free**.
 - **Commercial use**: free for individuals, freelancers, associations and companies up to €350k in annual revenue,
   group included (drawing annotations, Motion and Flow need a free account); above that threshold, a per-seat
-  subscription or a perpetual license. Support and onboarding are available for companies. See [solidus-cad.com](https://solidus-cad.com).
+  subscription or a perpetual license. Support and onboarding are available for companies. See [cadycam.com](https://cadycam.com).
 
 The open core in this repository is meant for those who want to read, audit, modify or extend the software. Each
 [release](https://github.com/solidus-cad/solidus-core/releases) also provides installers built from this repository
@@ -40,7 +47,7 @@ alone (part, sheet metal, assembly, Motion, light and dark themes with three acc
 next to those of the full version.
 
 ## Official Builds and Building From Source
-The installers and the web application published by Copo Software (app.solidus-cad.com) are **complete builds**: this
+The installers and the web application published by Guillaume Sion EI (app.cadycam.com) are **complete builds**: this
 open core plus the private modules (drawing, weldments, online library and account, licenses, additional
 themes, automatic updates, error reports and usage statistics under opt-in consent).
 
@@ -88,7 +95,7 @@ language): [cad.config.toml](cad.config.toml). See [apps/desktop/README.md](apps
 To contribute: [CONTRIBUTING.md](CONTRIBUTING.md) (Contributor License Agreement, [CLA.md](CLA.md)). Security: [SECURITY.md](SECURITY.md). Name and logo: [TRADEMARK.md](TRADEMARK.md).
 
 ## Project Status
-Solidus is at an **early stage** (beta): expect bugs, missing features and changes from one version to the next. New
+cadycam is at an **early stage** (beta): expect bugs, missing features and changes from one version to the next. New
 features and workbenches arrive progressively, in both the full version and this open core. Bug reports are welcome
 (issues of this repository, or Help › Report a bug in the application).
 
@@ -97,12 +104,12 @@ No backward compatibility is guaranteed yet: files and features of an older vers
 ## License
 This repository is licensed under the **GNU Affero General Public License v3.0** ([LICENSE](LICENSE)) with the
 [Solidus Plugin Exception](LICENSES/AdditionRef-Solidus-Plugin-Exception.txt): plugins that use only the SDK and run in
-the sandbox may use any licence. The SDK (`packages/sdk`) is licensed under MIT. Files created with Solidus belong to
-their authors. Third-party components are listed in [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES). The name "Solidus"
-and its logo are not covered by these licences ([TRADEMARK.md](TRADEMARK.md)).
+the sandbox may use any licence. The SDK (`packages/sdk`) is licensed under MIT. Files created with cadycam belong to
+their authors. Third-party components are listed in [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES). The names "cadycam" and "Solidus"
+and their logos are not covered by these licences ([TRADEMARK.md](TRADEMARK.md)).
 
 ## Support the Project
-If Solidus is useful to you, you can support its development:
+If cadycam is useful to you, you can support its development:
 
 <a href="https://buymeacoffee.com/solidus_cad"><img src="https://img.buymeacoffee.com/button-api/?text=Buy%20me%20a%20coffee&slug=solidus_cad&button_colour=FFDD00&font_colour=000000&font_family=Inter&outline_colour=000000&coffee_colour=ffffff" alt="Buy me a coffee" height="40"></a>
 
