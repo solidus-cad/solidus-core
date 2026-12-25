@@ -49,7 +49,12 @@ if [ "${TEST:-1}" = 1 ]; then
     native)
       "$BUILD/cadcore_tests" ;;
     win64)
-      if command -v wine > /dev/null; then WINEDEBUG=-all wine "$BUILD/cadcore_tests.exe"; else echo "Wine absent: C++ tests not run"; fi ;;
+      # 64-bit loader first: Debian's `wine` picks the 32-bit loader when wine32 is installed, which then fails to
+      # start a 64-bit program ("could not load kernel32.dll").
+      wine="$(command -v wine64 || true)"
+      [ -z "$wine" ] && [ -x /usr/lib/wine/wine64 ] && wine=/usr/lib/wine/wine64 && export WINELOADER="$wine"
+      [ -z "$wine" ] && wine="$(command -v wine || true)"
+      if [ -n "$wine" ]; then WINEDEBUG=-all "$wine" "$BUILD/cadcore_tests.exe"; else echo "Wine absent: C++ tests not run"; fi ;;
   esac
 fi
 

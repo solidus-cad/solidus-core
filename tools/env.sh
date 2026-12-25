@@ -6,6 +6,9 @@ OCCT_TAG="V7_9_3"
 EMSDK_VERSION="${EMSDK_VERSION:-6.0.12}"
 NLOHMANN_JSON_VERSION="v3.12.0"
 CATCH2_VERSION="v3.8.1"
+# Manifold (mesh booleans, Apache-2.0): tag and the commit it must point to.
+MANIFOLD_VERSION="v3.5.2"
+MANIFOLD_COMMIT="11235e6b8ebea2dbed8aec4285685aafd3d95667"
 
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*) IS_WINDOWS=1 ;;
@@ -73,6 +76,19 @@ fetch_single_headers() {
       curl -fsSL -o "$catch/$f" "https://github.com/catchorg/Catch2/releases/download/$CATCH2_VERSION/$f"
     done
   fi
+  fetch_manifold
+}
+
+# Manifold sources (third_party/manifold), at the pinned commit; built by core/CMakeLists.txt.
+fetch_manifold() {
+  local dir="$THIRD_PARTY/manifold"
+  if [ ! -f "$dir/CMakeLists.txt" ]; then
+    rm -rf "$dir"
+    git clone -q --depth 1 --branch "$MANIFOLD_VERSION" https://github.com/elalish/manifold.git "$dir"
+  fi
+  local head
+  head="$(git -C "$dir" rev-parse HEAD)"
+  [ "$head" = "$MANIFOLD_COMMIT" ] || { echo "third_party/manifold is at $head, expected $MANIFOLD_COMMIT ($MANIFOLD_VERSION)" >&2; exit 1; }
 }
 
 # Imports the MSVC x64 environment (vcvars64.bat) into this shell, to build with Ninja + cl.exe.

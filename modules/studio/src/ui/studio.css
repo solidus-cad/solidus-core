@@ -1,0 +1,51 @@
+/* Film studio: panel of the right side and preview overlay. */
+.studio-panel .studio-head { display: flex; align-items: center; justify-content: space-between; }
+.studio-panel .studio-note { font-size: 12px; color: var(--muted, inherit); margin: 4px 0 8px; }
+.studio-panel .studio-warn { color: var(--warn, #b45309); }
+.studio-panel .studio-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.studio-panel .studio-recipe { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+.studio-panel .studio-recipe textarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 260px;
+  resize: vertical;
+  font: 12px/1.4 ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+  tab-size: 2;
+}
+.studio-panel .studio-check { font-size: 12px; margin: 4px 0 8px; }
+.studio-panel .studio-ok { color: var(--ok, #15803d); }
+.studio-panel .studio-errors,
+.studio-panel .studio-warnings { margin: 0; padding-left: 16px; max-height: 140px; overflow: auto; }
+.studio-panel .studio-errors { color: var(--danger, #b91c1c); }
+.studio-panel .studio-warnings { color: var(--warn, #b45309); }
+.studio-panel .studio-progress { display: flex; flex-direction: column; gap: 6px; font-size: 12px; margin-top: 8px; }
+.studio-panel .studio-progress progress { width: 100%; }
+.studio-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: rgba(10, 12, 16, 0.72);
+}
+.studio-overlay .studio-screen { display: flex; max-width: 92vw; max-height: calc(100vh - 90px); }
+.studio-overlay .studio-screen canvas {
+  max-width: 92vw;
+  max-height: calc(100vh - 90px);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.5);
+  border-radius: 6px;
+}
+.studio-overlay .studio-overlay-bar { display: flex; align-items: center; gap: 12px; color: #f8fafc; font-size: 13px; }
+/* Overlay buttons: own colors, the light theme .btn (white background) would hide the white text of the bar. */
+.studio-overlay .studio-overlay-bar .btn {
+  background: rgba(248, 250, 252, 0.14);
+  color: #f8fafc;
+  border: 1px solid rgba(248, 250, 252, 0.45);
+}
+.studio-overlay .studio-overlay-bar .btn:hover { background: rgba(248, 250, 252, 0.26); }

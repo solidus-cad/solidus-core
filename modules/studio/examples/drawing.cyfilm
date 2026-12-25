@@ -1,0 +1,31 @@
+{
+  "format": "cadycam.film",
+  "version": 1,
+  "title": "From 3D to drawing",
+  "description": "Drawing of a small assembly with the drawing tools (Drawing workbench needed; the bill of materials needs the free cadycam account): standard views, section, automatic dimensions, bill of materials and balloons.",
+  "size": "1920x1080",
+  "fps": 30,
+  "theme": "light",
+  "brand": true,
+  "steps": [
+    { "tool": "new_document", "args": { "kind": "part", "name": "Box" }, "ms": 0 },
+    { "tool": "add_feature", "args": { "type": "box", "params": { "width": 80, "depth": 60, "height": 40, "x": 0, "y": 0, "z": 0 } }, "ms": 0 },
+    { "tool": "new_document", "args": { "kind": "part", "name": "Lid" }, "ms": 0 },
+    { "tool": "add_feature", "args": { "type": "box", "params": { "width": 80, "depth": 60, "height": 6, "x": 0, "y": 0, "z": 0 } }, "ms": 0 },
+    { "tool": "new_document", "args": { "kind": "assembly", "name": "Box with lid" }, "ms": 0 },
+    { "tool": "insert_component", "args": { "document": "Box", "fixed": true }, "ms": 0 },
+    { "tool": "insert_component", "args": { "document": "Lid", "position": [0, 0, 40] }, "ms": 0 },
+    { "camera": { "target": [40, 30, 23], "az": 35, "el": 25, "r": 55 }, "ms": 0 },
+    { "caption": "A small assembly…", "ms": 2000 },
+    { "orbit": { "from": 35, "to": 75, "el": 25 }, "ms": 2000 },
+    { "title": "…and its drawing", "subtitle": "views, section, dimensions, bill of materials", "ms": 2000 },
+    { "tool": "new_drawing", "args": { "size": "A3", "orientation": "landscape", "standard": "ISO" }, "as": "dr", "ms": 1500 },
+    { "caption": "Section from the front view", "ms": 2000 },
+    { "tool": "add_drawing_view", "args": { "kind": "section", "parent": "$dr.views.0.id", "orientation": "vertical", "position": 40 }, "ms": 1500 },
+    { "caption": "Automatic dimensions", "ms": 2000 },
+    { "tool": "auto_dimension", "args": {}, "ms": 1500 },
+    { "caption": "Bill of materials and balloons", "ms": 2500 },
+    { "tool": "drawing_bom", "args": { "show": true, "balloons": true }, "ms": 2500 },
+    { "tool": "set_title_block", "args": { "fields": { "title": "Box with lid" } }, "ms": 1000 }
+  ]
+}

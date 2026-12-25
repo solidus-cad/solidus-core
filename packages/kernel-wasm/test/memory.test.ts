@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { createPartDocument, emptySketch, type Feature, type PartDocument, type Sketch3DData } from "@solidus-cad/sdk";
+import { createImportedMeshPart, createPartDocument, emptySketch, indexSoup, type Feature, type PartDocument, type Sketch3DData } from "@solidus-cad/sdk";
 import { SketchSolver } from "@solidus-cad/sketch";
 import { WasmKernelEngine } from "../src/engine.ts";
 
@@ -88,6 +88,40 @@ describe("Memory", () => {
     console.info(`kernel memory: ${(early / 2 ** 20).toFixed(1)} MiB → ${(late / 2 ** 20).toFixed(1)} MiB, heap ${(engine.memory().heap / 2 ** 20).toFixed(0)} MiB`);
     expect(late).toBeLessThan(early * 1.05 + 2 ** 20);
     // The WASM heap only grows: it must have reached its size during the warm-up.
+    expect(heap[59]).toBe(heap[19]);
+  }, 600_000);
+
+  it("60 recomputes of mesh editing (hybrid cut, plane cut, repair, simplify, to solid): the allocated memory stabilises", () => {
+    // Cube of side 40 as a soup of 12 triangles.
+    const c = 40;
+    const P = [[0, 0, 0], [c, 0, 0], [c, c, 0], [0, c, 0], [0, 0, c], [c, 0, c], [c, c, c], [0, c, c]];
+    const T = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]];
+    const mesh = indexSoup(Float32Array.from(T.flatMap((t) => t.flatMap((i) => P[i]!))));
+    const used: number[] = [];
+    const heap: number[] = [];
+    for (let k = 0; k < 60; k++) {
+      const doc = createImportedMeshPart("cube.stl", mesh);
+      doc.id = "meshes";
+      doc.features[0]!.id = "m";
+      const extra: Omit<Feature, "name">[] = [
+        { id: "h", type: "cylinder", body: "m", params: { radius: String(5 + (k % 7)), height: "40", x: "20", y: "20", z: "0", axis: "z", op: "cut" } },
+        { id: "c", type: "meshPlaneCut", body: "m", params: { plane: "XY", offset: String(10 + (k % 5)), keep: "normal" } },
+        { id: "r", type: "meshRepair", body: "m", params: { weld: "0", holes: "10", shells: "yes" } },
+        { id: "s", type: "meshSimplify", body: "m", params: { tolerance: "0.05" } },
+        { id: "t", type: "meshToSolid", body: "m", params: { merge: "yes" } },
+      ];
+      doc.features.push(...extra.map((f, i) => ({ ...f, name: `F${i}` })));
+      doc.rollback = doc.features.length;
+      const r = engine.recompute(doc);
+      expect(r.statuses.map((s) => (s.ok ? "ok" : `${s.id}: ${s.error}`)).filter((s) => s !== "ok")).toEqual([]);
+      used.push(engine.memory().used);
+      heap.push(engine.memory().heap);
+    }
+    const avg = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
+    const early = avg(used.slice(10, 20));
+    const late = avg(used.slice(50, 60));
+    console.info(`kernel memory (meshes): ${(early / 2 ** 20).toFixed(1)} MiB → ${(late / 2 ** 20).toFixed(1)} MiB`);
+    expect(late).toBeLessThan(early * 1.05 + 2 ** 20);
     expect(heap[59]).toBe(heap[19]);
   }, 600_000);
 });

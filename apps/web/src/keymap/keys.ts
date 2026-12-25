@@ -222,8 +222,8 @@ const isDesktop = (): boolean => {
 /** Combination captured by the browser before the page (Ctrl+1…9 = switch tab): inoperative on the web. */
 export const browserBlocked = (combo: string): boolean => !isDesktop() && combo.split(" ").some((c) => /^Ctrl\+[1-9]$/.test(c));
 
-/** Combination reserved by the browser. */
-export const isReserved = (combo: string): boolean => RESERVED.includes(combo);
+/** Combination reserved by the browser (Ctrl+N is free in the desktop app: new document = Home tab). */
+export const isReserved = (combo: string): boolean => RESERVED.includes(combo) && !(combo === "Ctrl+N" && isDesktop());
 
 /** Valid shortcut (syntax + not reserved). */
 export const validateCombo = (combo: string): boolean => parseCombo(combo) !== null && !isReserved(combo);

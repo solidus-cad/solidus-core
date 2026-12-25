@@ -1,5 +1,7 @@
 import { createEffect, createRoot, createSignal, on } from "solid-js";
 import { wasRecovered } from "../store.ts";
+import type { HomeAction } from "@solidus-cad/sdk";
+import { emit } from "../events.ts";
 import { ws } from "../workspace.ts";
 
 /**
@@ -47,6 +49,18 @@ const [active, setActive] = createSignal(!automated && !wasRecovered);
 export const homeActive = active;
 export const showHome = (): void => void setActive(true);
 export const hideHome = (): void => void setActive(false);
+
+/** Way to start chosen on the Home tab (anonymous funnel of the audience measurement, see the telemetry module). */
+export const homeEvent = (action: HomeAction): void => emit({ type: "home", action });
+
+// Home tab shown; at the first opening, once more as "first" (first contact).
+createRoot(() =>
+  createEffect(() => {
+    if (!active()) return;
+    homeEvent("shown");
+    if (opening === 1) homeEvent("first");
+  }),
+);
 
 // A document opened or activated (tab, recent file, example, file association, deep link): the Home tab steps aside.
 createRoot(() =>

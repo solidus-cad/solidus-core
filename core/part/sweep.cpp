@@ -106,35 +106,6 @@ double reachOf(const TopoDS_Shape& shape, const gp_Pnt& from) {
   return r;
 }
 
-/// Face carried by the whole underlying surface of `face` ("up to face": the limit goes past the edges of the picked
-/// face, as in commercial modelers). Plane: square of half-side `half` around the projection of `toward`; other surfaces:
-/// their natural bounds, the infinite directions limited to ±`half`.
-TopoDS_Face extendedFace(const TopoDS_Face& face, const gp_Pnt& toward, double half) {
-  Handle(Geom_Surface) surf = BRep_Tool::Surface(face);
-  while (auto trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(surf)) surf = trimmed->BasisSurface();
-  if (auto plane = Handle(Geom_Plane)::DownCast(surf)) {
-    const gp_Pln pln = plane->Pln();
-    const gp_Dir n = pln.Axis().Direction();
-    const gp_Vec d(pln.Location(), toward);
-    const gp_Pnt c = toward.Translated(-gp_Vec(n) * d.Dot(gp_Vec(n)));
-    const gp_Pln around(gp_Ax3(c, n, pln.XAxis().Direction()));
-    BRepBuilderAPI_MakeFace mk(around, -half, half, -half, half);
-    if (!mk.IsDone()) throw FeatureError("Face d'arrivée invalide");
-    return mk.Face();
-  }
-  double u0, u1, v0, v1;
-  surf->Bounds(u0, u1, v0, v1);
-  const auto clamp = [&](double& a, double& b) {
-    if (Precision::IsInfinite(a)) a = -half;
-    if (Precision::IsInfinite(b)) b = half;
-  };
-  clamp(u0, u1);
-  clamp(v0, v1);
-  BRepBuilderAPI_MakeFace mk(surf, u0, u1, v0, v1, Precision::Confusion());
-  if (!mk.IsDone()) throw FeatureError("Face d'arrivée invalide");
-  return mk.Face();
-}
-
 /// Prism of a profile normal to the sketch plane, according to the chosen limit (length, symmetric, through all,
 /// up to a face, up to a vertex).
 Body prismTool(const BuildContext& ctx, const SketchProfile& s, const TopoDS_Shape& profile, const PrismNamer& namer) {
@@ -315,6 +286,35 @@ Body twistLoft(const BuildContext& ctx, const SketchProfile& s, const TopoDS_Wir
 }
 
 }  // namespace
+
+/// Face carried by the whole underlying surface of `face` ("up to face": the limit goes past the edges of the picked
+/// face, as in commercial modelers). Plane: square of half-side `half` around the projection of `toward`; other surfaces:
+/// their natural bounds, the infinite directions limited to ±`half`.
+TopoDS_Face extendedFace(const TopoDS_Face& face, const gp_Pnt& toward, double half) {
+  Handle(Geom_Surface) surf = BRep_Tool::Surface(face);
+  while (auto trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(surf)) surf = trimmed->BasisSurface();
+  if (auto plane = Handle(Geom_Plane)::DownCast(surf)) {
+    const gp_Pln pln = plane->Pln();
+    const gp_Dir n = pln.Axis().Direction();
+    const gp_Vec d(pln.Location(), toward);
+    const gp_Pnt c = toward.Translated(-gp_Vec(n) * d.Dot(gp_Vec(n)));
+    const gp_Pln around(gp_Ax3(c, n, pln.XAxis().Direction()));
+    BRepBuilderAPI_MakeFace mk(around, -half, half, -half, half);
+    if (!mk.IsDone()) throw FeatureError("Face d'arrivée invalide");
+    return mk.Face();
+  }
+  double u0, u1, v0, v1;
+  surf->Bounds(u0, u1, v0, v1);
+  const auto clamp = [&](double& a, double& b) {
+    if (Precision::IsInfinite(a)) a = -half;
+    if (Precision::IsInfinite(b)) b = half;
+  };
+  clamp(u0, u1);
+  clamp(v0, v1);
+  BRepBuilderAPI_MakeFace mk(surf, u0, u1, v0, v1, Precision::Confusion());
+  if (!mk.IsDone()) throw FeatureError("Face d'arrivée invalide");
+  return mk.Face();
+}
 
 /// Twist extrude: each region is lofted between rotated sections (outer outline), its holes are removed.
 FeatureOutput buildTwistExtrude(const BuildContext& ctx) {

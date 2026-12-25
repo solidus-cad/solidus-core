@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-Solidus-Plugin-Exception
 #include "part/features.hpp"
+#include "part/meshbody.hpp"
+#include "part/meshedit.hpp"
 
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
@@ -19,8 +21,23 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <vector>
 
 namespace cad {
+
+namespace {
+
+/// True when the bounding boxes of two of the tools overlap (the tools may then interfere with one another).
+bool overlapping(const std::vector<TopoDS_Shape>& tools) {
+  std::vector<Bnd_Box> boxes(tools.size());
+  for (size_t i = 0; i < tools.size(); i++) BRepBndLib::Add(tools[i], boxes[i], false);
+  for (size_t i = 0; i < boxes.size(); i++)
+    for (size_t j = i + 1; j < boxes.size(); j++)
+      if (!boxes[i].IsVoid() && !boxes[j].IsVoid() && !boxes[i].IsOut(boxes[j])) return true;
+  return false;
+}
+
+}  // namespace
 
 Body combine(const BuildContext& ctx, Body tool, std::optional<bool> forceCut) {
   const Body* prev = ctx.prev();
@@ -37,37 +54,57 @@ Body combine(const BuildContext& ctx, Body tool, std::optional<bool> forceCut) {
     tool.created = prev != nullptr;
     return tool;
   }
-  std::unique_ptr<BRepAlgoAPI_BooleanOperation> algo;
-  if (cut)
-    algo = std::make_unique<BRepAlgoAPI_Cut>();
-  else if (common)
-    algo = std::make_unique<BRepAlgoAPI_Common>();
-  else
-    algo = std::make_unique<BRepAlgoAPI_Fuse>();
-  TopTools_ListOfShape args, tools;
-  args.Append(prev->shape);
+  // Mesh target (STL…): the tool is meshed and combined by Manifold; the result stays a mesh body.
+  if (prev->kind == BodyKind::Mesh) {
+    Body out = combineMesh(ctx, *prev, tool.shape, cut, common);
+    out.tool = std::move(kept);
+    return out;
+  }
   // Compound tool (copies of a pattern or a mirror): each element is a distinct tool. Grouped into a single
   // argument, overlapping elements (pattern step smaller than the tool) form an invalid input for the boolean
   // operation, which then exhausted the memory and stopped the kernel.
+  std::vector<TopoDS_Shape> tools;
   if (tool.shape.ShapeType() == TopAbs_COMPOUND)
-    for (TopoDS_Iterator it(tool.shape); it.More(); it.Next()) tools.Append(it.Value());
+    for (TopoDS_Iterator it(tool.shape); it.More(); it.Next()) tools.push_back(it.Value());
   else
-    tools.Append(tool.shape);
-  algo->SetArguments(args);
-  algo->SetTools(tools);
-  algo->Build();
-  if (!algo->IsDone() || algo->HasErrors()) throw FeatureError("L'opération booléenne a échoué");
-  // Equivalent of ShapeUpgrade_UnifySameDomain(shape, true, true, false), with the merged history.
-  algo->SimplifyResult(true, true);
-
-  TopTools_ListOfShape all;
-  all.Append(prev->shape);
-  for (const TopoDS_Shape& t : tools) all.Append(t);
-  BRepTools_History history(all, *algo);
-  Body out;
-  out.shape = algo->Shape();
-  out.names = TopoNames::derive(out.shape, {{&prev->shape, &prev->names}, {&tool.shape, &tool.names}}, history,
-                                [&](const std::string& origin) { return ctx.name("gen(" + origin + ")"); });
+    tools.push_back(tool.shape);
+  // One boolean operation with all the tools or, when the tools overlap one another (tori of a circular pattern
+  // crossing on its axis, coaxial bores...), one removal or addition per tool: tools that interfere within a single
+  // operation made OpenCascade exhaust the memory, and no copy was applied (bug reports 13 and 16).
+  const bool oneByOne = !common && tools.size() > 1 && overlapping(tools);
+  auto step = [&](const Body& target, const std::vector<TopoDS_Shape>& with) {
+    std::unique_ptr<BRepAlgoAPI_BooleanOperation> algo;
+    if (cut)
+      algo = std::make_unique<BRepAlgoAPI_Cut>();
+    else if (common)
+      algo = std::make_unique<BRepAlgoAPI_Common>();
+    else
+      algo = std::make_unique<BRepAlgoAPI_Fuse>();
+    TopTools_ListOfShape args, list;
+    args.Append(target.shape);
+    for (const TopoDS_Shape& t : with) list.Append(t);
+    algo->SetArguments(args);
+    algo->SetTools(list);
+    // Overlapping copies meet along degenerate curves (tori crossing on the pattern axis): without a fuzzy value the
+    // merging of the result (SimplifyResult) exhausted the memory at the third copy.
+    if (oneByOne) algo->SetFuzzyValue(1e-3);
+    algo->Build();
+    if (!algo->IsDone() || algo->HasErrors()) throw FeatureError("L'opération booléenne a échoué");
+    // Equivalent of ShapeUpgrade_UnifySameDomain(shape, true, true, false), with the merged history.
+    algo->SimplifyResult(true, true);
+    TopTools_ListOfShape all;
+    all.Append(target.shape);
+    for (const TopoDS_Shape& t : with) all.Append(t);
+    BRepTools_History history(all, *algo);
+    Body out;
+    out.shape = algo->Shape();
+    out.names = TopoNames::derive(out.shape, {{&target.shape, &target.names}, {&tool.shape, &tool.names}}, history,
+                                  [&](const std::string& origin) { return ctx.name("gen(" + origin + ")"); });
+    return out;
+  };
+  Body out = step(*prev, oneByOne ? std::vector<TopoDS_Shape>{tools.front()} : tools);
+  if (oneByOne)
+    for (size_t i = 1; i < tools.size(); i++) out = step(out, {tools[i]});
   out.tool = std::move(kept);
   return out;
 }
@@ -116,7 +153,8 @@ TopoDS_Compound compoundOf(const std::vector<TopoDS_Shape>& shapes) {
 double bodyReach(const Body* body, const gp_Pnt& from) {
   if (!body) return 0;
   Bnd_Box box;
-  BRepBndLib::Add(body->shape, box, false);
+  // A mesh body has no surface: its box comes from its triangles.
+  BRepBndLib::Add(body->shape, box, hasMeshFaces(body->shape));
   if (box.IsVoid()) return 0;
   double x0, y0, z0, x1, y1, z1;
   box.Get(x0, y0, z0, x1, y1, z1);

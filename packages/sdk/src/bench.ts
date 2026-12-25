@@ -62,7 +62,20 @@ export type ParamSpec =
    * Part bodies other than the target body (multi-body): comma-separated identifiers. `filter` limits the list
    * to solids or surfaces.
    */
-  | (ParamBase & { kind: "bodies"; filter?: "solid" | "surface" });
+  | (ParamBase & { kind: "bodies"; filter?: "solid" | "surface" })
+  /**
+   * Table of values entered by hand or pasted from a spreadsheet (table.ts): one row per element, one cell per column,
+   * each cell an expression. Stored as JSON, evaluated by the client into `prepared.tables.<key>`.
+   */
+  | (ParamBase & { kind: "table"; columns: TableColumn[] });
+
+/** Column of a table parameter: its title and the kind of its values (unit shown in the header). */
+export interface TableColumn {
+  label: I18nText;
+  kind: "length" | "angle" | "number" | "percent";
+  /** The cell may stay empty (trailing column: angle of a position…). */
+  optional?: boolean;
+}
 
 /** Sketches a parameter accepts: plane ("sketch" features), 3D ("sketch3d" features), or both. */
 export type SketchSpace = "2d" | "3d" | "any";
@@ -91,11 +104,31 @@ export interface FeatureDefinition {
   refGroups?: RefGroup[];
   /**
    * Accepted target body (`Feature.body`): a solid (default, volume operations), any body (move, delete),
-   * or none (the feature creates its own body, such as a surface). The kernel rejects a surface as a solid target.
+   * none (the feature creates its own body, such as a surface), a mesh body only (mesh editing), or a solid or a mesh
+   * (features adding or removing a tool: on a mesh, the kernel meshes the tool and the result stays a mesh). The kernel
+   * rejects the other kinds.
    */
-  bodyTarget?: "solid" | "any" | "none";
+  bodyTarget?: BodyTarget;
   /** "Preview result" checked when the feature opens (the view shows the body with the feature while picking). */
   refPreview?: boolean;
+}
+
+export type BodyTarget = "solid" | "any" | "none" | "mesh" | "solidOrMesh";
+
+/** Can a feature with this `bodyTarget` act on a body of this kind? */
+export function acceptsBody(target: BodyTarget | undefined, kind: "solid" | "surface" | "mesh"): boolean {
+  switch (target ?? "solid") {
+    case "none":
+      return false;
+    case "any":
+      return true;
+    case "mesh":
+      return kind === "mesh";
+    case "solidOrMesh":
+      return kind !== "surface";
+    default:
+      return kind === "solid";
+  }
 }
 
 /** Group of elements to pick in the view (FeatureDefinition.refGroups). */

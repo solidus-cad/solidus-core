@@ -1,6 +1,6 @@
-import { For, Show, type JSX } from "solid-js";
+import { createSignal, For, Show, type JSX } from "solid-js";
 import { t, type TKey } from "../i18n.ts";
-import { canPasteComponents, checkInterferences, copySelection, copyToClipboard, cutToClipboard, pasteFromClipboard, deleteSelection, groupSelection, insertSkeleton, mateTypeAllowed, pickComponent, rebuildAssembly, redoAsm, returnToSelection, setGizmo, setWs, startMate, undoAsm, updateComponent, ws } from "../workspace.ts";
+import { activateAsmConfiguration, canPasteComponents, checkInterferences, deleteAsmConfiguration, newAsmConfiguration, renameAsmConfiguration, copySelection, copyToClipboard, cutToClipboard, pasteFromClipboard, deleteSelection, groupSelection, insertSkeleton, mateTypeAllowed, pickComponent, rebuildAssembly, redoAsm, returnToSelection, setGizmo, setWs, startMate, undoAsm, updateComponent, ws } from "../workspace.ts";
 import { startSketch3D } from "../sketch3d/session.ts";
 import type { MateType } from "@solidus-cad/sdk";
 import { hasModuleAction, runModuleAction } from "../host.ts";
@@ -12,7 +12,7 @@ import { registerActions, type ShortcutAction } from "../keymap/registry.ts";
 import { asmPattern, beginPattern, cancelPattern, editingPattern, PATTERN_KINDS } from "./patternEdit.ts";
 import { PATTERN_ICONS } from "./patternIcons.ts";
 import { FIXED_ICON, MATE_ICONS } from "./mateIcons.ts";
-import { explodeAxis, explodeDistance, explodeReach, explodeTrails, isExploded, setExplodeAxis, setExplodeDistance, setExplodeTrails, toggleExplode, type ExplodeAxis } from "./explode.ts";
+import { explodeAxis, explodeDistance, explodeReach, explodeTrailsShown, explodeViewId, isExploded, newExplodeView, selectExplodeView, setExplodeAxis, setExplodeDistance, setExplodeTrails, toggleExplode, type ExplodeAxis } from "./explode.ts";
 
 const svg = (body: string) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round">${body}</svg>`;
@@ -52,34 +52,117 @@ function ExplodeControls() {
   return (
     <Show when={isExploded()}>
       <div class="explode-controls">
-        <label title={t("asm.explode.distanceTip")}>
-          <span>{t("asm.explode.distance")}</span>
-          <input type="range" min="0" max={max()} step="1" value={explodeDistance()} onInput={(e) => setExplodeDistance(Number(e.currentTarget.value))} />
-          <input
-            type="number"
-            class="explode-value"
-            min="0"
-            value={Math.round(explodeDistance())}
-            onChange={(e) => setExplodeDistance(Number(e.currentTarget.value.replace(",", ".")))}
-            aria-label={t("asm.explode.distance")}
-          />
-          <span class="unit">mm</span>
-        </label>
-        <label>
-          <span>{t("asm.explode.axis")}</span>
-          <select value={explodeAxis()} onChange={(e) => setExplodeAxis(e.currentTarget.value as ExplodeAxis)}>
-            <option value="radial">{t("asm.explode.radial")}</option>
-            <option value="x">X</option>
-            <option value="y">Y</option>
-            <option value="z">Z</option>
+        <label title={t("asm.explode.viewTip")}>
+          <span>{t("asm.explode.view")}</span>
+          <select
+            class="explode-view"
+            value={explodeViewId() ?? ""}
+            onChange={(e) => {
+              const v = e.currentTarget.value;
+              if (v === "+") newExplodeView();
+              else selectExplodeView(v || null);
+            }}
+          >
+            <option value="">{t("asm.explode.quick")}</option>
+            <For each={ws.asm?.explodedViews ?? []}>{(v) => <option value={v.id}>{v.name}</option>}</For>
+            <option value="+">+ {t("asm.explode.newView")}</option>
           </select>
         </label>
+        <Show when={!explodeViewId()}>
+          <label title={t("asm.explode.distanceTip")}>
+            <span>{t("asm.explode.distance")}</span>
+            <input type="range" min="0" max={max()} step="1" value={explodeDistance()} onInput={(e) => setExplodeDistance(Number(e.currentTarget.value))} />
+            <input
+              type="number"
+              class="explode-value"
+              min="0"
+              value={Math.round(explodeDistance())}
+              onChange={(e) => setExplodeDistance(Number(e.currentTarget.value.replace(",", ".")))}
+              aria-label={t("asm.explode.distance")}
+            />
+            <span class="unit">mm</span>
+          </label>
+          <label>
+            <span>{t("asm.explode.axis")}</span>
+            <select class="explode-axis" value={explodeAxis()} onChange={(e) => setExplodeAxis(e.currentTarget.value as ExplodeAxis)}>
+              <option value="radial">{t("asm.explode.radial")}</option>
+              <option value="x">X</option>
+              <option value="y">Y</option>
+              <option value="z">Z</option>
+            </select>
+          </label>
+        </Show>
         <label class="explode-trails" title={t("asm.explode.trailsTip")}>
-          <input type="checkbox" checked={explodeTrails()} onChange={(e) => setExplodeTrails(e.currentTarget.checked)} />
+          <input type="checkbox" checked={explodeTrailsShown()} onChange={(e) => setExplodeTrails(e.currentTarget.checked)} />
           <span>{t("asm.explode.trails")}</span>
         </label>
       </div>
     </Show>
+  );
+}
+
+/** Configurations icon: two stacked variants of a part. */
+const CONFIG_ICON = svg('<rect x="3" y="9" width="12" height="12" rx="1"/><path d="M7 9V5a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-4"/>');
+
+/** Configuration panel unfolded in the ribbon (folded by default: only the button with the active configuration). */
+const [configOpen, setConfigOpen] = createSignal(false);
+
+/**
+ * Active configuration of the assembly (variants, build states). Folded: one compact button with the name of the
+ * active configuration. Unfolded: choice, new one, name, deletion, beside the button.
+ */
+function ConfigControls() {
+  const list = () => ws.asm?.configurations ?? [];
+  const active = () => list().find((c) => c.id === ws.asm?.activeConfiguration);
+  return (
+    <div class="asm-config" data-testid="asm-config" classList={{ open: configOpen() }}>
+      <button
+        type="button"
+        class="ribbon-btn asm-config-toggle"
+        classList={{ pressed: configOpen() }}
+        aria-expanded={configOpen()}
+        title={t("asm.cfg.tip")}
+        onClick={() => setConfigOpen(!configOpen())}
+      >
+        <span class="icon" innerHTML={CONFIG_ICON} />
+        <span class="asm-config-current">
+          {active()?.name ?? t("asm.cfg.none")} <span class="asm-config-chevron" aria-hidden="true">{configOpen() ? "‹" : "›"}</span>
+        </span>
+      </button>
+      <Show when={configOpen()}>
+        <div class="asm-config-panel">
+          <select
+            class="asm-config-select"
+            aria-label={t("asm.cfg.active")}
+            title={t("asm.cfg.tip")}
+            value={active()?.id ?? ""}
+            onChange={(e) => {
+              const v = e.currentTarget.value;
+              if (v === "+") newAsmConfiguration();
+              else if (v) activateAsmConfiguration(v);
+              // Re-synchronised with the document (the "+" entry is not a state).
+              e.currentTarget.value = ws.asm?.activeConfiguration ?? "";
+            }}
+          >
+            <Show when={!active()}>
+              <option value="">{t("asm.cfg.none")}</option>
+            </Show>
+            <For each={list()}>{(c) => <option value={c.id}>{c.name}</option>}</For>
+            <option value="+">+ {t("asm.cfg.new")}</option>
+          </select>
+          <Show when={active()}>
+            {(c) => (
+              <div class="asm-config-row">
+                <input class="asm-config-name" aria-label={t("asm.cfg.rename")} value={c().name} onChange={(e) => renameAsmConfiguration(c().id, e.currentTarget.value)} />
+                <button class="icon-btn" title={t("asm.cfg.delete")} onClick={() => deleteAsmConfiguration(c().id)}>
+                  ✕
+                </button>
+              </div>
+            )}
+          </Show>
+        </div>
+      </Show>
+    </div>
   );
 }
 
@@ -133,6 +216,11 @@ const GROUPS: { label?: TKey; buttons: Btn[]; stacked?: boolean; extra?: () => J
     label: "asm.explode",
     buttons: [{ label: "asm.explode", icon: EXPLODE_ICON, run: toggleExplode, active: isExploded, action: "assembly.explode" }],
     extra: ExplodeControls,
+  },
+  {
+    label: "asm.g.config",
+    buttons: [],
+    extra: ConfigControls,
   },
   {
     label: "datum.group",

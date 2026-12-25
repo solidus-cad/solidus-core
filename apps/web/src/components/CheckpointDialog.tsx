@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js";
 import { t } from "../i18n.ts";
-import { openContextMenu } from "./ContextMenu.tsx";
+import { openContextMenu, type MenuItem } from "./ContextMenu.tsx";
 import { checkpointsOf, deleteCheckpoint, nextNumber } from "../checkpoints.ts";
 import {
   activate,
@@ -40,12 +40,15 @@ export function openCheckpointList(id: string = ws.activeId): void {
 }
 
 /** Right-click on the empty area of a tree: checkpoints of the active document (rows have their own menu). */
+/** Items of the checkpoint menu (empty area of a tree, root of an assembly). */
+export const checkpointMenuItems = (): MenuItem[] => [
+  { label: t("ckpt.createMenu"), run: () => openCheckpointCreate() },
+  { label: t("ckpt.versionsMenu"), run: () => openCheckpointList() },
+];
+
 export function checkpointMenu(ev: MouseEvent): void {
   if (ev.defaultPrevented || (ev.target as HTMLElement).closest("input, textarea, select")) return;
-  openContextMenu(ev, [
-    { label: t("ckpt.createMenu"), run: () => openCheckpointCreate() },
-    { label: t("ckpt.versionsMenu"), run: () => openCheckpointList() },
-  ]);
+  openContextMenu(ev, checkpointMenuItems());
 }
 
 const KIND_ICON = { part: "◇", assembly: "⧉" } as const;

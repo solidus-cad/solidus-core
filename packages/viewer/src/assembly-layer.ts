@@ -4,6 +4,7 @@ import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { Finish, MeshPayload } from "@solidus-cad/sdk";
 import { disposePaint, paintMesh } from "./paint.ts";
 import type { RenderSource } from "./render-snapshot.ts";
+import { LOD_CELLS, lodLevel, simplifyMesh } from "./lod.ts";
 
 /** Occurrence of a part in an assembly. */
 export interface AsmItem {
@@ -49,7 +50,7 @@ interface Built {
   /** Visibility asked by the document (the occurrence may be shown anyway while it is located). */
   wantVisible: boolean;
   /** Instance in the batch of its finish (pooled rendering). */
-  inst: { pool: Pool; id: number; src: MeshPayload } | null;
+  inst: { pool: Pool; id: number; src: MeshPayload; geo: THREE.BufferGeometry } | null;
 }
 
 /**
@@ -71,7 +72,8 @@ interface Batch {
  */
 interface Pool {
   mesh: THREE.BatchedMesh;
-  geos: Map<MeshPayload, { id: number; users: number }>;
+  /** Geometries in the pool (a part may have several: its levels of detail). */
+  geos: Map<THREE.BufferGeometry, { id: number; users: number }>;
   boundsDirty: boolean;
 }
 
@@ -80,6 +82,11 @@ interface Shared {
   edges: THREE.BufferGeometry;
   users: number;
   batch: Batch | null;
+  /** Level of detail drawn by the batch and the pool (0 fine, 1 medium, 2 coarse), see lod.ts. */
+  level: number;
+  /** Simplified geometries per level (undefined: not made yet, null: no gain, the finer level is drawn). */
+  lods: (THREE.BufferGeometry | null | undefined)[];
+  source: MeshPayload;
 }
 
 const EDGE = 0x1d2430;
@@ -152,6 +159,8 @@ export class AssemblyLayer {
   private moving = false;
   /** Parts whose diameter is below (world units) are hidden while the camera moves (0: none). */
   private smallBelow = 0;
+  /** Triangles of the full-resolution meshes of the occurrences (heavy assembly: levels of detail). */
+  private fineTriangles = 0;
 
   constructor(
     scene: THREE.Scene,
@@ -177,6 +186,42 @@ export class AssemblyLayer {
     return this.items.size > 0;
   }
 
+  /**
+   * Display mode of the view applied to the occurrences for one render (2026-12-22: the assembly ignored it, the
+   * wireframe showed the shaded parts): wireframe = edges only, seen through the parts, the selected occurrences in
+   * the selection color; shaded = faces without edges; shaded with edges and hidden lines: unchanged. Returns what puts
+   * the objects back right after the render (picking, sections and the next frames work on the unchanged objects).
+   */
+  displayPass(mode: "shaded" | "shadedEdges" | "wireframe" | "hiddenLines"): () => void {
+    if (!this.items.size || (mode !== "wireframe" && mode !== "shaded")) return () => {};
+    const wire = mode === "wireframe";
+    const hide: THREE.Object3D[] = [];
+    const lines: THREE.LineBasicMaterial[] = [];
+    this.root.traverseVisible((o) => {
+      if (o.userData.edges) {
+        if (!wire) hide.push(o);
+        else lines.push((o as THREE.LineSegments).material as THREE.LineBasicMaterial);
+      } else if (wire && (o as THREE.Mesh).isMesh) hide.push(o);
+    });
+    for (const o of hide) o.visible = false;
+    const saved = lines.map((m) => [m, m.depthTest, m.color.getHex()] as const);
+    for (const m of lines) m.depthTest = false;
+    if (wire)
+      for (const [key, b] of this.items) {
+        const sel = b.selected || this.marked.has(key) || key === this.hovered;
+        const m = b.edges?.material as THREE.LineBasicMaterial | undefined;
+        // Only edges drawn in this frame (their color is put back below).
+        if (sel && m && lines.includes(m)) m.color.setHex(b.selected ? SELECT : HOVER);
+      }
+    return () => {
+      for (const o of hide) o.visible = true;
+      for (const [m, depth, color] of saved) {
+        m.depthTest = depth;
+        m.color.setHex(color);
+      }
+    };
+  }
+
   /** True during a manipulation (the click that ends it must not change the selection). */
   get dragging(): boolean {
     return this.gizmo.dragging;
@@ -199,10 +244,55 @@ export class AssemblyLayer {
   }
 
   /** Occurrences, distinct parts and occurrences drawn alone (status bar). */
-  stats(): { occurrences: number; parts: number; alone: number; pools: number } {
+  stats(): { occurrences: number; parts: number; alone: number; pools: number; lod: [number, number, number] } {
     let alone = 0;
     for (const b of this.items.values()) if (b.alone && b.mesh && b.group.visible) alone++;
-    return { occurrences: this.items.size, parts: this.geometries.size, alone, pools: this.pools.size };
+    const lod: [number, number, number] = [0, 0, 0];
+    for (const g of this.geometries.values()) lod[g.level]!++;
+    return { occurrences: this.items.size, parts: this.geometries.size, alone, pools: this.pools.size, lod };
+  }
+
+  /** Triangles of the occurrences at full resolution (whatever the levels of detail drawn). */
+  get fullTriangles(): number {
+    return this.fineTriangles;
+  }
+
+  /**
+   * Levels of detail of the batches and pools (lod.ts), from the zoom of the orthographic camera (pixels per world
+   * unit): each part takes the level of its projected diameter, with hysteresis. `zoom` 0: every part at full
+   * resolution. The occurrences drawn alone (selection, hover, gizmo, section) always keep their fine mesh.
+   */
+  updateLod(zoom: number): void {
+    for (const [src, g] of this.geometries) {
+      const px = 2 * (g.geo.boundingSphere?.radius ?? 0) * zoom;
+      const level = zoom > 0 ? lodLevel(px, g.level) : 0;
+      if (level === g.level) continue;
+      g.level = level;
+      this.dirty.add(src);
+    }
+    this.flush();
+  }
+
+  /** Geometry drawn for level `level` of a part: the simplified one, or the next finer one when it saves nothing. */
+  private geoAt(g: Shared, level: number): THREE.BufferGeometry {
+    for (let l = level; l > 0; l--) {
+      if (g.lods[l] === undefined) {
+        const s = simplifyMesh(g.source, LOD_CELLS[l]!);
+        let geo: THREE.BufferGeometry | null = null;
+        if (s) {
+          geo = new THREE.BufferGeometry();
+          geo.setAttribute("position", new THREE.BufferAttribute(s.positions, 3));
+          geo.setAttribute("normal", new THREE.BufferAttribute(s.normals, 3));
+          geo.setIndex(new THREE.BufferAttribute(s.indices, 1));
+          geo.boundingBox = g.geo.boundingBox!.clone();
+          geo.boundingSphere = g.geo.boundingSphere!.clone();
+        }
+        g.lods[l] = geo;
+      }
+      const geo = g.lods[l];
+      if (geo) return geo;
+    }
+    return g.geo;
   }
 
   /**
@@ -213,7 +303,7 @@ export class AssemblyLayer {
     const below = on ? minDiameter : 0;
     if (on !== this.moving) {
       this.moving = on;
-      for (const g of this.geometries.values()) if (g.batch) g.batch.lines.visible = !on;
+      for (const g of this.geometries.values()) if (g.batch) g.batch.lines.visible = !on && g.level < 2;
     }
     if (below === this.smallBelow) return;
     const before = this.smallBelow;
@@ -269,6 +359,8 @@ export class AssemblyLayer {
       if (b.source) this.dirty.add(b.source);
     }
     if (this.gizmoTarget && !keep.has(this.gizmoTarget)) this.attach(null);
+    this.fineTriangles = 0;
+    for (const b of this.items.values()) if (b.source) this.fineTriangles += b.source.indices.length / 3;
     this.flush();
     if (this.locating) this.applyGhost();
     this.requestRender();
@@ -563,6 +655,7 @@ export class AssemblyLayer {
       g.batch = this.makeBatch(g, capacity, finish);
     }
     const { mesh, lines, matrices } = g.batch;
+    if (mesh) mesh.geometry = this.geoAt(g, g.level);
     const box = new THREE.Box3();
     const part = new THREE.Box3();
     list.forEach((b, i) => {
@@ -573,7 +666,8 @@ export class AssemblyLayer {
     });
     (lines.geometry as THREE.InstancedBufferGeometry).instanceCount = list.length;
     matrices.needsUpdate = true;
-    lines.visible = !this.moving;
+    // Coarse level: the part is a few dozen pixels across, its edges would only blur it.
+    lines.visible = !this.moving && g.level < 2;
     // Bounds of the instances: framing (Box3.setFromObject) and off-screen culling.
     lines.geometry.boundingBox = box;
     lines.geometry.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
@@ -609,6 +703,7 @@ export class AssemblyLayer {
     // Enables the shader instancing block (normally reserved for InstancedMesh).
     lm.defines = { USE_INSTANCING: "" };
     const lines = new THREE.LineSegments(lg, lm);
+    lines.userData.edges = true;
     this.root.add(lines);
     if (mesh) this.root.add(mesh);
     return { mesh, matrices, lines, capacity, finish };
@@ -630,8 +725,8 @@ export class AssemblyLayer {
   }
 
   /** Geometry of a part in a pool (added on first use, the pool grows if needed). */
-  private poolGeometry(p: Pool, src: MeshPayload, geo: THREE.BufferGeometry): number {
-    const e = p.geos.get(src);
+  private poolGeometry(p: Pool, geo: THREE.BufferGeometry): number {
+    const e = p.geos.get(geo);
     if (e) {
       e.users++;
       return e.id;
@@ -648,27 +743,29 @@ export class AssemblyLayer {
       }
     }
     const id = m.addGeometry(geo);
-    p.geos.set(src, { id, users: 1 });
+    p.geos.set(geo, { id, users: 1 });
     return id;
   }
 
   /** Instance of an occurrence in the pool of its finish: created or moved, then matrix, color and visibility copied. */
   private syncInstance(b: Built): void {
     const src = b.source!;
-    if (b.inst && (b.inst.src !== src || b.inst.pool !== this.pools.get(b.finish ?? ""))) this.dropInstance(b);
+    const g = this.geometries.get(src);
+    // Level of detail of the part: another geometry of the pool.
+    const geo = g ? this.geoAt(g, g.level) : b.mesh!.geometry;
+    if (b.inst && (b.inst.src !== src || b.inst.geo !== geo || b.inst.pool !== this.pools.get(b.finish ?? ""))) this.dropInstance(b);
     if (!b.inst) {
       const pool = this.pool(b.finish);
-      const gid = this.poolGeometry(pool, src, b.mesh!.geometry);
+      const gid = this.poolGeometry(pool, geo);
       const m = pool.mesh;
       const inner = m as unknown as { _instanceInfo: unknown[]; _availableInstanceIds: unknown[] };
       if (inner._instanceInfo.length >= m.maxInstanceCount && inner._availableInstanceIds.length === 0) m.setInstanceCount(m.maxInstanceCount * 2);
-      b.inst = { pool, id: m.addInstance(gid), src };
+      b.inst = { pool, id: m.addInstance(gid), src, geo };
     }
     const { pool, id } = b.inst;
     if (b.group.matrixAutoUpdate) b.group.updateMatrix();
     pool.mesh.setMatrixAt(id, b.group.matrix);
     pool.mesh.setColorAt(id, b.material.color);
-    const g = this.geometries.get(src);
     pool.mesh.setVisibleAt(id, !b.alone && b.group.visible && !(g && this.isSmallAt(g, this.smallBelow)));
     pool.boundsDirty = true;
   }
@@ -678,13 +775,13 @@ export class AssemblyLayer {
     const inst = b.inst;
     if (!inst) return;
     b.inst = null;
-    const { pool, id, src } = inst;
+    const { pool, id, geo } = inst;
     pool.mesh.deleteInstance(id);
     pool.boundsDirty = true;
-    const e = pool.geos.get(src);
+    const e = pool.geos.get(geo);
     if (e && --e.users === 0) {
       pool.mesh.deleteGeometry(e.id);
-      pool.geos.delete(src);
+      pool.geos.delete(geo);
     }
     if (pool.geos.size === 0) {
       this.root.remove(pool.mesh);
@@ -726,6 +823,7 @@ export class AssemblyLayer {
       this.dropBatch(g);
       g.geo.disposeBoundsTree?.();
       g.geo.dispose();
+      for (const l of g.lods) l?.dispose();
       g.edges.dispose();
       this.geometries.delete(b.source!);
       this.dirty.delete(b.source!);
@@ -746,7 +844,7 @@ export class AssemblyLayer {
       geo.computeBoundingBox();
       const edges = new THREE.BufferGeometry();
       edges.setAttribute("position", new THREE.BufferAttribute(m.edges, 3));
-      g = { geo, edges, users: 0, batch: null };
+      g = { geo, edges, users: 0, batch: null, level: 0, lods: [], source: m };
       this.geometries.set(m, g);
     }
     g.users++;
@@ -771,6 +869,7 @@ export class AssemblyLayer {
     const { geo, edges } = this.shared(it.mesh);
     const mesh = new THREE.Mesh(geo, material);
     const edgeLines = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: EDGE }));
+    edgeLines.userData.edges = true;
     group.add(mesh, edgeLines);
     return { ...base, mesh, edges: edgeLines };
   }

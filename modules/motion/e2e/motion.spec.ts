@@ -1,5 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 
+/** Motion tab: in the rail of the Simulation step when that step holds several studies, otherwise in the header row. */
+async function openMotion(page: Page): Promise<void> {
+  const tab = page.locator('.ribbon [role="tab"][data-tab="motion"]');
+  if (!(await tab.isVisible())) await page.locator('.ribbon-tabs [data-step="2"]').click();
+  if (!(await tab.getAttribute("class"))?.includes("active")) await tab.click();
+}
+
 /** Intercepted save: simulated `showSaveFilePicker`, bytes kept in `window.__saved`. */
 async function start(page: Page): Promise<string[]> {
   const errors: string[] = [];
@@ -65,7 +72,7 @@ test("Motion workbench: linear motor, stop, loop playback and video export", asy
   await twoBoxes(page);
   await alignBoxes(page);
 
-  await page.getByRole("tab", { name: "Motion" }).click();
+  await openMotion(page);
   const panel = page.locator(".motion-panel");
   await expect(panel.getByRole("heading", { name: "Étude de mouvement" })).toBeVisible();
   const timeline = page.getByRole("region", { name: "Frise temporelle" });
@@ -143,7 +150,7 @@ test("Motion workbench: linear motor, stop, loop playback and video export", asy
   await page.locator(".ribbon-btn", { hasText: "Fermer l'étude" }).click();
   await expect(timeline).toHaveCount(0);
   await expect(page.getByText("0 degré(s) de liberté")).toBeVisible();
-  await page.getByRole("tab", { name: "Motion" }).click();
+  await openMotion(page);
   await expect(page.getByRole("region", { name: "Frise temporelle" }).locator(".motion-label", { hasText: "Distance" })).toBeVisible();
   expect(errors).toEqual([]);
 });

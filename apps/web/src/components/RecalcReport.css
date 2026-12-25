@@ -1,0 +1,164 @@
+/* Recompute report (RecalcReport.tsx): floating panel above the status bar, on the right. */
+.recalc-report {
+  position: fixed;
+  right: 12px;
+  bottom: 34px;
+  z-index: 60;
+  width: min(420px, calc(100vw - 24px));
+  max-height: min(70vh, 640px);
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
+  font-size: 13px;
+}
+.recalc-report > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.recalc-report > header .rr-count {
+  color: var(--danger);
+  flex: 1;
+}
+.recalc-report .rr-body {
+  overflow: auto;
+  padding: 6px 10px 10px;
+}
+.recalc-report .rr-empty {
+  color: var(--muted);
+  margin: 6px 0;
+}
+.rr-entry {
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--danger);
+  border-radius: var(--radius);
+  padding: 7px 9px;
+  margin: 6px 0;
+}
+.rr-entry.focus {
+  background: var(--danger-soft);
+}
+.rr-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.rr-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--danger);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+.rr-name {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--text);
+  font-weight: 600;
+  cursor: pointer;
+}
+.rr-name:hover {
+  text-decoration: underline;
+}
+.rr-type {
+  color: var(--muted);
+  font-size: 12px;
+}
+.rr-cause {
+  margin-top: 4px;
+}
+.rr-msg,
+.rr-chain {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 2px;
+}
+.rr-chain {
+  font-style: italic;
+}
+.rr-lost {
+  margin-top: 6px;
+  padding: 5px 7px;
+  border-radius: var(--radius);
+  background: var(--danger-soft);
+  border: 1px dashed var(--danger);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 4px;
+}
+.rr-lost-kind {
+  color: var(--danger);
+  font-weight: 600;
+}
+.rr-ref {
+  flex-basis: 100%;
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.rr-point {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.rr-fixes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 7px;
+}
+.rr-fixes button {
+  font-size: 12px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  color: var(--text);
+  cursor: pointer;
+}
+.rr-fixes button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.rr-fixes button.danger {
+  color: var(--danger);
+}
+.recalc-report h4 {
+  margin: 10px 0 4px;
+  font-size: 12px;
+  color: var(--warn);
+}
+.rr-warnings {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--muted);
+}
+.rr-warnings .link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent);
+  cursor: pointer;
+}
+button.error-count {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+.badge-error.clickable {
+  cursor: pointer;
+}

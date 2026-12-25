@@ -87,5 +87,9 @@
  "mot.noEncoder": "此瀏覽器無法編碼影片（WebCodecs 無法使用）。",
  "mot.webmFallback": "H.264 無法使用：影片將儲存為 WebM。",
  "mot.videoCancelled": "影片匯出已取消。",
- "mot.videoSaved": "影片已儲存。"
+ "mot.videoSaved": "影片已儲存。",
+ "mot.g.explode": "爆炸",
+ "mot.explodeView": "爆炸圖",
+ "mot.explodePlay": "重播爆炸",
+ "mot.explodeAssemble": "重新組裝"
 }

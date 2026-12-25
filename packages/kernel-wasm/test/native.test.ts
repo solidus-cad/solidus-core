@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 // @ts-ignore
 import { fileURLToPath } from "node:url";
-import type { RecomputeResult } from "@solidus-cad/sdk";
+import { createImportedMeshPart, indexSoup, type RecomputeResult } from "@solidus-cad/sdk";
 import { SketchSolver } from "@solidus-cad/sketch";
 import { WasmKernelEngine } from "../src/engine.ts";
 import { NativeKernelEngine, type Exchange } from "../src/native.ts";
@@ -93,6 +93,24 @@ describe.skipIf(!available)("cad-core native / WASM", () => {
       same(wasm.recompute(d), await native.recompute(d));
     });
   }
+
+  it("imports a mesh (STL triangles) and exports it like the WASM build", async () => {
+    // Tetrahedron with a right-angled corner at the origin, side 30: volume 30³ / 6.
+    const P = [[0, 0, 0], [30, 0, 0], [0, 30, 0], [0, 0, 30]];
+    const T = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]];
+    const part = createImportedMeshPart("tetra.stl", indexSoup(Float32Array.from(T.flatMap((t) => t.flatMap((i) => P[i]!)))));
+    part.id = "mesh";
+    const a = wasm.recompute(part);
+    const b = await native.recompute(part);
+    same(a, b);
+    expect(b.mesh!.bodies![0]!.kind).toBe("mesh");
+    expect(b.mass!.volume).toBeCloseTo(30 ** 3 / 6, 6);
+    expect(new TextDecoder().decode(await native.exportShape("stl", part.id)).split("facet normal").length - 1).toBe(4);
+    // Analysis requests: same answer through the native protocol.
+    const request = { kind: "meshFit", primitive: "plane", point: [10, 10, 0] };
+    expect(await native.query(part, request)).toEqual(wasm.query(part, request));
+    expect((await native.query(part, { kind: "meshRegions" })) as { count: number }).toMatchObject({ count: 4 });
+  });
 
   it("calls back the client for a sketch with projected edges, then reuses its cache", async () => {
     const sk = {

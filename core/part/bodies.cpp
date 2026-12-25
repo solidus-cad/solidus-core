@@ -2,6 +2,7 @@
 // Multi-body features: combine bodies, delete, move (or copy) and split a body.
 // They act on the target body (`Feature.body`, otherwise the active body) and return a BodyChanges.
 #include "part/features.hpp"
+#include "part/meshbody.hpp"
 
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
@@ -72,6 +73,7 @@ FeatureOutput buildCombineBodies(const BuildContext& ctx) {
     if (id == ctx.targetId()) throw FeatureError("Un corps ne peut pas se combiner avec lui-même");
     tools.push_back(&ctx.body(id));
     if (tools.back()->kind == BodyKind::Surface) throw FeatureError("Un corps outil est une surface : choisissez des corps solides");
+    if (tools.back()->kind == BodyKind::Mesh) throw FeatureError("Un corps outil est un maillage : choisissez des corps solides");
   }
   const std::string op = ctx.str("op");
   std::unique_ptr<BRepAlgoAPI_BooleanOperation> algo;
@@ -125,6 +127,18 @@ FeatureOutput buildMoveBody(const BuildContext& ctx) {
   rotation.SetRotation(gp_Ax1(gp::Origin(), axis), angle);
   translation.SetTranslation(gp_Vec(ctx.num("dx"), ctx.num("dy"), ctx.num("dz")));
   const bool copy = ctx.str("copy") == "yes";
+  if (base.kind == BodyKind::Mesh) {
+    // The copy of BRepBuilderAPI_Transform loses the transformation of faces without a surface: nodes rewritten.
+    Body moved = transformMeshBody(base, translation * rotation,
+                                   copy ? std::function<std::string(const std::string&)>([&](const std::string& n) { return ctx.name("copy(" + n + ")"); })
+                                        : std::function<std::string(const std::string&)>());
+    BodyChanges changes;
+    if (copy)
+      changes.created.push_back(std::move(moved));
+    else
+      changes.target = std::move(moved);
+    return changes;
+  }
   BRepBuilderAPI_Transform tr(base.shape, translation * rotation, true, false);
   Body moved;
   moved.shape = tr.Shape();

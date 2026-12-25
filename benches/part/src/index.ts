@@ -1,4 +1,5 @@
-import { SECTION_FAMILIES, THREAD_SIZE_KEY, THREADS, type Bench, type FeatureDefinition, type ParamSpec, type RefGroup } from "@solidus-cad/sdk";
+import { SECTION_FAMILIES, THREAD_SIZE_KEY, THREADS, type Bench, type FeatureDefinition, type ParamCondition, type ParamSpec, type RefGroup } from "@solidus-cad/sdk";
+import { detailFeatures, directFeatures } from "./modeling.ts";
 
 const svg = (body: string) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round">${body}</svg>`;
@@ -9,6 +10,8 @@ const ICONS = {
   twistExtrude: svg('<path d="M5 19h10l4-3H9z"/><path d="M7 16C7 11 15 12 15 7M11 16C11 11 19 12 19 7"/><path d="M9 4h10l-2 3H7z"/>'),
   thinExtrude: svg('<path d="M4 16h4V9h7l4-3h-7l-4 3"/><path d="M4 16l4-3V6M8 9V6M8 6h7" /><path d="M6 17.5h3.5V10.5" stroke-dasharray="1.5 1.5"/>'),
   revolve: svg('<path d="M12 3v18" stroke-dasharray="2 2"/><path d="M8 7h-2a2 3 0 0 0 0 10h2"/><path d="M16 7h2a2 3 0 0 1 0 10h-2"/><path d="m18 14 0 3-3 0"/>'),
+  rib: svg('<path d="M4 20V5M4 20h16"/><path d="M4 9l11 11" stroke-dasharray="2 1.5"/><path d="M6 7l11 11"/>'),
+  pull: svg('<path d="M3 19h6v-4"/><path d="M9 15c0-5 2-9 7-9h3"/><path d="M3 19v-4h6"/><path d="m17 3 3 3-3 3"/>'),
   loft: svg('<path d="M4 19h8l3-2H7z"/><path d="M6 11h10l2-2H8z"/><path d="M9 4h6l1-1h-6z"/><path d="M4 19 6 11 9 4M15 17l3-8-2-6" stroke-dasharray="2 1.5"/>'),
   sweep: svg('<path d="M4 18c4 0 5-12 10-12h6" /><ellipse cx="4" cy="18" rx="1.5" ry="3"/><ellipse cx="20" cy="6" rx="1.5" ry="3"/>'),
   hole: svg('<path d="M3 9l9-4 9 4-9 4z"/><ellipse cx="12" cy="9" rx="3" ry="1.3"/><path d="M9 9v8a3 1.3 0 0 0 6 0V9" stroke-dasharray="2 1.5"/>'),
@@ -18,12 +21,14 @@ const ICONS = {
   circularPattern: svg('<circle cx="12" cy="12" r="7" stroke-dasharray="2 2"/><circle cx="12" cy="5" r="2"/><circle cx="18" cy="15" r="2"/><circle cx="6" cy="15" r="2"/>'),
   sketchPattern: svg('<rect x="3" y="15" width="5" height="5"/><rect x="10" y="9" width="5" height="5" stroke-dasharray="2 1.5"/><rect x="16" y="3" width="5" height="5" stroke-dasharray="2 1.5"/><path d="M12.5 20h.01M18.5 14h.01"/>'),
   curvePattern: svg('<path d="M3 19c5 0 4-12 9-12s5 8 9 8" stroke-dasharray="1.5 2"/><rect x="1.5" y="16.5" width="4" height="4"/><rect x="10" y="5" width="4" height="4" stroke-dasharray="2 1.5"/><rect x="18" y="13" width="4" height="4" stroke-dasharray="2 1.5"/>'),
+  tablePattern: svg('<rect x="3" y="3" width="18" height="18" rx="1"/><path d="M3 9h18M3 15h18M9 3v18"/><rect x="12" y="11" width="3" height="3" stroke-dasharray="1.5 1"/>'),
   shell: svg('<path d="M4 8l8-4 8 4v9l-8 4-8-4z"/><path d="M7 9.5l5-2.5 5 2.5v6l-5 2.5-5-2.5z" stroke-dasharray="2 1.5"/>'),
   draft: svg('<path d="M3 20h18"/><path d="M5 20 8 5h8l3 15"/><path d="M8 20V5M16 20V5" stroke-dasharray="1.5 2"/>'),
   profile: svg('<path d="M5 6h8M5 18h8M9 6v12"/><path d="M13 6l6-3M13 18l6-3M19 3v12" stroke-dasharray="2 1.5"/>'),
   box: svg('<path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/>'),
   cylinder: svg('<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6"/>'),
   fillet: svg('<path d="M4 20V10a6 6 0 0 1 6-6h10"/><path d="M4 4h4M4 4v4" stroke-dasharray="1.5 2"/>'),
+  faceFillet: svg('<path d="M4 20V11a7 7 0 0 1 7-7h9"/><path d="M2 14h4M14 2v4" stroke-dasharray="1.5 2"/>'),
   chamfer: svg('<path d="M4 20V10l6-6h10"/><path d="M4 4h4M4 4v4" stroke-dasharray="1.5 2"/>'),
   combineBodies: svg('<rect x="3" y="7" width="11" height="11"/><rect x="10" y="4" width="11" height="11" stroke-dasharray="2 1.5"/>'),
   deleteBody: svg('<path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="M9 10l6 6M15 10l-6 6"/>'),
@@ -192,6 +197,87 @@ const sketchFeatures: FeatureDefinition[] = [
     ],
   },
 ];
+
+/** Pull: up to 6 chained segments (bend then straight), from a sketch or a planar face (core/part/pull.cpp). */
+export const PULL_MAX_SEGMENTS = 6;
+const segmentsFrom = (k: number) => Array.from({ length: PULL_MAX_SEGMENTS - k + 1 }, (_, i) => String(k + i));
+const pullSegmentParams = (k: number): ParamSpec[] => {
+  const shown: ParamCondition = { key: "segments", is: segmentsFrom(k) };
+  const seg = { fr: `Segment ${k} : `, en: `Segment ${k}: ` };
+  return [
+    { key: `angle${k}`, label: { fr: `${seg.fr}angle du coude`, en: `${seg.en}bend angle` }, kind: "angle", default: k === 1 ? "0" : "90", when: shown },
+    { key: `turn${k}`, label: { fr: `${seg.fr}direction du coude`, en: `${seg.en}bend direction` }, kind: "angle", default: "0", when: shown },
+    { key: `radius${k}`, label: { fr: `${seg.fr}rayon intérieur`, en: `${seg.en}inner radius` }, kind: "length", default: k === 1 ? "0" : "10", when: shown },
+    {
+      key: `length${k}`,
+      label: { fr: `${seg.fr}longueur`, en: `${seg.en}length` },
+      kind: "length",
+      default: "20",
+      // The length of the last segment is not used when it ends on a face.
+      when: { key: "segments", is: segmentsFrom(k + 1), or: { key: "end", is: ["length"], and: shown } },
+    },
+  ];
+};
+
+const pullFeature: FeatureDefinition = {
+  type: "pull",
+  label: { fr: "Tirer", en: "Pull" },
+  icon: ICONS.pull,
+  params: [
+    {
+      key: "from",
+      label: { fr: "Profil", en: "Profile" },
+      kind: "enum",
+      default: "sketch",
+      options: [
+        { value: "sketch", label: { fr: "Régions d'une esquisse", en: "Sketch regions" } },
+        { value: "face", label: { fr: "Face plane du corps", en: "Planar face of the body" } },
+      ],
+    },
+    { key: "sketch", label: { fr: "Esquisse", en: "Sketch" }, kind: "sketch", default: "", when: { key: "from", is: ["sketch"] } },
+    operation,
+    reverse,
+    {
+      key: "segments",
+      label: { fr: "Segments", en: "Segments" },
+      kind: "enum",
+      default: "1",
+      options: Array.from({ length: PULL_MAX_SEGMENTS }, (_, i) => ({ value: String(i + 1), label: { fr: String(i + 1), en: String(i + 1) } })),
+    },
+    ...Array.from({ length: PULL_MAX_SEGMENTS }, (_, i) => pullSegmentParams(i + 1)).flat(),
+    {
+      key: "end",
+      label: { fr: "Fin du dernier segment", en: "End of the last segment" },
+      kind: "enum",
+      default: "length",
+      options: [
+        { value: "length", label: { fr: "Longueur", en: "Length" } },
+        { value: "upToFace", label: { fr: "Jusqu'à une face (refermé sur le corps)", en: "Up to face (closed on the body)" } },
+      ],
+    },
+  ],
+  refGroups: [
+    {
+      key: "face",
+      kind: "face",
+      label: { fr: "Face à tirer", en: "Face to pull" },
+      hint: { fr: "Cliquez la face plane à tirer : elle part suivant sa normale extérieure.", en: "Click the planar face to pull: it leaves along its outer normal." },
+      min: 1,
+      max: 1,
+      filter: "solid",
+      when: { key: "from", is: ["face"] },
+    },
+    {
+      ...upToFaceGroup,
+      label: { fr: "Face d'arrivée du dernier segment", en: "End face of the last segment" },
+      hint: {
+        fr: "Cliquez la face où le dernier segment s'arrête et se soude (plane ou courbe, prolongée au-delà de ses bords).",
+        en: "Click the face where the last segment stops and merges (planar or curved, extended past its edges).",
+      },
+      when: { key: "end", is: ["upToFace"] },
+    },
+  ],
+};
 
 const yesNo = (key: string, fr: string, en: string): ParamSpec => ({ ...reverse, key, label: { fr, en } });
 
@@ -384,6 +470,39 @@ const profileFeature: FeatureDefinition = {
   ],
 };
 
+/** Rib: open sketch line thickened and extended up to the body (core/part/rib.cpp). */
+const ribFeature: FeatureDefinition = {
+  type: "rib",
+  label: { fr: "Nervure", en: "Rib" },
+  icon: ICONS.rib,
+  params: [
+    { key: "sketch", label: { fr: "Esquisse (ligne ouverte)", en: "Sketch (open line)" }, kind: "sketch", default: "" },
+    { key: "thickness", label: { fr: "Épaisseur", en: "Thickness" }, kind: "length", default: "3" },
+    {
+      key: "direction",
+      label: { fr: "Direction de la matière", en: "Material direction" },
+      kind: "enum",
+      default: "parallel",
+      options: [
+        { value: "parallel", label: { fr: "Dans le plan de l'esquisse", en: "In the sketch plane" } },
+        { value: "normal", label: { fr: "Normale au plan de l'esquisse", en: "Normal to the sketch plane" } },
+      ],
+    },
+    {
+      key: "sides",
+      label: { fr: "Côtés de la ligne", en: "Sides of the line" },
+      kind: "enum",
+      default: "both",
+      options: [
+        { value: "both", label: { fr: "Des deux côtés de la ligne", en: "Both sides of the line" } },
+        { value: "one", label: { fr: "D'un seul côté", en: "One side" } },
+      ],
+    },
+    { ...yesNo("flip", "Épaisseur de l'autre côté", "Thickness on the other side"), when: { key: "sides", is: ["one"] } },
+    yesNo("reverse", "Inverser le sens de la matière", "Reverse material direction"),
+  ],
+};
+
 const patternFeatures: FeatureDefinition[] = [
   {
     type: "mirror",
@@ -479,6 +598,37 @@ const patternFeatures: FeatureDefinition[] = [
       yesNo("reverse", "Partir de l'autre extrémité", "Start from the other end"),
     ],
   },
+  {
+    type: "tablePattern",
+    label: { fr: "Répétition sur tableau", en: "Table-driven pattern" },
+    icon: ICONS.tablePattern,
+    params: [
+      { key: "feature", label: { fr: "Fonction à répéter", en: "Feature to pattern" }, kind: "feature", default: "" },
+      {
+        key: "reference",
+        label: { fr: "Coordonnées", en: "Coordinates" },
+        kind: "enum",
+        default: "relative",
+        options: [
+          { value: "relative", label: { fr: "Décalages depuis l'original", en: "Offsets from the original" } },
+          { value: "absolute", label: { fr: "Positions du centre de chaque copie", en: "Positions of the centre of each copy" } },
+        ],
+      },
+      { key: "axis", label: { fr: "Axe de rotation (par le centre de la copie)", en: "Rotation axis (through the copy centre)" }, kind: "enum", default: "Z", options: axisOptions },
+      {
+        key: "positions",
+        label: { fr: "Positions des copies", en: "Copy positions" },
+        kind: "table",
+        default: "[]",
+        columns: [
+          { label: { fr: "X", en: "X" }, kind: "length" },
+          { label: { fr: "Y", en: "Y" }, kind: "length" },
+          { label: { fr: "Z", en: "Z" }, kind: "length" },
+          { label: { fr: "Rotation", en: "Rotation" }, kind: "angle", optional: true },
+        ],
+      },
+    ],
+  },
 ];
 
 const features: FeatureDefinition[] = [
@@ -516,7 +666,32 @@ const features: FeatureDefinition[] = [
     type: "fillet",
     label: { fr: "Congé", en: "Fillet" },
     icon: ICONS.fillet,
-    params: [{ key: "radius", label: { fr: "Rayon", en: "Radius" }, kind: "length", default: "3" }],
+    params: [
+      { key: "radius", label: { fr: "Rayon", en: "Radius" }, kind: "length", default: "3" },
+      {
+        key: "mode",
+        label: { fr: "Évolution le long de l'arête", en: "Variation along the edge" },
+        kind: "enum",
+        default: "constant",
+        options: [
+          { value: "constant", label: { fr: "Constant", en: "Constant" } },
+          { value: "variable", label: { fr: "Variable le long de l'arête", en: "Variable along the edge" } },
+        ],
+      },
+      // Variable: "radius" at the start = end of the edge (or chain of tangent edges) closest to the part origin.
+      { key: "radius2", label: { fr: "Rayon à l'extrémité la plus éloignée de l'origine", en: "Radius at the end farthest from the origin" }, kind: "length", default: "6", when: { key: "mode", is: ["variable"] } },
+      {
+        key: "points",
+        label: { fr: "Rayons intermédiaires", en: "Intermediate radii" },
+        kind: "table",
+        default: "[]",
+        columns: [
+          { label: { fr: "Position", en: "Position" }, kind: "percent" },
+          { label: { fr: "Rayon", en: "Radius" }, kind: "length" },
+        ],
+        when: { key: "mode", is: ["variable"] },
+      },
+    ],
     refs: {
       kind: "edge",
       label: { fr: "Arêtes", en: "Edges" },
@@ -527,12 +702,53 @@ const features: FeatureDefinition[] = [
     type: "chamfer",
     label: { fr: "Chanfrein", en: "Chamfer" },
     icon: ICONS.chamfer,
-    params: [{ key: "distance", label: { fr: "Distance", en: "Distance" }, kind: "length", default: "2" }],
+    params: [
+      {
+        key: "mode",
+        label: { fr: "Type", en: "Type" },
+        kind: "enum",
+        default: "distance",
+        options: [
+          { value: "distance", label: { fr: "Distances égales", en: "Equal distances" } },
+          { value: "twoDistances", label: { fr: "Deux distances", en: "Two distances" } },
+          { value: "distanceAngle", label: { fr: "Distance et angle", en: "Distance and angle" } },
+        ],
+      },
+      { key: "distance", label: { fr: "Distance", en: "Distance" }, kind: "length", default: "2" },
+      { key: "distance2", label: { fr: "Seconde distance", en: "Second distance" }, kind: "length", default: "4", when: { key: "mode", is: ["twoDistances"] } },
+      { key: "angle", label: { fr: "Angle depuis la face de référence", en: "Angle from the reference face" }, kind: "angle", default: "30", when: { key: "mode", is: ["distanceAngle"] } },
+      { ...yesNo("flip", "Mesurer la distance sur l'autre face", "Measure the distance on the other face"), when: { key: "mode", is: ["twoDistances", "distanceAngle"] } },
+    ],
     refs: {
       kind: "edge",
       label: { fr: "Arêtes", en: "Edges" },
       hint: { fr: "Cliquez les arêtes dans la vue. Aucune arête : toutes les arêtes.", en: "Click edges in the view. No edge: all edges." },
     },
+  },
+  {
+    type: "faceFillet",
+    label: { fr: "Congé de faces", en: "Face fillet" },
+    icon: ICONS.faceFillet,
+    params: [{ key: "radius", label: { fr: "Rayon", en: "Radius" }, kind: "length", default: "3" }],
+    // Faces of each side: the fillet rounds the edges they share (adjacent faces).
+    refGroups: [
+      {
+        key: "faces1",
+        kind: "face",
+        label: { fr: "Faces du premier côté", en: "First side faces" },
+        hint: { fr: "Cliquez les faces d'un côté du congé.", en: "Click the faces on one side of the fillet." },
+        min: 1,
+        filter: "solid",
+      },
+      {
+        key: "faces2",
+        kind: "face",
+        label: { fr: "Faces du second côté", en: "Second side faces" },
+        hint: { fr: "Cliquez les faces de l'autre côté : elles doivent toucher celles du premier côté.", en: "Click the faces on the other side: they must touch those of the first side." },
+        min: 1,
+        filter: "solid",
+      },
+    ],
   },
   {
     type: "shell",
@@ -634,6 +850,9 @@ export const planeFeature: FeatureDefinition = {
 const RIBBON_LABELS: Record<string, { fr: string; en: string }> = {
   sketchPattern: { fr: "Sur points", en: "On points" },
   curvePattern: { fr: "Sur courbe", en: "Along curve" },
+  tablePattern: { fr: "Sur tableau", en: "From table" },
+  // Not "Congé de faces": the ribbon button "Congé" must stay unique.
+  faceFillet: { fr: "Raccord de faces", en: "Face blend" },
 };
 
 const command = (f: FeatureDefinition) => ({
@@ -705,17 +924,55 @@ const bodyFeatures: FeatureDefinition[] = [
   },
 ];
 
+/**
+ * Features that add or remove a tool: they also act on a mesh body (STL…), whose result stays a mesh (core/part/meshedit.cpp).
+ * Same list as the TargetKind::SolidOrMesh registrations of cad-core (core/part/registry.cpp).
+ */
+export const MESH_TARGET_TYPES = [
+  "box",
+  "cylinder",
+  "extrude",
+  "twistExtrude",
+  "thinExtrude",
+  "revolve",
+  "sweep",
+  "loft",
+  "hole",
+  "slot",
+  "profile",
+  "mirror",
+  "linearPattern",
+  "circularPattern",
+  "importStep",
+];
+for (const f of [...sketchFeatures, ...holeFeatures, profileFeature, ...patternFeatures, ...features, importFeature])
+  if (MESH_TARGET_TYPES.includes(f.type) && !f.bodyTarget) f.bodyTarget = "solidOrMesh";
+
 export const partBench: Bench = {
   id: "part",
   label: { fr: "Pièce", en: "Part" },
-  features: [...sketchFeatures, ...holeFeatures, profileFeature, ...patternFeatures, ...features, ...bodyFeatures, planeFeature, importFeature],
+  features: [...sketchFeatures, pullFeature, ribFeature, ...holeFeatures, profileFeature, ...patternFeatures, ...features, ...bodyFeatures, planeFeature, importFeature],
   ribbon: [
     { label: { fr: "Esquisse", en: "Sketch" }, commands: sketchFeatures.slice(0, 1).map(command) },
     { label: { fr: "Référence", en: "Reference" }, commands: [planeFeature].map(command) },
-    { label: { fr: "Depuis une esquisse", en: "From sketch" }, stacked: true, commands: [...sketchFeatures.slice(1), ...holeFeatures, profileFeature].map(command) },
+    { label: { fr: "Depuis une esquisse", en: "From sketch" }, stacked: true, commands: [...sketchFeatures.slice(1), pullFeature, ribFeature, ...holeFeatures, profileFeature].map(command) },
     { label: { fr: "Répétition", en: "Pattern" }, stacked: true, commands: patternFeatures.map(command) },
     { label: { fr: "Primitives", en: "Primitives" }, stacked: true, commands: features.slice(0, 2).map(command) },
     { label: { fr: "Finition", en: "Dress-up" }, stacked: true, commands: features.slice(2).map(command) },
     { label: { fr: "Corps", en: "Bodies" }, stacked: true, commands: bodyFeatures.map(command) },
   ],
 };
+
+// Modeling details and direct editing (modeling.ts): a group after Dress-up.
+partBench.features.push(...detailFeatures);
+partBench.ribbon.splice(partBench.ribbon.findIndex((g) => g.label.en === "Dress-up") + 1, 0, {
+  label: { fr: "Détails", en: "Details" },
+  stacked: true,
+  commands: detailFeatures.map(command),
+});
+partBench.features.push(...directFeatures);
+partBench.ribbon.splice(partBench.ribbon.findIndex((g) => g.label.en === "Details") + 1, 0, {
+  label: { fr: "Édition directe", en: "Direct editing" },
+  stacked: true,
+  commands: directFeatures.map(command),
+});

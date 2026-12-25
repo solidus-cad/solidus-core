@@ -39,10 +39,10 @@ test("assembly: exploded view with its distance", async ({ page }) => {
   await page.waitForTimeout(200);
   const shot2 = await viewport.screenshot();
   expect(shot2.equals(shot1)).toBe(false);
-  await page.locator(".explode-controls select").selectOption("z");
+  await page.locator(".explode-controls select.explode-axis").selectOption("z");
   await page.waitForTimeout(200);
   if (process.env.EXPLODE_SHOTS) await viewport.screenshot({ path: `${process.env.EXPLODE_SHOTS}/explode-z.png` });
-  await page.locator(".explode-controls select").selectOption("radial");
+  await page.locator(".explode-controls select.explode-axis").selectOption("radial");
   await page.waitForTimeout(200);
   if (process.env.EXPLODE_SHOTS) await page.screenshot({ path: `${process.env.EXPLODE_SHOTS}/explode.png` });
 

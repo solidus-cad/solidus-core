@@ -33,6 +33,20 @@ using Json = nlohmann::ordered_json;
 class FeatureError : public std::runtime_error {
 public:
   using std::runtime_error::runtime_error;
+  /// Error with a stable code and structured details, for the recompute report (codes: core/CONCEPTION.md,
+  /// "Recompute report"). Without a code, the engine derives one from the message.
+  static FeatureError coded(std::string code, const std::string& message, Json details = Json::object()) {
+    FeatureError e(message);
+    e.code_ = std::move(code);
+    e.details_ = std::move(details);
+    return e;
+  }
+  const std::string& code() const { return code_; }
+  const Json& details() const { return details_; }
+
+private:
+  std::string code_;
+  Json details_ = Json::object();
 };
 
 /// Volume added (or removed) by a feature, before combination with the body: mirror and pattern features repeat it.
@@ -44,8 +58,9 @@ struct Tool {
 
 struct SheetState;
 
-/// Kind of a body: closed volume (solid) or surface (open shell, no volume).
-enum class BodyKind { Solid, Surface };
+/// Kind of a body: closed volume (solid), surface (open shell, no volume) or mesh (triangles only: faces without a
+/// surface carrying a Poly_Triangulation, see part/meshbody.hpp). A mesh never goes through an OCCT B-rep algorithm.
+enum class BodyKind { Solid, Surface, Mesh };
 
 /// Body produced by a feature: the shape and the topological names of its faces.
 struct Body {
@@ -200,8 +215,9 @@ private:
 
 using FeatureBuilder = std::function<FeatureOutput(const BuildContext&)>;
 
-/// Body a feature accepts as target: a solid only (volume operations), or any body.
-enum class TargetKind { Solid, Any };
+/// Body a feature accepts as target: a solid only (volume operations), any body, a mesh only (mesh editing), or a solid
+/// or a mesh (features adding or removing a tool: on a mesh, the tool is meshed and combined by Manifold).
+enum class TargetKind { Solid, Any, Mesh, SolidOrMesh };
 
 class FeatureRegistry {
 public:

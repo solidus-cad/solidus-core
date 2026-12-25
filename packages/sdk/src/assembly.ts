@@ -28,6 +28,11 @@ export interface AssemblyComponent {
   fixed?: boolean;
   hidden?: boolean;
   /**
+   * Suppressed occurrence (set by the active configuration): ignored by the solve, the display, the bill of materials,
+   * the interferences and the drawings; its constraints are inactive.
+   */
+  suppressed?: boolean;
+  /**
    * Color of this occurrence (#rrggbb): replaces the part's color, colored faces included, for this occurrence only.
    * On a sub-assembly, applies to all its parts (the outermost occurrence wins).
    */
@@ -41,6 +46,28 @@ export interface AssemblyComponent {
    * and the pattern parameters, recomputed on each solve. Not moved by the solver.
    */
   pattern?: { id: string; seed: string; index: number };
+  /** Fastener placed by the bolting wizard (Fasteners module): standard, size, class and tightening data. */
+  fastener?: FastenerData;
+}
+
+/** Fastener of a bolted joint (screw, nut or washer) and its tightening (simplified VDI 2230). */
+export interface FastenerData {
+  kind: "screw" | "nut" | "washer";
+  /** "ISO 4762", "ISO 4017", "ISO 4032", "ISO 7089". */
+  standard: string;
+  /** Nominal diameter (mm), metric coarse thread. */
+  d: number;
+  /** Nominal length of a screw (mm). */
+  length?: number;
+  /** Property class of the screw ("8.8", "10.9", "12.9", "A2-70", "A4-80"). */
+  grade: string;
+  /** Friction coefficient used for the torque. */
+  mu: number;
+  /** Tightening torque (N·m) and assembly preload (N). */
+  torque: number;
+  preload: number;
+  /** Joint identifier: the screw, washers and nut of one hole share it. */
+  joint: string;
 }
 
 /** Kinds of component pattern (Assembly › Pattern group). */
@@ -268,6 +295,52 @@ export interface AssemblyDocument {
   comments?: DocComment[];
   /** PMI annotations: 3D dimensions kept on the assembly (Tools tab). No effect on the solve. */
   pmi?: PmiNote[];
+  /** Named exploded views, made of ordered steps (display only: positions and mates are not modified). */
+  explodedViews?: ExplodedView[];
+  /** Configurations (variants, build states): named sets of visibility, suppression and mate values. */
+  configurations?: AssemblyConfiguration[];
+  /** Active configuration (`AssemblyConfiguration.id`); absent: the assembly as it is, no configuration. */
+  activeConfiguration?: string;
+}
+
+/**
+ * Step of an exploded view: the listed occurrences move together by `distance` mm along `direction`
+ * (assembly frame), or away from the center of the assembly ("radial"), after the previous steps.
+ */
+export interface ExplodeStep {
+  id: string;
+  /** Moved occurrences (paths: top-level occurrence, or "subassembly/part"); a path moves all the parts below it. */
+  components: string[];
+  /** Direction in the assembly frame (normalised when used), or radial from the center of the assembly. */
+  direction: [number, number, number] | "radial";
+  /** Travel (mm). */
+  distance: number;
+}
+
+/** Named exploded view: steps played in order (assembly instructions, drawing views, Motion replay). */
+export interface ExplodedView {
+  id: string;
+  name: string;
+  steps: ExplodeStep[];
+  /** Trail lines shown (assembled position → exploded position). Default: yes. */
+  trails?: boolean;
+}
+
+/**
+ * Assembly configuration: state recorded for each occurrence and constraint while it is active, applied again when
+ * it is activated. Occurrences and constraints not listed keep their default state (shown, active, own value).
+ */
+export interface AssemblyConfiguration {
+  id: string;
+  name: string;
+  /** Hidden occurrences (top-level identifiers). */
+  hidden?: string[];
+  /** Suppressed occurrences: out of the solve, of the display, of the bill of materials and of the drawings. */
+  suppressed?: string[];
+  /** Constraint values (expressions) and suppressed constraints, by constraint identifier. */
+  mates?: Record<string, { value?: string; suppressed?: boolean }>;
+  /** Description shown in the list (build state, customer variant…). */
+  description?: string;
 }
 
 /** What a document records of its provenance in the catalog: (library, family, version, configuration). */

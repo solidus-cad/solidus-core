@@ -3,11 +3,15 @@
 
 mod config;
 mod convert;
+mod dnc;
 mod files;
+mod helpers;
 mod kernel;
 mod links;
 mod migrate;
 mod oauth;
+mod post;
+mod slicers;
 mod thumbnail;
 mod windows;
 
@@ -47,10 +51,14 @@ fn main() {
         // Windows 11: hovering the maximize button of the integrated title bar shows the Snap Layouts.
         .plugin(tauri_plugin_snap_layout::init().button_id("titlebar-maximize").build())
         .manage(kernel::Kernel::default())
+        .manage(helpers::Helpers::default())
         .manage(windows::CloseGuard::default());
     #[cfg(not(feature = "official"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
         kernel::kernel_exchange,
+        kernel::kernel_stop,
+        helpers::helper_exchange,
+        helpers::helper_stop,
         files::fs_read,
         files::fs_write,
         files::fs_exists,
@@ -61,6 +69,22 @@ fn main() {
         convert::converter_folder,
         convert::converter_folder_open,
         convert::converter_run,
+        post::post_programs,
+        post::post_register,
+        post::post_remove,
+        post::post_run,
+        slicers::slicer_list,
+        slicers::slicer_open,
+        dnc::dnc_destinations,
+        dnc::dnc_save,
+        dnc::dnc_remove,
+        dnc::dnc_set_password,
+        dnc::dnc_has_password,
+        dnc::dnc_forget_password,
+        dnc::dnc_send,
+        dnc::dnc_serial_ports,
+        dnc::dnc_progress,
+        dnc::dnc_cancel,
         windows::window_new,
         windows::window_guard_close,
         windows::window_close_now,
@@ -70,6 +94,9 @@ fn main() {
     #[cfg(feature = "official")]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build()).invoke_handler(tauri::generate_handler![
         kernel::kernel_exchange,
+        kernel::kernel_stop,
+        helpers::helper_exchange,
+        helpers::helper_stop,
         files::fs_read,
         files::fs_write,
         files::fs_exists,
@@ -80,6 +107,22 @@ fn main() {
         convert::converter_folder,
         convert::converter_folder_open,
         convert::converter_run,
+        post::post_programs,
+        post::post_register,
+        post::post_remove,
+        post::post_run,
+        slicers::slicer_list,
+        slicers::slicer_open,
+        dnc::dnc_destinations,
+        dnc::dnc_save,
+        dnc::dnc_remove,
+        dnc::dnc_set_password,
+        dnc::dnc_has_password,
+        dnc::dnc_forget_password,
+        dnc::dnc_send,
+        dnc::dnc_serial_ports,
+        dnc::dnc_progress,
+        dnc::dnc_cancel,
         windows::window_new,
         windows::window_guard_close,
         windows::window_close_now,
@@ -101,7 +144,10 @@ fn main() {
                 }
             }
             // A closed window no longer needs its kernel.
-            WindowEvent::Destroyed => window.app_handle().state::<kernel::Kernel>().release(window.label()),
+            WindowEvent::Destroyed => {
+                window.app_handle().state::<kernel::Kernel>().release(window.label());
+                window.app_handle().state::<helpers::Helpers>().release(window.label());
+            }
             _ => {}
         })
         .setup(move |app| {
@@ -115,11 +161,11 @@ fn main() {
             });
             windows::open_main(app.handle(), &open)?;
             if let Some(error) = loaded.error {
-                app.dialog().message(error).title("Solidus — cad.config.toml").kind(MessageDialogKind::Warning).show(|_| {});
+                app.dialog().message(error).title("cadycam — cad.config.toml").kind(MessageDialogKind::Warning).show(|_| {});
             }
             app.manage(loaded.config);
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("Solidus failed to start");
+        .expect("cadycam failed to start");
 }

@@ -7,7 +7,7 @@ import { activeKind, openLinkedPart, openOrCreateAssembly, setWs, ws } from "../
 import { SketchRibbon } from "../sketch/SketchRibbon.tsx";
 import { AssemblyRibbon } from "../assembly/AssemblyRibbon.tsx";
 import { Sketch3DRibbon } from "../sketch3d/Sketch3DRibbon.tsx";
-import { closeModuleContexts, closeModuleOverlays, docKind, moduleOverlayOn } from "../host.ts";
+import { closeModuleContexts, closeModuleOverlays, contributions, docKind, moduleOverlayOn } from "../host.ts";
 import { closeMeasure, measure, openMeasure } from "../measure.ts";
 import { MeasureRibbon } from "../components/MeasurePanel.tsx";
 import { DeclarativeRibbon } from "../components/DeclarativeRibbon.tsx";
@@ -25,6 +25,13 @@ const overlayOn = () => measure.on || moduleOverlayOn();
 
 /** License of the workbench displayed on an assembly: frame or CAM program machine (the assembly is free). */
 const assemblyNeeds = (): Feature | undefined => (ws.frame ? "frame" : ws.camReturn ? "cam" : undefined);
+
+/** Command groups contributed by modules to a part workbench (`benchRibbonGroups`), after its own. */
+const moduleGroups = (bench: string) =>
+  contributions("benchRibbonGroups")
+    .filter((g) => g.bench === bench)
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+    .map((g) => g.group);
 
 /** Built-in part workbenches, at the head of the ribbon; those of plugins come after the built-in workbenches. */
 const BUILTIN_BENCHES = ["part", "sheetmetal"];
@@ -46,7 +53,7 @@ function benchTab(b: Bench, index: number): RibbonTab {
       // From an assembly or a drawing: the part linked to the displayed document.
       openLinkedPart();
     },
-    body: () => <DeclarativeRibbon groups={b.ribbon} />,
+    body: () => <DeclarativeRibbon groups={[...b.ribbon, ...moduleGroups(b.id)]} />,
     owns: () => activeKind() === "part" && !editingSketch() && partBenchId() === b.id,
     needs: () => benchFeature(b.id),
   };

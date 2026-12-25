@@ -1,8 +1,8 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { createPartDocument, type MeshPayload } from "@solidus-cad/sdk";
+import { createImportedMeshPart, createPartDocument, indexSoup, type MeshPayload } from "@solidus-cad/sdk";
 import { SketchSolver } from "@solidus-cad/sketch";
 import { WasmKernelEngine } from "../../kernel-wasm/src/engine.ts";
-import { edgeRef, faceRef, matchRef, mateRefOf, planarFace } from "../src/refpick.ts";
+import { edgeRef, faceBodyKind, faceRef, matchRef, mateRefOf, meshRegionPlane, planarFace } from "../src/refpick.ts";
 
 let engine: WasmKernelEngine;
 beforeAll(async () => {
@@ -71,5 +71,32 @@ describe("named references (MeshPayload.names, cad-core)", () => {
     expect(matchRef(m, ref, 1e-3)).toBe(3);
     // Unknown name: geometric fallback (here, nothing within the tolerance).
     expect(matchRef(m, { ...ref, name: "absent" }, 1e-3)).toBe(-1);
+  });
+});
+
+describe("meshRegionPlane", () => {
+  /** Imported mesh body: a cube of side 20 (12 triangles), through the kernel. */
+  function cubeMesh(): MeshPayload {
+    const s = 20;
+    const P = [[0, 0, 0], [s, 0, 0], [s, s, 0], [0, s, 0], [0, 0, s], [s, 0, s], [s, s, s], [0, s, s]];
+    const T = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]];
+    const d = createImportedMeshPart("cube.stl", indexSoup(Float32Array.from(T.flatMap((t) => t.flatMap((i) => P[i]!)))));
+    return engine.recompute(d).mesh!;
+  }
+
+  it("gives the plane of the flat region around the clicked triangle of a mesh body, not of the whole face", () => {
+    const m = cubeMesh();
+    expect(faceBodyKind(m, 0)).toBe("mesh");
+    expect(planarFace(m, 0)).toBeNull();
+    // Every triangle: its side of the cube, centred (the two triangles of the side are merged).
+    for (let t = 0; t < m.indices.length / 3; t++) {
+      const plane = meshRegionPlane(m, 0, t)!;
+      const axis = plane.n.findIndex((v) => Math.abs(v) > 0.999);
+      expect(axis).toBeGreaterThanOrEqual(0);
+      const side = plane.n[axis]! > 0 ? 20 : 0;
+      expect(plane.p[axis]).toBeCloseTo(side, 6);
+      for (let k = 0; k < 3; k++) if (k !== axis) expect(plane.p[k]).toBeCloseTo(10, 6);
+    }
+    expect(meshRegionPlane(m, 0, 99)).toBeNull();
   });
 });

@@ -87,5 +87,9 @@
  "mot.noEncoder": "이 브라우저는 동영상을 인코딩할 수 없습니다(WebCodecs를 사용할 수 없음).",
  "mot.webmFallback": "H.264를 사용할 수 없습니다. 동영상이 WebM으로 저장됩니다.",
  "mot.videoCancelled": "동영상 내보내기가 취소되었습니다.",
- "mot.videoSaved": "동영상이 저장되었습니다."
+ "mot.videoSaved": "동영상이 저장되었습니다.",
+ "mot.g.explode": "분해",
+ "mot.explodeView": "분해도",
+ "mot.explodePlay": "분해 재생",
+ "mot.explodeAssemble": "다시 조립"
 }

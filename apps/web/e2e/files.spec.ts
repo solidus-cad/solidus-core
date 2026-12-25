@@ -121,6 +121,8 @@ test("pack: tree of files, relative references, reopened complete after import",
   await page.addInitScript(() => {
     localStorage.clear();
     localStorage.setItem("cad.lang", "fr");
+    // File › Import explains the formats read through the external converter first (2.0): already seen.
+    localStorage.setItem("cad.importFormats", "1");
     // Parts go to a subfolder, zips to the origin root (outside the project folder).
     const w = window as unknown as Record<string, unknown>;
     w.showSaveFilePicker = async (o: { suggestedName: string }) => {

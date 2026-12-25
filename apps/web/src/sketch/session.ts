@@ -16,9 +16,13 @@ import {
   type SkDimension,
   type SketchData,
   type SkGeometry,
+  type SkPattern,
 } from "@solidus-cad/sdk";
 import {
   analyzeProfiles,
+  blockCoincidence,
+  expandInstanceDeletion,
+  isInstancePoint,
   closeGaps,
   filletCorner,
   findGaps,
@@ -27,6 +31,8 @@ import {
   measureDimension,
   offsetCurves,
   pointMap,
+  deletePattern,
+  explodePattern,
   SketchSolver,
   trimSketch,
   type Gap,
@@ -36,13 +42,14 @@ import { datumFrame, editingSketch, parameterScope, recompute, state, updateSket
 import { t, type TKey } from "../i18n.ts";
 import { encodeLen, isInch, lenExpr, MM_PER_INCH } from "../units.ts";
 import { textContours, type TextStyle } from "./text.ts";
+import { onSolved, resetDiagnosis } from "./diagnosis.ts";
 
 /**
  * Sketch editing session: active tool, selection, local solving (PlaneGCS in the main thread),
  * history specific to the sketch. The changes are applied to the feature being edited.
  */
 
-export type Tool = "select" | "line" | "rect" | "rectCenter" | "circle" | "arc" | "spline" | "point" | "dimension" | "constraint" | "trim" | "fillet" | "project" | "text" | "mirror";
+export type Tool = "select" | "line" | "rect" | "rectCenter" | "slot" | "circle" | "arc" | "spline" | "point" | "dimension" | "constraint" | "trim" | "fillet" | "project" | "text" | "mirror" | "pattern";
 
 /** Point designated by the user: existing point (id) or new position. */
 export interface PickPoint {
@@ -61,6 +68,8 @@ export type Pending =
   | { tool: "line"; start: PickPoint; first: PickPoint }
   | { tool: "rect" | "rectCenter" | "circle"; start: PickPoint }
   | { tool: "arc"; center: PickPoint; start?: PickPoint }
+  /** Slot: centre of the first end, then of the second end (`end`), then the width. */
+  | { tool: "slot"; start: PickPoint; end?: PickPoint }
   /** Spline: points it goes through, in order. */
   | { tool: "spline"; through: PickPoint[] }
   | { tool: "dimension"; first: string };
@@ -101,6 +110,8 @@ interface Session {
   /** Mirror tool: axis line (sketch line, sketch axis or external line) and step being picked. */
   mirrorAxis: string | null;
   mirrorStep: "items" | "axis";
+  /** Live pattern tool: pattern being edited (null: not created yet), kind, and what the clicks in the view pick. */
+  pattern: { id: string | null; kind: "linear" | "circular"; step: "items" | "ref" } | null;
 }
 
 export const [session, setSession] = createStore<Session>({
@@ -127,6 +138,7 @@ export const [session, setSession] = createStore<Session>({
   construction: false,
   mirrorAxis: null,
   mirrorStep: "items",
+  pattern: null,
 });
 
 let solver: SketchSolver | null = null;
@@ -142,6 +154,7 @@ const clone = <T>(v: T): T => JSON.parse(JSON.stringify(unwrap(v))) as T;
 
 export function startSession(): void {
   past.length = future.length = 0;
+  resetDiagnosis();
   setSession({
     // New sketch: line, or point when it is drawn for a hole (hole centres).
     tool: state.editing?.isNew ? (state.sketchFor?.type === "hole" ? "point" : "line") : "select",
@@ -180,6 +193,8 @@ export function solveNow(drag?: Record<string, { x: number; y: number }>): void 
     });
     if (!drag) setSession("dof", r.dof);
   });
+  // Over-constrained: why (minimal sets of constraints), shown in the panel.
+  if (!drag) onSolved(solver, unwrap(sk), r);
 }
 
 /** Edit with history entry, solving and model recompute. */
@@ -220,7 +235,7 @@ export function sketchRedo(): void {
 }
 
 export function setTool(tool: Tool, dimKind: DimensionTool = null, constraintCmd: ConstraintCommand | null = null): void {
-  setSession({ tool, pending: null, message: "", dimKind, constraintCmd, mirrorAxis: null });
+  setSession({ tool, pending: null, message: "", dimKind, constraintCmd, mirrorAxis: null, pattern: tool === "pattern" ? session.pattern : null });
   pruneNow();
 }
 
@@ -250,7 +265,8 @@ function kindOf(id: string): string | undefined {
 
 /** Returns the id of the point (existing or created in `s`). */
 function ensurePoint(s: SketchData, p: PickPoint): string {
-  if (p.id) return p.id;
+  // A pattern copy is regenerated at each solve: a new point is drawn where it is instead.
+  if (p.id && !isPatternCopy(p.id)) return p.id;
   const id = newId();
   s.geometry.push({ id, type: "point", x: p.x, y: p.y });
   if (p.mid) s.constraints.push({ id: newId(), type: "midpoint", point: id, curve: p.mid });
@@ -310,6 +326,50 @@ export function addRect(a: PickPoint, b: PickPoint, centered: boolean, construct
       s.geometry.push({ id: diag, type: "line", p1: p0, p2: p2, construction: true });
       s.constraints.push({ id: newId(), type: "midpoint", point: center, curve: diag });
     }
+  });
+}
+
+/** Geometry of a slot whose end centres are `a` and `b` and whose half width is the distance from `w` to the axis. */
+export function slotShape(a: { x: number; y: number }, b: { x: number; y: number }, w: { x: number; y: number }) {
+  const len = Math.hypot(b.x - a.x, b.y - a.y);
+  if (len < 1e-6) return null;
+  const u = { x: (b.x - a.x) / len, y: (b.y - a.y) / len };
+  const n = { x: -u.y, y: u.x };
+  const r = Math.abs((w.x - a.x) * n.x + (w.y - a.y) * n.y);
+  if (r < 1e-6) return null;
+  const at = (p: { x: number; y: number }, k: number) => ({ x: p.x + k * r * n.x, y: p.y + k * r * n.y });
+  return { r, u, n, a1: at(a, 1), a2: at(a, -1), b1: at(b, 1), b2: at(b, -1) };
+}
+
+/**
+ * Slot (oblong): two half circles around the end centres `a` and `b`, joined by two straight sides tangent to them,
+ * half width = distance from `w` to the axis. Constraints: sides tangent to the ends, ends of equal radius, and the
+ * axis kept as a construction line (length and angle dimensionable).
+ */
+export function addSlot(a: PickPoint, b: PickPoint, w: { x: number; y: number }, construction = false): void {
+  const g = slotShape(a, b, w);
+  if (!g) return;
+  sketchOp((s) => {
+    const ca = ensurePoint(s, a);
+    const cb = ensurePoint(s, b);
+    if (ca === cb) return;
+    const [pa1, pa2, pb1, pb2] = [g.a1, g.a2, g.b1, g.b2].map((p) => ensurePoint(s, p)) as [string, string, string, string];
+    const [side1, side2, endB, endA, axis] = [newId(), newId(), newId(), newId(), newId()];
+    // Counterclockwise contour: side a2 → b2, half circle around b (b2 → b1), side b1 → a1, half circle around a (a1 → a2).
+    s.geometry.push(
+      { id: side1, type: "line", p1: pa2, p2: pb2, construction },
+      { id: endB, type: "arc", c: cb, start: pb2, end: pb1, construction },
+      { id: side2, type: "line", p1: pb1, p2: pa1, construction },
+      { id: endA, type: "arc", c: ca, start: pa1, end: pa2, construction },
+      { id: axis, type: "line", p1: ca, p2: cb, construction: true },
+    );
+    s.constraints.push(
+      { id: newId(), type: "tangent", a: side1, b: endB },
+      { id: newId(), type: "tangent", a: side2, b: endB },
+      { id: newId(), type: "tangent", a: side2, b: endA },
+      { id: newId(), type: "tangent", a: side1, b: endA },
+      { id: newId(), type: "equal", a: endA, b: endB },
+    );
   });
 }
 
@@ -412,6 +472,7 @@ function constraintRefs(c: SkConstraint): string[] {
     case "equal":
     case "tangent":
     case "concentric":
+    case "coincident":
       return [c.a, c.b];
     case "pointOnCurve":
     case "midpoint":
@@ -426,6 +487,7 @@ function constraintRefs(c: SkConstraint): string[] {
 
 /** Removes ids and everything that depends on them (constraints, dimensions, orphan points). */
 function removeIds(s: SketchData, ids: Set<string>): void {
+  expandInstanceDeletion(s, ids);
   const curves = s.geometry.filter((g) => ids.has(g.id) && g.type !== "point");
   s.geometry = s.geometry.filter((g) => !ids.has(g.id));
   // Orphan points of the deleted curves.
@@ -437,13 +499,19 @@ function removeIds(s: SketchData, ids: Set<string>): void {
   s.geometry = s.geometry.filter((g) => !ids.has(g.id));
   s.constraints = s.constraints.filter((c) => !ids.has(c.id) && !constraintRefs(c).some((r) => ids.has(r)));
   s.dimensions = s.dimensions.filter((d) => !ids.has(d.id) && !ids.has(d.a) && !(d.b && ids.has(d.b)));
+  prunePatterns(s, ids);
 }
 
 export function deleteSelection(): void {
   const sel = new Set(session.selection);
   sel.delete(SKETCH_ORIGIN);
   if (sel.size === 0) return;
-  sketchOp((s) => removeIds(s, sel));
+  // A pattern copy cannot be deleted alone: its pattern is.
+  const patterns = new Set([...sel].flatMap((id) => geo(id)?.pattern ?? []));
+  sketchOp((s) => {
+    for (const p of patterns) deletePattern(s, p);
+    removeIds(s, new Set([...sel].filter((id) => !isPatternCopy(id))));
+  });
   setSession("selection", []);
 }
 
@@ -583,6 +651,7 @@ export function constraintPick(id: string | null): void {
 
 /** Applies the constraint to the elements; returns the error message if they do not suit it. */
 function applyConstraint(cmd: ConstraintCommand, ids: string[]): string | null {
+  if (ids.some(isPatternCopy)) return t("sk.e.patternCopy");
   const sel = ids.filter((id) => kindOf(id));
   const kinds = sel.map((id) => kindOf(id)!);
   const lines = sel.filter((_, i) => kinds[i] === "line");
@@ -598,7 +667,9 @@ function applyConstraint(cmd: ConstraintCommand, ids: string[]): string | null {
         // Fixed point kept: origin, then external reference.
         const keep = points.includes(SKETCH_ORIGIN) ? SKETCH_ORIGIN : (points.find((p) => geo(p)?.external) ?? points[0]!);
         sketchOp((s) => {
-          for (const p of points) if (p !== keep) mergePoints(s, keep, p);
+          // Points of block instances are not merged away (they hold the rigid body): coincident constraint instead.
+          if (points.some((p) => isInstancePoint(s, p))) for (const [k, p] of blockCoincidence(s, points, newId)) mergePoints(s, k, p);
+          else for (const p of points) if (p !== keep) mergePoints(s, keep, p);
         });
         return null;
       }
@@ -647,6 +718,7 @@ function round(v: number, type: DimensionKind): string {
 export function addDimension(type: DimensionKind, a: string, b?: string): void {
   const sk = editingSketch();
   if (!sk) return;
+  if (isPatternCopy(a) || (b && isPatternCopy(b))) return message(t("sk.e.patternCopy"));
   const d: SkDimension = { id: newId(), type, a, b, value: "0", driving: true };
   const v = measureDimension(d, unwrap(sk).geometry);
   if (v === null) return message(t("sk.e.dimImpossible"));
@@ -730,10 +802,10 @@ export function moveDimensionLabel(id: string, offset: { x: number; y: number })
 
 const MIRRORABLE = ["line", "circle", "arc", "bspline", "point"];
 
-/** Element that the mirror tool can copy (own geometry of the sketch, not an axis or the origin). */
+/** Element that the mirror tool can copy (own geometry of the sketch, not an axis, the origin or a pattern copy). */
 export function mirrorable(id: string): boolean {
   const g = geo(id);
-  return !!g && !g.external && MIRRORABLE.includes(g.type);
+  return !!g && !g.external && !g.pattern && MIRRORABLE.includes(g.type);
 }
 
 /** Straight line usable as a mirror axis: sketch line (external included) or sketch axis. */
@@ -835,6 +907,154 @@ export function applyMirror(): void {
   setSession("selection", []);
 }
 
+// --- Live patterns and mirror link------------------------------------------------------------
+
+/** Copy generated by a live pattern (not editable on its own: double-click edits its pattern). */
+export function isPatternCopy(id: string): boolean {
+  return !!geo(id)?.pattern;
+}
+
+/** Pattern of the sketch being edited. */
+export function patternById(id: string | null | undefined): SkPattern | undefined {
+  return id ? editingSketch()?.patterns?.find((p) => p.id === id) : undefined;
+}
+
+/** Patterns after a deletion: deleted sources leave the pattern (empty: removed), a deleted reference falls back to the sketch axis / origin. */
+function prunePatterns(s: SketchData, ids: Set<string>): void {
+  if (!s.patterns) return;
+  for (const p of [...s.patterns]) {
+    p.items = p.items.filter((id) => !ids.has(id));
+    if (p.items.length === 0) deletePattern(s, p.id);
+    else if (p.type === "linear" && ids.has(p.direction)) p.direction = SKETCH_AXIS_H;
+    else if (p.type === "circular" && ids.has(p.center)) p.center = SKETCH_ORIGIN;
+  }
+}
+
+/** Starts the pattern tool: the selected elements are repeated (pick more by clicking), then the pattern is created. */
+export function startPattern(kind: "linear" | "circular"): void {
+  const items = session.selection.filter(mirrorable);
+  setSession({ pattern: { id: null, kind, step: "items" } });
+  setTool("pattern");
+  setSession({ selection: items, message: "" });
+}
+
+/** Double-click on a copy: edits its pattern. */
+export function editPattern(id: string): void {
+  const p = patternById(id);
+  if (!p) return;
+  setSession({ pattern: { id, kind: p.type, step: "ref" } });
+  setTool("pattern");
+  setSession({ selection: [...p.items], message: "" });
+}
+
+/** Bounding size of the elements along `u` (default spacing of a linear pattern). */
+function extentAlong(ids: string[], u: { x: number; y: number }): number {
+  const values = ids.flatMap((id) => {
+    const g = geo(id);
+    if (!g) return [];
+    const ps = (g.type === "point" ? [g.id] : refsOf(g)).map(pointPos).filter((p): p is { x: number; y: number } => !!p);
+    const r = g.type === "circle" ? g.r : 0;
+    return ps.flatMap((p) => [p.x * u.x + p.y * u.y - r, p.x * u.x + p.y * u.y + r]);
+  });
+  return values.length ? Math.max(...values) - Math.min(...values) : 0;
+}
+
+/** Creates the pattern of the picked elements, with default values (editable in the panel, the copies follow live). */
+export function createPattern(): void {
+  const st = session.pattern;
+  const items = session.selection.filter((id) => mirrorable(id));
+  if (!st || st.id || items.length === 0) return message(t("sk.e.patternItems"));
+  const id = newId();
+  const size = extentAlong(items, { x: 1, y: 0 });
+  const pattern: SkPattern =
+    st.kind === "linear"
+      ? { id, type: "linear", items, count: "3", direction: SKETCH_AXIS_H, spacing: lenExpr(Math.max(size * 1.5, isInch() ? MM_PER_INCH : 10)) }
+      : { id, type: "circular", items, count: "6", center: SKETCH_ORIGIN, angle: "360" };
+  sketchOp((s) => void (s.patterns ??= []).push(pattern));
+  setSession({ pattern: { ...st, id, step: "ref" }, selection: [] });
+}
+
+/** Changes the pattern being edited (the copies are regenerated). */
+export function updatePattern(patch: Partial<SkPattern>): void {
+  const id = session.pattern?.id;
+  if (!patternById(id)) return;
+  sketchOp((s) => {
+    const p = s.patterns?.find((x) => x.id === id);
+    if (p) Object.assign(p, patch);
+  });
+}
+
+/** Click in the view with the pattern tool: an element to repeat (toggled), or the direction line / centre. */
+export function patternPick(hit: string | null): void {
+  const st = session.pattern;
+  if (!st || !hit) return;
+  if (st.step === "ref") {
+    if (st.kind === "linear") {
+      if (kindOf(hit) !== "line") return message(t("sk.e.patternDirection"));
+      if (st.id) updatePattern({ direction: hit });
+    } else {
+      const k = kindOf(hit);
+      if (k !== "point" && k !== "circle" && k !== "arc") return message(t("sk.e.patternCenter"));
+      if (st.id) updatePattern({ center: hit });
+    }
+    return message("");
+  }
+  if (!mirrorable(hit)) return;
+  const items = session.selection.includes(hit) ? session.selection.filter((x) => x !== hit) : [...session.selection, hit];
+  setSession("selection", items);
+  if (st.id && items.length) updatePattern({ items });
+}
+
+/** Ends the pattern tool. */
+export function closePattern(): void {
+  setSession("pattern", null);
+  setTool("select");
+  setSession("selection", []);
+}
+
+/** Dissolves the pattern being edited: its copies become ordinary geometry. */
+export function explodeCurrentPattern(): void {
+  const id = session.pattern?.id;
+  if (id) sketchOp((s) => explodePattern(s, id));
+  closePattern();
+}
+
+/** Deletes the pattern being edited and its copies. */
+export function deleteCurrentPattern(): void {
+  const id = session.pattern?.id;
+  if (id) sketchOp((s) => deletePattern(s, id));
+  closePattern();
+}
+
+/**
+ * Unlinks the selected mirror copies (or originals) from their counterpart: the symmetry constraints on their points
+ * are removed, with the equal radius that tied a mirrored circle to its original. The geometry stays where it is.
+ */
+export function unlinkMirror(): void {
+  const sk = editingSketch();
+  if (!sk) return;
+  const sel = session.selection.filter((id) => geo(id));
+  const points = new Set(sel.flatMap((id) => {
+    const g = geo(id)!;
+    return g.type === "point" ? [g.id] : refsOf(g);
+  }));
+  const sym = unwrap(sk).constraints.filter((c) => c.type === "symmetric" && (points.has(c.a) || points.has(c.b)));
+  if (sel.length === 0 || sym.length === 0) return message(t("sk.e.unlinkMirror"));
+  const pairs = new Set(sym.flatMap((c) => (c.type === "symmetric" ? [`${c.a}|${c.b}`, `${c.b}|${c.a}`] : [])));
+  const centre = (id: string) => {
+    const g = geo(id);
+    return g?.type === "circle" || g?.type === "arc" ? g.c : undefined;
+  };
+  const drop = new Set(sym.map((c) => c.id));
+  for (const c of unwrap(sk).constraints) {
+    if (c.type !== "equal") continue;
+    const [a, b] = [centre(c.a), centre(c.b)];
+    if (a && b && pairs.has(`${a}|${b}`)) drop.add(c.id);
+  }
+  sketchOp((s) => void (s.constraints = s.constraints.filter((c) => !drop.has(c.id))));
+  message(t("sk.unlinked"));
+}
+
 // --- Mouse drag------------------------------------------------------------------------
 
 let dragState: {
@@ -857,11 +1077,11 @@ function pointsOf(id: string): string[] {
 export function beginDrag(ids: string[], at: { x: number; y: number }): boolean {
   const sk = editingSketch();
   const only = ids.length === 1 ? geo(ids[0]!) : undefined;
-  if (sk && only?.type === "circle") {
+  if (sk && only?.type === "circle" && !only.pattern) {
     dragState = { ids: [], origin: at, starts: new Map(), before: clone(sk), radius: only.id };
     return true;
   }
-  const pts = [...new Set(ids.flatMap(pointsOf))];
+  const pts = [...new Set(ids.flatMap(pointsOf))].filter((p) => !isPatternCopy(p));
   if (!sk || pts.length === 0) return false;
   dragState = { ids: pts, origin: at, starts: new Map(pts.map((p) => [p, pointPos(p)!])), before: clone(sk) };
   return true;
@@ -1114,6 +1334,8 @@ function pruneExternals(s: SketchData, keep: Iterable<string>): void {
     if (d.b) used.add(d.b);
   }
   for (const g of s.geometry) if (!g.external) for (const r of refsOf(g)) used.add(r);
+  // Direction line or centre of a live pattern.
+  for (const p of s.patterns ?? []) used.add(p.type === "linear" ? p.direction : p.center);
   // A kept external curve keeps its points.
   for (const g of s.geometry) if (g.external && used.has(g.id)) for (const r of refsOf(g)) used.add(r);
   const drop = s.geometry.filter((g) => g.external && !used.has(g.id));

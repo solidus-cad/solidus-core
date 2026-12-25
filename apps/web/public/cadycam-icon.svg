@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2.6 -2.6 105.2 105.2">
+<defs>
+<linearGradient id="gt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#EEF2F7"/></linearGradient>
+<linearGradient id="gl" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#E3E9F1"/><stop offset="1" stop-color="#C9D3DF"/></linearGradient>
+<linearGradient id="gr" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF6B2C"/><stop offset="1" stop-color="#EE4A10"/></linearGradient>
+</defs>
+<polygon points="50.00,4.00 89.84,27.00 50.00,50.00 10.16,27.00" fill="url(#gt)"/>
+<polygon points="10.16,27.00 50.00,50.00 50.00,96.00 10.16,73.00" fill="url(#gl)"/>
+<polygon points="50.00,50.00 89.84,27.00 89.84,73.00 50.00,96.00" fill="url(#gr)"/>
+<path d="M56.37,52.76 L84.26,36.66 L84.26,47.70 L56.37,63.80 L56.37,74.84 L84.26,58.74 L84.26,69.78 L56.37,85.88" fill="none" stroke="#FFFFFF" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M50.00,4.00 L89.84,27.00 L89.84,73.00 L50.00,96.00 L10.16,73.00 L10.16,27.00 Z M50.0,50.0 L89.84,27.00 M50.0,50.0 L10.16,27.00 M50.0,50.0 L50.00,96.00" fill="none" stroke="#0F172A" stroke-width="5.6" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

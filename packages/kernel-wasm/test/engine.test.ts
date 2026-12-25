@@ -472,6 +472,8 @@ describe("Edge and face references", () => {
   it("reports an edge that no longer exists", () => {
     const r = engine.recompute(doc([box, { type: "chamfer", params: { distance: "2" }, refs: [{ kind: "edge", p: [500, 0, 40], size: 100 }] }]));
     expect(r.statuses[1]).toMatchObject({ ok: false, error: expect.stringContaining("Arête introuvable") });
+    // Recompute report: code and details of the lost reference (kind, index in refs, stored point).
+    expect(r.statuses[1]).toMatchObject({ code: "referenceLost", details: { kind: "edge", index: 0, p: [500, 0, 40], size: 100 } });
   });
 
   it("shells the body by opening the top face", () => {

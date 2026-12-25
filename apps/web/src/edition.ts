@@ -1,11 +1,11 @@
 import { createSignal } from "solid-js";
 
 /**
- * Product name and read-only state. The core is always "Solidus" and editable; a module (editions of the official
+ * Product name and read-only state. The core is always "cadycam" and editable; a module (editions of the official
  * builds) may rename the product and make the application read-only (no license after a trial…).
  */
 
-const [productName, setProductName] = createSignal("Solidus");
+const [productName, setProductName] = createSignal("cadycam");
 /** Product name (menu bar, dialogs). */
 export { productName, setProductName };
 

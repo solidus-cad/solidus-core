@@ -1,6 +1,7 @@
 import { createSignal, For, Show } from "solid-js";
 import { setLang, t, UI_LANGS, uiLang, type UiLang } from "../i18n.ts";
 import { setUserName, userName } from "../profile.ts";
+import { autosaveMinutes, setAutosaveMinutes } from "../docfiles/autosaveSession.ts";
 import { draftingStandard, type DraftingStandard, inchFractions, lengthUnit, type LengthUnit, setDraftingStandard, setInchFractions, setLengthUnit } from "../units.ts";
 
 /** Settings › User (also "change" under the Home tab). The name itself is first asked by the Home tab, from the second opening. */
@@ -67,6 +68,15 @@ export function UserDialog() {
               <select value={draftingStandard()} onChange={(e) => setDraftingStandard(e.currentTarget.value as DraftingStandard)}>
                 <option value="ISO">{t("units.std.iso")}</option>
                 <option value="ASME">{t("units.std.asme")}</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>{t("autosave.pref")}</span>
+              <select value={String(autosaveMinutes())} onChange={(e) => setAutosaveMinutes(Number(e.currentTarget.value))}>
+                <For each={[...new Set([1, 2, 5, 10, 15, 30, autosaveMinutes()].filter((m) => m > 0))].sort((a, b) => a - b)}>
+                  {(m) => <option value={String(m)}>{t("autosave.every").replace("{n}", String(m))}</option>}
+                </For>
+                <option value="0">{t("autosave.off")}</option>
               </select>
             </label>
             <div class="dialog-actions">

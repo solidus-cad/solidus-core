@@ -110,7 +110,7 @@ export function writeFreecad(label: string, objects: FreecadObject[]): Uint8Arra
   const xml = [
     `<?xml version='1.0' encoding='utf-8'?>`,
     `<!--`,
-    ` Written by Solidus: Part::Feature shapes, no feature history.`,
+    ` Written by cadycam: Part::Feature shapes, no feature history.`,
     `-->`,
     `<Document SchemaVersion="4" ProgramVersion="0.21" FileVersion="1">`,
     `    <Properties Count="1" TransientCount="0">`,

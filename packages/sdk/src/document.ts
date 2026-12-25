@@ -32,7 +32,7 @@ export interface Feature {
   datum?: DatumPlaneDef;
   /** References to edges or faces of the model (geometric signatures). */
   refs?: GeomRef[];
-  /** Imported body ("importStep" features): the original file, embedded in the part. */
+  /** Imported body: the STEP file ("importStep" features) or the triangles of a mesh ("importMesh", mesh.ts), embedded in the part. */
   imported?: ImportedBody;
   /** Feature provided by a plugin: its geometric recipe, built by the plugin and interpreted by the kernel. */
   plugin?: PluginFeatureData;
@@ -48,8 +48,8 @@ export interface Feature {
  * copied into a CAM program or a quote, and reopened without the original file.
  */
 export interface ImportedBody {
-  /** "step": STEP file; "iges": IGES file; "brep": OCCT BRep, text or binary (shapes of a FreeCAD file). */
-  format: "step" | "iges" | "brep";
+  /** "step": STEP file; "iges": IGES file; "brep": OCCT BRep, text or binary (shapes of a FreeCAD file); "mesh": its triangles in the SMSH format (mesh.ts). */
+  format: "step" | "iges" | "brep" | "mesh";
   fileName: string;
   /** Content fingerprint: kernel cache key (avoids hashing the file at each recompute). */
   hash: string;
@@ -135,6 +135,8 @@ export interface PmiNote {
   at: PmiAnchor[];
   /** Distance: offset of the dimension line from the measured points (coordinates of the document). Diameter / radius: direction of the dimension line in the plane of the circle (coordinates of the anchor). */
   offset?: [number, number, number];
+  /** Distance: measured direction of a horizontal / vertical dimension (unit, coordinates of the document); absent: point to point. */
+  dir?: [number, number, number];
   /** Diameter / radius: axis of the circle (coordinates of the anchor) and radius (mm). */
   normal?: [number, number, number];
   radius?: number;

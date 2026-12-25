@@ -1,13 +1,13 @@
 import { SPLASH_MECHANISMS, mountSplashMechanism, type SplashMechanism, type SplashMechanismHandle } from "@solidus-cad/viewer";
 
 /**
- * "Solidus" splash screen: the HTML (index.html) shows it from the first byte, with the animated logo; once the script runs,
+ * "cadycam" splash screen: the HTML (index.html) shows it from the first byte, with the animated logo; once the script runs,
  * a 3D mechanism (Geneva drive, excavator, escapement, Jansen walker, in turn from a random start) fades in under the logo.
  * Modules may add content to it (sponsors of the account module); it is removed once the application is ready.
  */
 
 /** Logo animation duration: the screen stays at least this long (a click or a key press shortens it). */
-const MIN_MS = 2400;
+const MIN_MS = 2700;
 const FADE_MS = 350;
 
 const el = (): HTMLElement | null => document.getElementById("splash");

@@ -3,10 +3,16 @@ import { t } from "../i18n.ts";
 import { activeSection, toggleCut } from "../section.ts";
 import { startSketch3D } from "../sketch3d/session.ts";
 import { contributions, hasModuleAction, runModuleAction } from "../host.ts";
-import { canPasteComponents, componentAt, copySelection, copyToClipboard, cutToClipboard, deleteSelection, editInPlace, editPartInContext, locateComponent, partDoc, pasteFromClipboard, pickComponent, setFlexible, setOccurrenceColor, updateComponent, ws } from "../workspace.ts";
+import { canPasteComponents, componentAt, setComponentsSuppressed, copySelection, copyToClipboard, cutToClipboard, deleteSelection, editInPlace, editPartInContext, locateComponent, partDoc, pasteFromClipboard, pickComponent, setFlexible, setOccurrenceColor, updateComponent, ws } from "../workspace.ts";
+import { partLinkState } from "./external.ts";
+import { openExternalRefs } from "./ExternalRefsDialog.tsx";
 import { openReplaceDialog } from "./ReplaceDialog.tsx";
 import { COLOR_SWATCHES, pickColor } from "../components/colorPick.ts";
 import { asmSvg, FIXED_ICON } from "./mateIcons.ts";
+import { isLight } from "./lightState.ts";
+import { isUnloadedIn } from "../docfiles/unloaded.ts";
+import { loadReference, unloadReference } from "../docfiles/documents.ts";
+import { resolveParts } from "../workspace.ts";
 
 /** Icons of the frequent actions (row at the top of the menu). */
 const OPEN_ICON = asmSvg('<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>');
@@ -29,9 +35,18 @@ export function componentMenuItems(path: string, rename?: () => void): MenuItem[
   // Frequent actions as icons (open, hide / show, fix / float, locate), the rest as text.
   items.push({ label: c.assemblyId ? t("asm.openSub") : t("asm.open"), title: t(c.assemblyId ? "asm.tip.openSub" : "asm.tip.open"), icon: OPEN_ICON, run: () => editPartInContext(path) });
   if (top) items.push({ label: c.hidden ? t("asm.show") : t("asm.hide"), title: t(c.hidden ? "asm.tip.show" : "asm.tip.hide"), icon: c.hidden ? SHOW_ICON : HIDE_ICON, run: () => updateComponent(c.id, { hidden: !c.hidden }) });
+  if (top && !c.pattern) items.push({ label: c.suppressed ? t("tree.unsuppress") : t("tree.suppress"), title: t("asm.cfg.suppressTip"), run: () => setComponentsSuppressed(ws.selection.includes(c.id) ? ws.selection : [c.id], !c.suppressed) });
   if (top) items.push({ label: c.fixed ? t("asm.unfix") : t("asm.fix"), title: t(c.fixed ? "asm.tip.unfix" : "asm.tip.fix"), icon: FIXED_ICON, run: () => updateComponent(c.id, { fixed: !c.fixed }) });
   items.push({ label: t("asm.locate"), title: t("asm.tip.locate"), icon: LOCATE_ICON, run: () => locateComponent(path) });
+  // Lightweight part: recomputed on demand. Partial loading: the document of a top-level occurrence.
+  if (part && isLight(c.partId)) items.push({ label: t("asm.resolve"), title: t("asm.light"), run: () => void resolveParts([c.partId]) });
+  const ref = c.assemblyId ?? c.partId;
+  if (top && ref && !c.skeleton) {
+    if (isUnloadedIn(ws.activeId, ref)) items.push({ label: t("asm.load"), title: t("asm.unloaded"), run: () => void loadReference(ws.activeId, ref) });
+    else items.push({ label: t("asm.unload"), title: t("asm.unloaded"), run: () => void unloadReference(ws.activeId, ref) });
+  }
   if (part && !c.skeleton) items.push({ label: t("asm.editInPlace"), run: () => editInPlace(path) });
+  if (part && partLinkState(c.partId)) items.push({ label: `${t("link.list")}…`, run: () => openExternalRefs(c.partId) });
   if (top && !c.skeleton) items.push({ label: `${t("asm.replace")}…`, run: () => openReplaceDialog(c.id) });
   if (!top) return items;
 

@@ -65,6 +65,21 @@ describe("3MF export", () => {
     expect(modelOf(objectsTo3mf([{ name: 'a<b>&"c"\u0001', tris: TETRA, placements: [undefined] }]))).toContain('name="a&lt;b>&amp;&quot;c&quot;"');
   });
 
+  it("writes the colors as base materials, declared before the objects", () => {
+    const xml = modelOf(
+      objectsTo3mf([
+        { name: "a", tris: TETRA, placements: [undefined], color: "#8fa8c8" },
+        { name: "b", tris: TETRA, placements: [undefined], color: "#d64545" },
+        { name: "c", tris: TETRA, placements: [undefined], color: "#8fa8c8" },
+        { name: "d", tris: TETRA, placements: [undefined] },
+      ]),
+    );
+    expect(xml).toContain('<resources><basematerials id="5"><base name="1" displaycolor="#8FA8C8"/><base name="2" displaycolor="#D64545"/></basematerials><object id="1"');
+    expect(xml).toContain('<object id="2" type="model" name="b" pid="5" pindex="1">');
+    expect(xml).toContain('<object id="3" type="model" name="c" pid="5" pindex="0">');
+    expect(xml).toContain('<object id="4" type="model" name="d"><mesh>');
+  });
+
   it("refuses an empty model", () => {
     expect(() => objectsTo3mf([{ name: "p", tris: [], placements: [undefined] }])).toThrow();
   });

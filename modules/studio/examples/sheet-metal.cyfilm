@@ -1,0 +1,35 @@
+{
+  "format": "cadycam.film",
+  "version": 1,
+  "title": "Sheet metal tray",
+  "description": "Sheet metal with the design tools: base flange from a rectangle, four edge flanges, a cut, then the flat pattern.",
+  "size": "1080x1080",
+  "fps": 30,
+  "theme": "light",
+  "brand": true,
+  "steps": [
+    { "tool": "new_document", "args": { "kind": "part", "name": "Tray" }, "ms": 0 },
+    { "camera": { "target": [0, 0, 0], "az": 0, "el": 90, "r": 72 }, "ms": 0 },
+    { "caption": "Base flange from a rectangle", "ms": 3000 },
+    { "tool": "create_sketch", "args": { "plane": "XY", "shapes": [{ "kind": "rectangle", "x": 0, "y": 0, "width": 120, "height": 80, "centered": true }] }, "as": "outline", "ms": 700 },
+    { "camera": { "target": [0, 0, 8], "az": 30, "el": 32, "r": 76 }, "ms": 1100 },
+    { "tool": "add_feature", "args": { "type": "sheetBase", "params": { "sketch": "$outline.id", "thickness": 2, "radius": 2, "kFactor": 0.44 } }, "as": "base", "ms": 700 },
+    { "caption": "Edge flanges on the four edges", "ms": 2600 },
+    { "cursor": { "to": [0, -40, 2] }, "ms": 700 },
+    { "tool": "add_feature", "args": { "type": "edgeFlange", "params": { "length": 22, "angle": 90 }, "edges": [3, 6, 9, 11] }, "ms": 1000 },
+    { "cursor": { "to": "hide" }, "ms": 300 },
+    { "caption": "A slot and four holes cut through", "ms": 2400 },
+    { "tool": "create_sketch", "args": { "plane": "XY", "offset": 2, "shapes": [
+      { "kind": "slot", "x1": -30, "y1": 0, "x2": 30, "y2": 0, "width": 14 },
+      { "kind": "circle", "cx": -45, "cy": -25, "diameter": 8 }, { "kind": "circle", "cx": 45, "cy": -25, "diameter": 8 },
+      { "kind": "circle", "cx": -45, "cy": 25, "diameter": 8 }, { "kind": "circle", "cx": 45, "cy": 25, "diameter": 8 }] }, "as": "cuts", "ms": 300 },
+    { "tool": "add_feature", "args": { "type": "sheetCut", "params": { "sketch": "$cuts.id" } }, "ms": 1000 },
+    { "fit": true, "ms": 700 },
+    { "orbit": { "from": 30, "to": 210, "el": 35 }, "ms": 3200, "ease": "inOut" },
+    { "tool": "sheet_flat_pattern", "args": {}, "as": "flat", "ms": 0 },
+    { "display": "edges", "ms": 0 },
+    { "caption": "Flat pattern: 173 × 133 mm, 4 bends, DXF ready", "ms": 3000, "hold": true },
+    { "camera": { "az": 0, "el": 90 }, "ms": 1200 },
+    { "wait": 600 }
+  ]
+}

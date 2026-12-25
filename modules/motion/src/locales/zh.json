@@ -87,5 +87,9 @@
  "mot.noEncoder": "此浏览器无法编码视频（WebCodecs 不可用）。",
  "mot.webmFallback": "H.264 不可用：视频将保存为 WebM。",
  "mot.videoCancelled": "视频导出已取消。",
- "mot.videoSaved": "视频已保存。"
+ "mot.videoSaved": "视频已保存。",
+ "mot.g.explode": "爆炸",
+ "mot.explodeView": "爆炸图",
+ "mot.explodePlay": "重放爆炸",
+ "mot.explodeAssemble": "重新装配"
 }

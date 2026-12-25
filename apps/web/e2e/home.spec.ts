@@ -32,7 +32,7 @@ test("home: first opening, examples open, a new document leaves it, the icon bri
 
   // Open-source explanation.
   await home.locator(".home-os-chip").click();
-  const os = page.getByRole("dialog", { name: "Solidus est open source" });
+  const os = page.getByRole("dialog", { name: "cadycam est open source" });
   await expect(os).toBeVisible();
   await os.getByRole("button", { name: "Compris" }).click();
   await expect(os).toHaveCount(0);
@@ -50,7 +50,7 @@ test("home: first opening, examples open, a new document leaves it, the icon bri
 
   // File › Home.
   await page.getByRole("button", { name: "Fichier" }).click();
-  await page.locator(".menu-popup").getByRole("button", { name: "Accueil", exact: true }).click();
+  await page.locator(".menu-popup").getByRole("button", { name: /^Accueil/ }).click();
   await expect(page.locator(".home-view")).toBeVisible();
 });
 

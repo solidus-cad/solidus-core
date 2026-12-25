@@ -1,7 +1,8 @@
 import { createSignal, type Component } from "solid-js";
-import type { AssemblyDocument, FixtureDefinition, MachineDefinition } from "@solidus-cad/sdk";
+import type { AssemblyDocument, Feature as PartFeature, FixtureDefinition, MachineDefinition, PartDocument } from "@solidus-cad/sdk";
 import type { Feature } from "./license.ts";
 import type { Viewer } from "@solidus-cad/viewer";
+import type { RibbonGroup } from "./components/DeclarativeRibbon.tsx";
 
 /**
  * Application extension points for the modules (CAM…) compiled with it (`CAD_EXTENSIONS`, see
@@ -34,6 +35,32 @@ export function guardEdit(type: string, run: () => void): void {
   if (guard) guard(run);
   else run();
 }
+
+// --- File importers --------------------------------------------------------------------------
+
+/**
+ * Format read by a module in File › Import (STL, OBJ, 3MF of the mesh module): `exts` in lower case with the dot.
+ * `load` receives the file and opens or modifies the documents itself (license checks included).
+ */
+export interface FileImporter {
+  id: string;
+  exts: readonly string[];
+  load(fileName: string, data: Uint8Array): void | Promise<void>;
+}
+
+const [importers, setImporters] = createSignal<readonly FileImporter[]>([]);
+
+export function registerFileImporter(importer: FileImporter): void {
+  setImporters((list) => [...list.filter((i) => i.id !== importer.id), importer]);
+}
+
+/** Importer of a file name (by its extension), if a module reads it. */
+export function importerOf(fileName: string): FileImporter | undefined {
+  const lower = fileName.toLowerCase();
+  return importers().find((i) => i.exts.some((e) => lower.endsWith(e)));
+}
+
+export const importedExtensions = (): string[] => importers().flatMap((i) => [...i.exts]);
 
 // --- Document types ------------------------------------------------------------------------
 
@@ -123,6 +150,16 @@ export interface Slots {
    * actions: `items` receives the top-level occurrence id and returns nothing when it does not concern the module.
    */
   componentMenuItems: { id: string; items: (componentId: string) => { label: string; run: () => void }[] };
+  /**
+   * Entries added by a module to the context menu of a body of the part (Bodies of the tree), before Delete: `items`
+   * receives the body id and returns nothing when it does not concern the module.
+   */
+  bodyMenuItems: { id: string; items: (bodyId: string) => { label: string; run: () => void }[] };
+  /**
+   * Command group added by a module at the end of the ribbon of a part workbench (`bench`: "part", "sheetmetal"…), by
+   * increasing `order`: commands of the command registry (`commandRegistry.add`), hidden when the module is absent.
+   */
+  benchRibbonGroups: { id: string; bench: string; order?: number; group: RibbonGroup };
   /** Called when the 3D view is created; optionally returns a cleanup function. */
   viewerBinders: { id: string; bind: (viewer: Viewer) => void | (() => void) };
   /** Editor drawn over the 3D view, which receives the viewer (welded frame editor…), while `when()` is true. */
@@ -179,7 +216,7 @@ export interface AiToolOutcome {
 }
 
 type Store = { [S in keyof Slots]: Slots[S][] };
-const [store, setStore] = createSignal<Store>({ dialogs: [], leftPanels: [], assemblyBanners: [], viewportTools: [], viewportOverlays: [], centerFooters: [], stages: [], rightPanels: [], rightTabs: [], classes: [], viewerBinders: [], componentMenuItems: [], viewerEditors: [], appearanceFields: [], statusFlags: [], statusItems: [], menuBarMenus: [], menuBarEnd: [], firstRunBanners: [], homeCards: [], homeQuestions: [], appBanners: [], centerViews: [], aboutItems: [], motionTools: [], aiTools: [] });
+const [store, setStore] = createSignal<Store>({ dialogs: [], leftPanels: [], assemblyBanners: [], viewportTools: [], viewportOverlays: [], centerFooters: [], stages: [], rightPanels: [], rightTabs: [], classes: [], viewerBinders: [], componentMenuItems: [], bodyMenuItems: [], benchRibbonGroups: [], viewerEditors: [], appearanceFields: [], statusFlags: [], statusItems: [], menuBarMenus: [], menuBarEnd: [], firstRunBanners: [], homeCards: [], homeQuestions: [], appBanners: [], centerViews: [], aboutItems: [], motionTools: [], aiTools: [] });
 
 export function contribute<S extends keyof Slots>(slot: S, item: Slots[S]): void {
   setStore((s) => ({ ...s, [slot]: [...(s[slot] as { id: string }[]).filter((x) => x.id !== item.id), item] }) as Store);
@@ -234,6 +271,36 @@ export function registerModuleAction(id: string, run: ModuleAction): void {
 }
 export const hasModuleAction = (id: string): boolean => id in actions();
 export const runModuleAction = (id: string, ...args: unknown[]): void => actions()[id]?.(...args);
+
+// --- Feature recognition of an imported STEP ---------------------------------------------------------------
+
+/**
+ * Rebuild of a STEP part as native features (kernel recognition, see core/analysis/recognize.cpp), provided by a
+ * module: the STEP import dialog offers it only when one is registered, behind the right `STEP_RECOGNITION_FEATURE`.
+ * `doc` is a part whose last feature imports the STEP; the result lists the features to add after it (base as a new
+ * body, then pockets, holes, chamfers, fillets) and the number of elements left unrecognized, or null when no base
+ * was recognized.
+ */
+export type StepRecognizer = (doc: PartDocument) => Promise<{ features: PartFeature[]; unrecognized: number } | null>;
+export const STEP_RECOGNITION_FEATURE = "utilities";
+const [stepRecognizer, setStepRecognizer] = createSignal<StepRecognizer | null>(null);
+export { stepRecognizer };
+export function registerStepRecognizer(fn: StepRecognizer): void {
+  setStepRecognizer(() => fn);
+}
+
+// --- Runner of the design tools ------------------------------------------------------------------------
+
+/**
+ * Runner of the design tools of the AI assistants (`runTool(name, args)` of the AI module, which also dispatches to
+ * the `aiTools` of the modules): lets another module (film studio) replay tool calls. Null without the AI module.
+ */
+export type ToolRunner = (name: string, args: Record<string, unknown>) => Promise<AiToolOutcome>;
+const [toolRunner, setToolRunnerSignal] = createSignal<ToolRunner | null>(null);
+export { toolRunner };
+export function registerToolRunner(fn: ToolRunner): void {
+  setToolRunnerSignal(() => fn);
+}
 
 // --- Keyboard of a module editing mode -------------------------------------------------------------
 

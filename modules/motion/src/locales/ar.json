@@ -87,5 +87,9 @@
  "mot.noEncoder": "لا يستطيع هذا المتصفح ترميز الفيديو (WebCodecs غير متاح).",
  "mot.webmFallback": "H.264 غير متاح: سيُحفظ الفيديو بصيغة WebM.",
  "mot.videoCancelled": "تم إلغاء تصدير الفيديو.",
- "mot.videoSaved": "تم حفظ الفيديو."
+ "mot.videoSaved": "تم حفظ الفيديو.",
+ "mot.g.explode": "مفكك",
+ "mot.explodeView": "عرض مفكك",
+ "mot.explodePlay": "إعادة تشغيل التفكيك",
+ "mot.explodeAssemble": "إعادة التجميع"
 }

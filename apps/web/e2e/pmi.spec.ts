@@ -25,11 +25,13 @@ test("PMI: 3D dimensions kept on the part", async ({ page }) => {
   const cx = box.x + box.width / 2;
   const cy = box.y + box.height / 2;
 
-  // Distance: two points, the dimension is added and the picking starts again.
+  // Distance: two points, then a click places the (horizontal / vertical) dimension; the picking starts again.
   await page.mouse.move(cx - 40, cy - 10);
   await page.mouse.click(cx - 40, cy - 10);
   await page.mouse.move(cx + 40, cy + 10);
   await page.mouse.click(cx + 40, cy + 10);
+  await page.mouse.move(cx, cy - 150);
+  await page.mouse.click(cx, cy - 150);
   await expect(panel.locator(".pmi-list li")).toHaveCount(1);
   await expect(page.locator(".pmi-label")).toHaveCount(1);
 
@@ -154,4 +156,81 @@ test("PMI: angle between two faces", async ({ page }) => {
   await page.mouse.move(cx - 60, cy + 60);
   await page.mouse.click(cx - 60, cy + 60);
   await expect(page.locator(".pmi-label")).toHaveText("90°");
+});
+
+/** PMI distance horizontal / vertical: the cursor above / below or left / right of the points chooses, a click places it. */
+test("PMI: horizontal / vertical distance chosen with the cursor", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.addInitScript(() => {
+    localStorage.clear();
+    localStorage.setItem("cad.lang", "fr");
+  });
+  await page.goto("/");
+  const status = page.locator(".statusbar");
+  await expect(status).toContainText("Prêt", { timeout: 30_000 });
+  await page.getByRole("button", { name: "Boîte" }).click();
+  await page.getByRole("button", { name: "✓ Valider" }).click();
+  await expect(status).toContainText("Volume 240 cm³");
+  await page.getByRole("tab", { name: "Outils", exact: true }).click();
+  await page.getByRole("button", { name: "Cote 3D" }).click();
+  const panel = page.locator(".measure-panel");
+  const hv = panel.getByLabel("Horizontale / verticale");
+  await expect(hv).toBeChecked();
+  const box = (await page.locator(".canvas-host canvas").boundingBox())!;
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  // Front view: X horizontal, Z vertical on the screen.
+  await page.evaluate(async () => (await import("/src/store.ts")).getViewer()!.setView("front", false));
+  await page.waitForTimeout(200);
+  const pending = () => page.evaluate(async () => (await import("/src/pmi.ts")).pmiPending()?.dir?.map((x) => Math.round(x)).join(",") ?? null);
+
+  // Two points of the front face, apart in X and Z.
+  await page.mouse.click(cx - 50, cy - 30);
+  await page.mouse.click(cx + 40, cy + 40);
+  await expect(panel).toContainText("Déplacez la souris");
+  await page.mouse.move(cx, cy - 250);
+  await expect.poll(pending).not.toBeNull();
+  const horizontal = await pending();
+  expect(horizontal).toBe("1,0,0");
+  await page.mouse.move(cx + 280, cy + 5);
+  await expect.poll(pending).not.toBe(horizontal);
+  const vertical = await pending();
+  expect(vertical).toMatch(/^0,0,-?1$/);
+  // Back above: horizontal again, then the click validates.
+  await page.mouse.move(cx, cy - 250);
+  await expect.poll(pending).toBe(horizontal);
+  await page.mouse.move(cx + 280, cy + 5);
+  await expect.poll(pending).toBe(vertical);
+  await page.mouse.click(cx + 280, cy + 5);
+  await expect(panel.locator(".pmi-list li")).toHaveCount(1);
+  await expect.poll(pending).toBeNull();
+  // Value = projection of the two points on the measured axis.
+  const saved = await page.evaluate(async () => {
+    const n = (await import("/src/store.ts")).state.doc.pmi![0]!;
+    const [a, b] = n.at;
+    return { dir: n.dir!.map((x) => Math.round(x)).join(","), value: Math.abs([0, 1, 2].reduce((s, i) => s + (b!.p[i]! - a!.p[i]!) * n.dir![i]!, 0)) };
+  });
+  expect(saved.dir).toBe(vertical);
+  const label = page.locator(".pmi-label");
+  await expect(label).toHaveCount(1);
+  expect(Math.abs(Number((await label.textContent())!.replace(/\s/g, "").replace(",", ".")) - saved.value)).toBeLessThan(0.01);
+  await page.screenshot({ path: "test-results/pmi-hv.png" });
+
+  // Escape during the placement cancels it.
+  await page.mouse.click(cx - 50, cy - 30);
+  await page.mouse.click(cx + 40, cy + 40);
+  await page.mouse.move(cx, cy - 250);
+  await expect.poll(pending).not.toBeNull();
+  await page.keyboard.press("Escape");
+  await expect.poll(pending).toBeNull();
+  await expect(panel.locator(".pmi-list li")).toHaveCount(1);
+
+  // Unchecked: point to point, added at the second click.
+  await panel.getByLabel("Horizontale / verticale").uncheck();
+  await page.mouse.click(cx - 50, cy - 30);
+  await page.mouse.click(cx + 40, cy + 40);
+  await expect(panel.locator(".pmi-list li")).toHaveCount(2);
+  expect(await page.evaluate(async () => (await import("/src/store.ts")).state.doc.pmi![1]!.dir)).toBeUndefined();
+  expect(errors).toEqual([]);
 });

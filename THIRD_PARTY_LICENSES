@@ -23,6 +23,11 @@ Open CASCADE Technology (OCCT) 7.9.3
             sources allow the kernel to be rebuilt with a modified version of OCCT.
   "Open CASCADE" is a trademark of Open Cascade SAS.
 
+Manifold 3.5.2 (booleans, plane cuts and simplification of mesh bodies)
+  License : Apache-2.0 (LICENSES/Apache-2.0.txt)
+  Source  : https://github.com/elalish/manifold (tag v3.5.2, commit 11235e6b, fetched by tools/env.sh), built without
+            its 2D, parallel and binding parts. Embedded code: dset by Wenzel Jakob (zlib, LICENSES/Zlib.txt), SVD by
+            wi-re (MIT), triangle distance from NVIDIA PhysX (BSD-3-Clause), QuickHull after Antti Kuukka (public domain).
 JSON for Modern C++ (nlohmann/json) 3.12.0 ........................ MIT (header-only)
 Emscripten runtime (kernel.js, emsdk 6.0.12) ...................... MIT / University of Illinois/NCSA
 

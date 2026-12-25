@@ -132,6 +132,8 @@ export function describeEvent(e: StampedEvent): { kind: JournalKind; text: strin
       return { kind: "click", text: e.button === "right" ? "clic droit : " + e.label : e.label };
     case "doc.activate":
       return { kind: "state", text: `Document actif : ${e.name} (${e.kind})` };
+    case "home":
+      return e.action === "shown" || e.action === "first" ? null : { kind: "state", text: `Accueil : ${e.action}` };
     case "feature.edit":
       return { kind: "state", text: `Édition de « ${e.name} » (${e.featureType})${e.isNew ? " (nouvelle)" : ""}` };
     case "feature.end":

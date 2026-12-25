@@ -20,7 +20,10 @@ import {
 } from "./planes.ts";
 import { t, type TKey } from "../i18n.ts";
 import { openContextMenu } from "../components/ContextMenu.tsx";
-import { unresolvedRefs } from "../docfiles/documents.ts";
+import { loadAllReferences, loadReference, unresolvedRefs } from "../docfiles/documents.ts";
+import { isUnloadedIn, unloadedRefs } from "../docfiles/unloaded.ts";
+import { isLight, lightParts } from "./lightState.ts";
+import { watchLightweight } from "./lightweight.ts";
 import {
   cancelMate,
   deleteMate,
@@ -60,12 +63,18 @@ import {
   occurrenceFreedom,
   commitAsm,
   viewHovers,
+  showAllComponents,
+  asmLeaves,
+  resolveParts,
 } from "../workspace.ts";
 import { startSketch3D } from "../sketch3d/session.ts";
-import { checkpointMenu } from "../components/CheckpointDialog.tsx";
+import { checkpointMenuItems } from "../components/CheckpointDialog.tsx";
 import { componentMenuItems } from "./componentMenu.ts";
 import { stepLabel, stepsOf } from "./frameSteps.ts";
 import { PatternPanel } from "./PatternPanel.tsx";
+import { ExplodePanel } from "./ExplodePanel.tsx";
+import { partLinkState } from "./external.ts";
+import { openExternalRefs } from "./ExternalRefsDialog.tsx";
 import { PATTERN_ICONS } from "./patternIcons.ts";
 import { BROKEN_ICON, FIXED_ICON, LOCK_ICON, MATE_ICONS } from "./mateIcons.ts";
 import { asmPattern, deletePattern, editingPattern, editPattern, patternCopies, restoreSkipped, togglePatternSuppressed } from "./patternEdit.ts";
@@ -322,7 +331,7 @@ export function AssemblyTree() {
       classList={{
         active: ws.selection.includes(p.c.id),
         hovered: viewHovers(p.c.id),
-        suppressed: !!p.c.hidden,
+        suppressed: !!p.c.hidden || !!p.c.suppressed,
         missing: lost(ws.activeId, p.c),
         dragging: dragComp() === p.c.id,
       }}
@@ -386,6 +395,41 @@ export function AssemblyTree() {
             setRenaming(null);
           }}
         />
+      </Show>
+      <Show when={!p.c.assemblyId && isLight(p.c.partId)}>
+        <span class="light-badge" title={t("asm.light")} data-testid="asm-light-badge" style={{ opacity: 0.7 }}>
+          🪶
+        </span>
+      </Show>
+      <Show when={isUnloadedIn(ws.activeId, p.c.assemblyId ?? p.c.partId)}>
+        <span
+          class="unloaded-badge"
+          title={`${t("asm.unloaded")} — ${t("asm.load")}`}
+          data-testid="asm-unloaded-badge"
+          style={{ opacity: 0.7, cursor: "pointer" }}
+          onClick={(e) => {
+            e.stopPropagation();
+            void loadReference(ws.activeId, p.c.assemblyId ?? p.c.partId);
+          }}
+        >
+          ⬚
+        </span>
+      </Show>
+      <Show when={!p.c.assemblyId && partLinkState(p.c.partId)}>
+        {(st) => (
+          <span
+            class="link-badge"
+            classList={{ broken: st() === "broken", suspended: st() === "suspended" }}
+            title={`${t("link.inContext")} — ${t(st() === "broken" ? "link.state.broken" : st() === "suspended" ? "link.state.suspended" : "link.state.ok")}`}
+            data-testid="asm-link-badge"
+            onClick={(e) => {
+              e.stopPropagation();
+              openExternalRefs(p.c.partId);
+            }}
+          >
+            {st() === "broken" ? "⚠" : st() === "suspended" ? "❄" : "🔗"}
+          </span>
+        )}
       </Show>
       <Show when={p.c.assemblyId}>
         <span class="flex-badge" title={p.c.flexible ? t("asm.flexible") : t("asm.rigid")}>
@@ -473,6 +517,11 @@ export function AssemblyTree() {
                 >
                   <span class="asm-icon">{child.assemblyId ? "⧉" : "◇"}</span>
                   <Name c={child} list={sub().components} />
+                  <Show when={!child.assemblyId && isLight(child.partId)}>
+                    <span class="light-badge" title={t("asm.light")} style={{ opacity: 0.7 }}>
+                      🪶
+                    </span>
+                  </Show>
                 </div>
               );
             }}
@@ -492,10 +541,39 @@ export function AssemblyTree() {
     </>
   );
 
+  /** Menu of the assembly itself (its name at the top, or an empty area of the tree): show all, checkpoints. */
+  const rootMenu = (ev: MouseEvent) => {
+    const el = ev.target as HTMLElement;
+    if (ev.defaultPrevented || el.closest("textarea, select") || (el.closest("input") && !el.classList.contains("asm-name"))) return;
+    openContextMenu(ev, [{ label: t("asm.showAll"), title: t("asm.tip.showAll"), run: showAllComponents }, ...checkpointMenuItems()]);
+  };
+
+  watchLightweight();
+  /** Lightweight parts of this assembly, and its unloaded references (Resolve all, Load all). */
+  const lightCount = () => {
+    const light = lightParts();
+    return light.size ? new Set(asmLeaves(a()).filter((l) => light.has(l.partId)).map((l) => l.partId)).size : 0;
+  };
+  const unloadedCount = () => unloadedRefs(ws.activeId).length;
+
   return (
-    <div class="tree asm-tree" onContextMenu={checkpointMenu}>
+    <div class="tree asm-tree" onContextMenu={rootMenu}>
       <div class="tree-section">
         <input class="asm-name" value={a().name} onChange={(e) => renameAssembly(e.currentTarget.value)} aria-label={t("prop.name")} />
+        <Show when={lightCount() || unloadedCount()}>
+          <div class="asm-light-bar" style={{ display: "flex", gap: "6px", "flex-wrap": "wrap", margin: "4px 0" }}>
+            <Show when={lightCount()}>
+              <button class="link-btn" data-testid="asm-resolve-all" title={t("asm.tip.resolveAll")} onClick={() => resolveParts()}>
+                🪶 {t("asm.resolveAll").replace("{n}", String(lightCount()))}
+              </button>
+            </Show>
+            <Show when={unloadedCount()}>
+              <button class="link-btn" data-testid="asm-load-all" title={t("asm.unloaded")} onClick={() => void loadAllReferences(ws.activeId)}>
+                ⬚ {t("asm.loadAll").replace("{n}", String(unloadedCount()))}
+              </button>
+            </Show>
+          </div>
+        </Show>
         <input
           class="tree-filter"
           type="search"
@@ -532,6 +610,7 @@ export function AssemblyTree() {
         )}
       </Show>
       <Show when={editingPattern()}>{(p) => <PatternPanel pattern={p()} />}</Show>
+      <ExplodePanel />
       <Show when={ws.mateEdit ? a().mates.find((x) => x.id === ws.mateEdit) : undefined}>
         {(m) => {
           // Elements of the constraint highlighted while its panel is open.

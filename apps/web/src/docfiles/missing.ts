@@ -12,6 +12,11 @@ export interface DocReference {
   path: string;
   /** Absolute path (desktop) or path relative to the project folder root (web): fallback. */
   absolute?: string;
+  /**
+   * Bounds of the document in its own frame at the last save (mm), drawn in its place while it is not loaded
+   * (partial loading, unloaded.ts).
+   */
+  box?: { lo: [number, number, number]; hi: [number, number, number] };
 }
 
 /** Missing references, per document containing them. */

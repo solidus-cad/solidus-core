@@ -17,6 +17,8 @@ FeatureOutput buildBox(const BuildContext& ctx);
 FeatureOutput buildCylinder(const BuildContext& ctx);
 // Fillets, chamfers, shell (dressup.cpp)
 FeatureOutput buildFillet(const BuildContext& ctx);
+/// Fillet between two sets of adjacent faces (groups "faces1", "faces2").
+FeatureOutput buildFaceFillet(const BuildContext& ctx);
 FeatureOutput buildChamfer(const BuildContext& ctx);
 FeatureOutput buildShell(const BuildContext& ctx);
 // Draft from a neutral plane or a parting line (draft.cpp)
@@ -31,14 +33,41 @@ FeatureOutput buildThinExtrude(const BuildContext& ctx);
 FeatureOutput buildRevolve(const BuildContext& ctx);
 /// Revolve axis from the parameter `axis`: H or V axis of the sketch, or one of its lines.
 gp_Ax1 revolveAxis(const BuildContext& ctx, const SketchProfile& s);
+/// Face carried by the whole underlying surface of `face` ("up to face" limits), see sweep.cpp.
+TopoDS_Face extendedFace(const TopoDS_Face& face, const gp_Pnt& toward, double half);
+// Pull: chained segments (bend then straight) from a sketch region or a planar face (pull.cpp)
+FeatureOutput buildPull(const BuildContext& ctx);
+// Rib from the open chains of a sketch, extended up to the body (rib.cpp)
+FeatureOutput buildRib(const BuildContext& ctx);
+// Thread on a cylindrical face, cosmetic or modeled (thread.cpp)
+FeatureOutput buildThread(const BuildContext& ctx);
+// Sketch regions wrapped on a cylindrical face, embossed or engraved (wrap.cpp)
+FeatureOutput buildWrap(const BuildContext& ctx);
+// Direct editing: delete faces, move a hole or a boss, offset faces (directedit.cpp)
+FeatureOutput buildDeleteFace(const BuildContext& ctx);
+FeatureOutput buildMoveHole(const BuildContext& ctx);
+FeatureOutput buildOffsetFace(const BuildContext& ctx);
 // Mirror, patterns (pattern.cpp)
 FeatureOutput buildMirror(const BuildContext& ctx);
 FeatureOutput buildLinearPattern(const BuildContext& ctx);
 FeatureOutput buildCircularPattern(const BuildContext& ctx);
 FeatureOutput buildSketchPattern(const BuildContext& ctx);
 FeatureOutput buildCurvePattern(const BuildContext& ctx);
+FeatureOutput buildTablePattern(const BuildContext& ctx);
 // Import STEP (import.cpp)
 FeatureOutput buildImportStep(const BuildContext& ctx);
+/// Mesh body imported from STL, OBJ or 3MF (part/meshbody.cpp): always a new body, kind Mesh.
+FeatureOutput buildImportMesh(const BuildContext& ctx);
+/// Mesh editing (part/meshedit.cpp).
+FeatureOutput buildMeshRepair(const BuildContext& ctx);
+FeatureOutput buildMeshSimplify(const BuildContext& ctx);
+FeatureOutput buildMeshSmooth(const BuildContext& ctx);
+FeatureOutput buildMeshPlaneCut(const BuildContext& ctx);
+FeatureOutput buildMeshBoolean(const BuildContext& ctx);
+/// Relief texture on faces of a solid or on a mesh, the result a mesh body (part/meshtexture.cpp).
+FeatureOutput buildMeshTexture(const BuildContext& ctx);
+/// Mesh to B-rep solid (part/meshsolid.cpp).
+FeatureOutput buildMeshToSolid(const BuildContext& ctx);
 // Sweep, hole, slot, profiles (advanced.cpp)
 FeatureOutput buildSweep(const BuildContext& ctx);
 FeatureOutput buildHole(const BuildContext& ctx);
@@ -87,6 +116,9 @@ TopoDS_Wire loopWire(const Json& loop, const gp_Pnt& o, const gp_Dir& u, const g
 /// Face of a section (Section of @solidus-cad/sdk: outer outline and holes), repaired by ShapeFix.
 TopoDS_Face sectionFace(const Json& section, const gp_Pnt& o, const gp_Dir& u, const gp_Dir& v, const gp_Dir& n);
 
+/// Numeric table of the parameter `key`: rows of `prepared.tables.<key>`, cells evaluated by the client (NaN: not a
+/// number). Empty if absent. (dressup.cpp)
+std::vector<std::vector<double>> paramTable(const BuildContext& ctx, std::string_view key);
 /// Does the feature designate edges (TopAbs_EDGE) or faces (TopAbs_FACE)? (refs.cpp)
 bool hasRefs(const BuildContext& ctx, TopAbs_ShapeEnum kind);
 /// Sub-shapes of `body` designated by the references of the feature (default group: without `group`), in the order of

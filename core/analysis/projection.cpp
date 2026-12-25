@@ -2,6 +2,8 @@
 #include "analysis/projection.hpp"
 
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepBndLib.hxx>
+#include <Bnd_Box.hxx>
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
@@ -18,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 
 namespace cad {
@@ -55,6 +58,36 @@ void discretize(const TopoDS_Shape& compound, std::vector<float>& segs, std::vec
   }
 }
 
+/// Rectangle of the view covered by the 3D box of the shape (its 8 corners projected), with a margin; null if no box.
+std::optional<std::array<double, 4>> projectedBox(const TopoDS_Shape& shape, const gp_Dir& x, const gp_Dir& y) {
+  Bnd_Box box;
+  BRepBndLib::Add(shape, box, false);
+  if (box.IsVoid()) return std::nullopt;
+  double a[2][3];
+  box.Get(a[0][0], a[0][1], a[0][2], a[1][0], a[1][1], a[1][2]);
+  std::array<double, 4> r{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity(),
+                          -std::numeric_limits<double>::infinity()};
+  for (int i = 0; i < 8; i++) {
+    const gp_XYZ p(a[i & 1][0], a[(i >> 1) & 1][1], a[(i >> 2) & 1][2]);
+    const double u = p.Dot(x.XYZ()), v = p.Dot(y.XYZ());
+    r = {std::min(r[0], u), std::min(r[1], v), std::max(r[2], u), std::max(r[3], v)};
+  }
+  const double m = 0.02 * std::hypot(r[2] - r[0], r[3] - r[1]) + 1e-3;
+  return std::array<double, 4>{r[0] - m, r[1] - m, r[2] + m, r[3] + m};
+}
+
+/// Drops the segments that leave the rectangle `r` (stray HLR edges of swept or twisted faces, far outside the part).
+void keepInside(std::vector<float>& segs, const std::array<double, 4>& r) {
+  auto in = [&](float u, float v) { return u >= r[0] && u <= r[2] && v >= r[1] && v <= r[3]; };
+  size_t w = 0;
+  for (size_t i = 0; i + 3 < segs.size(); i += 4) {
+    if (!in(segs[i], segs[i + 1]) || !in(segs[i + 2], segs[i + 3])) continue;
+    for (int k = 0; k < 4; k++) segs[w + k] = segs[i + k];
+    w += 4;
+  }
+  segs.resize(w);
+}
+
 }  // namespace
 
 ViewAxes viewAxes(std::string_view kind) {
@@ -80,6 +113,10 @@ ProjectedView projectShape(const TopoDS_Shape& shape, std::string_view kind) {
   discretize(toShape.OutLineVCompound(), out.visible, &out.circles);
   discretize(toShape.HCompound(), out.hidden, nullptr);
   discretize(toShape.OutLineHCompound(), out.hidden, nullptr);
+  if (const auto r = projectedBox(shape, axes.x, axes.y)) {
+    keepInside(out.visible, *r);
+    keepInside(out.hidden, *r);
+  }
   double x0 = std::numeric_limits<double>::infinity(), y0 = x0, x1 = -x0, y1 = -x0;
   for (size_t i = 0; i + 1 < out.visible.size(); i += 2) {
     x0 = std::min(x0, double(out.visible[i]));

@@ -7,10 +7,25 @@
 
 namespace cad {
 
-MassProperties massProperties(const TopoDS_Shape& shape) {
+MassProperties massProperties(const TopoDS_Shape& shape) { return massProperties(&shape, nullptr); }
+
+MassProperties massProperties(const TopoDS_Shape* solids, const TopoDS_Shape* meshes) {
   GProp_GProps vol, surf;
-  BRepGProp::VolumeProperties(shape, vol, false, false, false);
-  BRepGProp::SurfaceProperties(shape, surf, false, false);
+  // Solids, then mesh bodies (faces without a surface, computed on their triangulation), added up.
+  if (solids) {
+    GProp_GProps v, s;
+    BRepGProp::VolumeProperties(*solids, v, false, false, false);
+    BRepGProp::SurfaceProperties(*solids, s, false, false);
+    vol.Add(v);
+    surf.Add(s);
+  }
+  if (meshes) {
+    GProp_GProps v, s;
+    BRepGProp::VolumeProperties(*meshes, v, false, false, true);
+    BRepGProp::SurfaceProperties(*meshes, s, false, true);
+    vol.Add(v);
+    surf.Add(s);
+  }
   const gp_Pnt c = vol.CentreOfMass();
   MassProperties out{vol.Mass(), surf.Mass(), {c.X(), c.Y(), c.Z()}, std::nullopt};
   if (out.volume > 0) {

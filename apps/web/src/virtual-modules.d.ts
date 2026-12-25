@@ -4,3 +4,6 @@ declare module "virtual:cad-extensions" {
   const extensions: AppExtension[];
   export default extensions;
 }
+
+/** Identifier of the cad-core build (vite-core-build.js), defined by vite.config.ts and vitest.config.ts. */
+declare const __CAD_CORE_BUILD__: string;

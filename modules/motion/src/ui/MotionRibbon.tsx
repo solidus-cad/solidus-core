@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import { t, type TKey } from "../texts.ts";
 import { previewUrl } from "@app/components/HoverPreview.tsx";
 import { contributions, type Slots } from "@app/host.ts";
@@ -7,6 +7,7 @@ import { shortcutTitle } from "@app/keymap/keymap.ts";
 import { registerActions, type ShortcutAction } from "@app/keymap/registry.ts";
 import { trackKindsFor } from "./engine.ts";
 import { ws } from "@app/workspace.ts";
+import { explodePlayingStep, explodeViewId, playExplodeView } from "@app/assembly/explode.ts";
 import {
   addCameraKey,
   addKey,
@@ -201,6 +202,34 @@ function ContributedButton(props: { tool: MotionTool }) {
   );
 }
 
+/** Replay of a named exploded view of the assembly (steps one after the other, or backwards: the assembly order). */
+function ExplodeReplay() {
+  const views = () => ws.asm?.explodedViews ?? [];
+  const [chosen, setChosen] = createSignal<string | null>(null);
+  const id = () => [chosen(), explodeViewId()].find((x) => x && views().some((v) => v.id === x)) ?? views()[0]?.id;
+  const busy = () => explodePlayingStep() > 0;
+  return (
+    <Show when={views().length}>
+      <div class="ribbon-group">
+        <div class="ribbon-buttons stacked">
+          <select class="motion-explode-view" aria-label={t("mot.explodeView")} value={id() ?? ""} onChange={(e) => setChosen(e.currentTarget.value)}>
+            <For each={views()}>{(v) => <option value={v.id}>{v.name}</option>}</For>
+          </select>
+          <button class="ribbon-btn" disabled={busy()} onClick={() => void playExplodeView(id())}>
+            <span class="icon" innerHTML={svg('<rect x="9" y="9" width="6" height="6"/><path d="M4 4l3 3M20 4l-3 3M4 20l3-3M20 20l-3-3"/>')} />
+            <span>{t("mot.explodePlay")}</span>
+          </button>
+          <button class="ribbon-btn" disabled={busy()} onClick={() => void playExplodeView(id(), true)}>
+            <span class="icon" innerHTML={svg('<rect x="9" y="9" width="6" height="6"/><path d="M7 7 4 4M17 7l3-3M7 17l-3 3M17 17l3 3"/>')} />
+            <span>{t("mot.explodeAssemble")}</span>
+          </button>
+        </div>
+        <div class="ribbon-group-label">{t("mot.g.explode")}</div>
+      </div>
+    </Show>
+  );
+}
+
 export function MotionRibbon() {
   return (
     <div class="ribbon-body">
@@ -230,6 +259,7 @@ export function MotionRibbon() {
           </div>
         )}
       </For>
+      <ExplodeReplay />
       <For each={contributedGroups()}>
         {(g) => (
           <div class="ribbon-group">

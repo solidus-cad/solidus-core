@@ -25,6 +25,9 @@ export const CONVERTER_INPUTS: Record<string, string> = {
   sab: "ACIS",
   smt: "ShapeManager",
   smb: "ShapeManager",
+  // Parasolid transmit files, text and binary (cadmpeg "xt" reader).
+  x_t: "Parasolid",
+  x_b: "Parasolid",
   "3dm": "Rhino",
   usd: "OpenUSD",
   usda: "OpenUSD",
@@ -42,6 +45,7 @@ const APP_OF_FORMAT: Record<string, string> = {
   nx: "NX",
   pvz: "Creo View",
   sat: "ACIS",
+  xt: "Parasolid",
   rhino: "Rhino",
   usd: "OpenUSD",
   fcstd: "FreeCAD",

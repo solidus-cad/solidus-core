@@ -82,6 +82,12 @@
     WriteRegStr HKCU "Software\Classes\.vasm\${SOLIDUS_THUMB_SHELLEX}" "" "${SOLIDUS_THUMB_CLSID}"
     SetRegView lastused
   ${EndIf}
+  ; URL scheme cadycam:// ("Open in the desktop app" on the community models of the website): the link is passed
+  ; on the command line, like a double-clicked document (files.rs documents_in → model_link).
+  WriteRegStr HKCU "Software\Classes\cadycam" "" "URL:cadycam"
+  WriteRegStr HKCU "Software\Classes\cadycam" "URL Protocol" ""
+  WriteRegStr HKCU "Software\Classes\cadycam\DefaultIcon" "" '"$INSTDIR\${MAINBINARYNAME}.exe",0'
+  WriteRegStr HKCU "Software\Classes\cadycam\shell\open\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" "%1"'
   ; Explorer reads the associations and the thumbnail handler again (SHCNE_ASSOCCHANGED).
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 !macroend
@@ -98,6 +104,7 @@
     DeleteRegKey HKCU "Software\Classes\CLSID\${SOLIDUS_THUMB_CLSID}"
     DeleteRegKey HKCU "Software\Classes\.vpart\${SOLIDUS_THUMB_SHELLEX}"
     DeleteRegKey HKCU "Software\Classes\.vasm\${SOLIDUS_THUMB_SHELLEX}"
+    DeleteRegKey HKCU "Software\Classes\cadycam"
     !insertmacro SOLIDUS_ASSOC_CLEAN "vpart" "Solidus.Part"
     !insertmacro SOLIDUS_ASSOC_CLEAN "vasm" "Solidus.Assembly"
     !insertmacro SOLIDUS_ASSOC_CLEAN "vdrw" "Solidus.Drawing"

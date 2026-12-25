@@ -3,6 +3,7 @@ import { lang, t, tx, uiLang } from "../i18n.ts";
 import { activePlugins, deactivatePlugin, loadDevPackage } from "./manager.ts";
 import { hiddenNote, moduleEnabled, moduleShipped, MODULES, setModuleEnabled } from "./modules.ts";
 import { tabRegistry } from "./tabs.ts";
+import { MODULE_ICONS } from "./tabLayout.ts";
 import { InterestButton } from "../soon/SoonBubble.tsx";
 import { interestAvailable } from "../soon/interest.ts";
 import { catalogSource, installedPlugins, installPlugin, pluginCatalog, refreshCatalog, setPluginEnabled, uninstallPlugin, type PluginSummary } from "./settings.ts";
@@ -18,18 +19,6 @@ const localized = (text: Record<string, string>): string => text[uiLang()] ?? te
 const errorText = (e: unknown) => (e instanceof Error && !("status" in e) ? e.message : (catalogSource()?.errorText(e) ?? String(e)));
 const signedIn = () => !!catalogSource()?.signedIn();
 const signIn = (then: () => void) => catalogSource()?.signIn(then);
-
-const svg = (body: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round">${body}</svg>`;
-const MODULE_ICONS: Record<string, string> = {
-  sheetmetal: svg('<path d="M3 17h8V9h10"/><path d="M3 17l2 3h8l-2-3M11 9l2-3h8l-2 3"/>'),
-  drawing: svg('<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M7 16V9h5v7zM15 9h3M15 13h3"/>'),
-  cam: svg('<path d="M12 3v8M9 11h6l-1 5h-4zM12 16v2"/><path d="M4 21h16M6 21l2-3M18 21l-2-3"/>'),
-  motion: svg('<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="12" r="2.5"/><path d="M8.5 12h7M13 9l3 3-3 3"/>'),
-  structures: svg('<path d="M3 20h18M5 20V8l7-4 7 4v12M5 8l14 12M19 8 5 20"/>'),
-  fem: svg('<path d="M4 4h16v16H4zM4 12h16M12 4v16M4 4l8 8 8-8M4 20l8-8 8 8"/>'),
-  quote: svg('<path d="M6 3h9l3 3v15H6z"/><path d="M15 3v3h3M9 10h6M9 14h6M9 18h3"/>'),
-  flow: svg('<path d="M3 8h9c3 0 3-3 0-3M3 12h14c3 0 3 4 0 4M3 16h7"/>'),
-};
 
 /** Workbench present in this build: shipped, and its ribbon tab registered (by the core or a compiled module). */
 const moduleAvailable = (id: string): boolean => moduleShipped(id) && tabRegistry.list().some((tab) => tab.module === id || tab.id === id);

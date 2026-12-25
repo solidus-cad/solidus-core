@@ -1,5 +1,5 @@
 import { For, Show } from "solid-js";
-import { paramShown, SKETCH_AXIS_H, SKETCH_AXIS_V, sketchFits, type ParamSpec } from "@solidus-cad/sdk";
+import { acceptsBody, paramShown, SKETCH_AXIS_H, SKETCH_AXIS_V, sketchFits, type ParamSpec } from "@solidus-cad/sdk";
 import { t, tx } from "../i18n.ts";
 import {
   bodyKind,
@@ -20,6 +20,7 @@ import {
   updateDatum,
 } from "../store.ts";
 import { DatumPanel } from "./DatumPanel.tsx";
+import { TableField } from "./TableField.tsx";
 import { Stepper } from "./Stepper.tsx";
 import { LengthInput } from "./LengthInput.tsx";
 import { decodeLen, fmtLen, lenDigits, unitLabel } from "../units.ts";
@@ -30,7 +31,7 @@ import { setTrackFollow, trackable, trackFollow } from "../extrudeTrack.ts";
 const UNITS: Record<string, () => string> = { length: unitLabel, angle: () => "°", number: () => "" };
 
 /** Features whose volume can be repeated (mirror, patterns). */
-export const TOOL_FEATURES = new Set(["box", "cylinder", "extrude", "twistExtrude", "thinExtrude", "revolve", "sweep", "loft", "hole", "slot", "profile"]);
+export const TOOL_FEATURES = new Set(["box", "cylinder", "extrude", "twistExtrude", "thinExtrude", "revolve", "rib", "pull", "sweep", "loft", "hole", "slot", "profile"]);
 
 /** Properties panel of the feature being edited, with live preview. */
 export function PropertyPanel() {
@@ -43,7 +44,7 @@ export function PropertyPanel() {
   // Proposed target bodies: solids for a volume operation, all bodies to move or delete, none
   // for a feature that creates its own body.
   const bodyTarget = () => def()?.bodyTarget ?? "solid";
-  const targets = () => bodies().filter((b) => bodyTarget() === "any" || bodyKind(b) === "solid");
+  const targets = () => bodies().filter((b) => acceptsBody(bodyTarget(), bodyKind(b)));
 
   const keys = (e: KeyboardEvent) => {
     if (e.key === "Enter") {
@@ -223,6 +224,10 @@ export function PropertyPanel() {
           </Show>
         </div>
       );
+    }
+    if (p.spec.kind === "table") {
+      const spec = p.spec;
+      return <TableField label={tx(spec.label)} columns={spec.columns} value={value()} onValue={(v) => setFeatureParam(spec.key, v)} onKeyDown={keys} />;
     }
     if (p.spec.kind === "enum") {
       const spec = p.spec;

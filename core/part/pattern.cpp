@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-Solidus-Plugin-Exception
-// Mirror and patterns: transformed copies of a feature's tool (or of the whole body), combined with the body
+// Mirror and patterns (linear, circular, on sketch points, along a curve, from a table): transformed copies of a feature's tool (or of the whole body), combined with the body
 // using the operation of the original feature.
 // Naming: face F of copy k is "<id>/copy<k>(F)" (k >= 1; the original keeps its names).
 #include "part/features.hpp"
+#include "part/meshbody.hpp"
 
 #include <BRepAdaptor_CompCurve.hxx>
 #include <BRepBndLib.hxx>
@@ -42,7 +43,15 @@ Body repeat(const BuildContext& ctx, const std::vector<gp_Trsf>& copies) {
   TopExp::MapShapes(src->shape, TopAbs_FACE, faces);
   std::vector<TopoDS_Shape> shapes;
   Body tool;
+  // A mesh (whole mesh body repeated): its nodes are rewritten, a copy by BRepBuilderAPI_Transform would lose the move.
+  const bool mesh = hasMeshFaces(src->shape);
   for (size_t k = 0; k < copies.size(); k++) {
+    if (mesh) {
+      Body source;
+      source.shape = src->shape;
+      shapes.push_back(transformMeshBody(source, copies[k]).shape);
+      continue;
+    }
     BRepBuilderAPI_Transform tr(src->shape, copies[k], true, false);
     shapes.push_back(tr.Shape());
     const std::string prefix = "copy" + std::to_string(k + 1) + "(";
@@ -233,6 +242,37 @@ FeatureOutput buildCurvePattern(const BuildContext& ctx) {
     }
     copies.push_back(t);
   }
+  return repeat(ctx, copies);
+}
+
+/// Copies at the positions of a table (`prepared.tables.positions`: rows X, Y, Z and optionally an angle), entered by
+/// hand or pasted from a spreadsheet. "relative": each row moves the original by (X, Y, Z); "absolute": each row is the
+/// position of the copy's reference point, the centre of the original. The angle turns the copy about an axis parallel
+/// to X, Y or Z through the centre of the original. A row that leaves the original in place is skipped.
+FeatureOutput buildTablePattern(const BuildContext& ctx) {
+  const std::vector<std::vector<double>> rows = paramTable(ctx, "positions");
+  if (rows.empty()) throw FeatureError("Saisissez au moins une position dans le tableau");
+  if (rows.size() > 500) throw FeatureError("Le nombre d'occurrences doit être compris entre 1 et 500");
+  const bool absolute = ctx.str("reference") == "absolute";
+  const gp_Dir ax = axis(ctx.str("axis"), gp::DZ());
+  const gp_Pnt c = sourceCentre(ctx);
+  std::vector<gp_Trsf> copies;
+  for (size_t k = 0; k < rows.size(); k++) {
+    const std::vector<double>& row = rows[k];
+    const std::string line = "Tableau des positions, ligne " + std::to_string(k + 1);
+    if (row.size() < 3) throw FeatureError(line + " : X, Y et Z sont nécessaires");
+    for (size_t i = 0; i < row.size() && i < 4; i++)
+      if (!std::isfinite(row[i])) throw FeatureError(line + " : valeur invalide");
+    gp_Vec move(row[0], row[1], row[2]);
+    if (absolute) move -= gp_Vec(c.XYZ());
+    const double angle = row.size() > 3 ? row[3] * std::numbers::pi / 180 : 0;
+    if (move.Magnitude() < 1e-9 && std::abs(angle) < 1e-12) continue;
+    gp_Trsf rot, shift;
+    rot.SetRotation(gp_Ax1(c, ax), angle);
+    shift.SetTranslation(move);
+    copies.push_back(shift * rot);
+  }
+  if (copies.empty()) throw FeatureError("Aucune ligne du tableau ne diffère de la position d'origine");
   return repeat(ctx, copies);
 }
 

@@ -5,6 +5,10 @@
 //! or error), as raw binary. Callbacks (deferred sketch preparation) are simply additional exchanges:
 //! the client replies, and the kernel resumes. The client serializes its requests.
 //! A kernel that has stopped (OCCT crash) is restarted on the next request: the application stays open.
+//!
+//! Lanes: besides its main kernel (lane absent), a window may drive extra kernel processes (lane 1, 2…) that compute
+//! the meshes of an assembly's parts in parallel (apps/web/src/kernel.ts, `meshKernels`). Each lane is its own
+//! process, with its own documents; `kernel_stop` ends an idle lane.
 
 use std::collections::HashMap;
 use std::io::{BufReader, Read, Write};
@@ -28,8 +32,8 @@ impl Drop for Process {
     }
 }
 
-/// One kernel process per window: each window holds its own documents in its own kernel, and two windows never
-/// interleave their frames (a window's client serializes its requests, not those of the other windows).
+/// One kernel process per window and lane: each window holds its own documents in its own kernels, and two clients
+/// never interleave their frames (each client serializes its requests, not those of the other windows or lanes).
 #[derive(Default)]
 pub struct Kernel {
     windows: Mutex<HashMap<String, Arc<Mutex<Option<Process>>>>>,
@@ -76,10 +80,18 @@ impl Kernel {
         Ok(windows.entry(window.to_string()).or_default().clone())
     }
 
-    /// Window closed: its kernel process is stopped (`Process::drop`), once its current exchange is over.
+    /// Window closed: its kernel processes (all lanes) are stopped (`Process::drop`), once their current exchange is over.
     pub fn release(&self, window: &str) {
         if let Ok(mut windows) = self.windows.lock() {
-            windows.remove(window);
+            let lanes = format!("{window}#");
+            windows.retain(|key, _| key != window && !key.starts_with(&lanes));
+        }
+    }
+
+    /// Stops one extra lane of a window (idle mesh kernel); started again by its next request.
+    fn stop(&self, key: &str) {
+        if let Ok(mut windows) = self.windows.lock() {
+            windows.remove(key);
         }
     }
 
@@ -109,11 +121,29 @@ impl Kernel {
     }
 }
 
+/// Key of a kernel process: the window label, followed by `#lane` for an extra lane (lane 0 or absent: main kernel).
+fn lane_key(window: &WebviewWindow, lane: Option<u32>) -> String {
+    match lane {
+        Some(n) if n > 0 => format!("{}#{n}", window.label()),
+        _ => window.label().to_string(),
+    }
+}
+
 /// Exchanges a frame with the native kernel (see packages/kernel-wasm/src/native.ts, `tauriExchange`).
 #[tauri::command]
-pub async fn kernel_exchange(app: AppHandle, window: WebviewWindow, frame: String) -> Result<Response, String> {
-    let label = window.label().to_string();
-    tauri::async_runtime::spawn_blocking(move || app.state::<Kernel>().exchange(&label, frame.as_bytes()).map(Response::new))
+pub async fn kernel_exchange(app: AppHandle, window: WebviewWindow, frame: String, lane: Option<u32>) -> Result<Response, String> {
+    let key = lane_key(&window, lane);
+    tauri::async_runtime::spawn_blocking(move || app.state::<Kernel>().exchange(&key, frame.as_bytes()).map(Response::new))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// Stops an extra kernel lane of the window (the main kernel is never stopped here).
+#[tauri::command]
+pub async fn kernel_stop(app: AppHandle, window: WebviewWindow, lane: u32) -> Result<(), String> {
+    if lane == 0 {
+        return Ok(());
+    }
+    let key = lane_key(&window, Some(lane));
+    tauri::async_runtime::spawn_blocking(move || app.state::<Kernel>().stop(&key)).await.map_err(|e| e.to_string())
 }

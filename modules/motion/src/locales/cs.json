@@ -87,5 +87,9 @@
  "mot.noEncoder": "Tento prohlížeč neumí kódovat video (WebCodecs není k dispozici).",
  "mot.webmFallback": "H.264 není k dispozici: video se uloží jako WebM.",
  "mot.videoCancelled": "Export videa zrušen.",
- "mot.videoSaved": "Video uloženo."
+ "mot.videoSaved": "Video uloženo.",
+ "mot.g.explode": "Rozložení",
+ "mot.explodeView": "Rozložený pohled",
+ "mot.explodePlay": "Přehrát rozložení",
+ "mot.explodeAssemble": "Složit zpět"
 }

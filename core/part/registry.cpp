@@ -10,14 +10,20 @@ double BuildContext::num(std::string_view key) const {
   const FeatureParams& p = feature_.params;
   if (auto it = p.values.find(key); it != p.values.end()) return it->second;
   const std::string k(key);
-  if (!has(key)) throw FeatureError("Paramètre « " + k + " » manquant");
-  if (auto it = p.errors.find(key); it != p.errors.end()) throw FeatureError(k + " : " + it->second);
-  throw FeatureError(k + " : valeur non résolue");
+  if (!has(key)) throw FeatureError::coded("parameterMissing", "Paramètre « " + k + " » manquant", {{"param", k}});
+  if (auto it = p.errors.find(key); it != p.errors.end())
+    throw FeatureError::coded("parameterInvalid", k + " : " + it->second, {{"param", k}, {"reason", it->second}});
+  throw FeatureError::coded("parameterInvalid", k + " : valeur non résolue", {{"param", k}});
 }
 
 double BuildContext::positive(std::string_view key) const {
   const double v = num(key);
-  if (v <= 0) throw FeatureError("« " + std::string(key) + " » doit être strictement positif");
+  if (v <= 0) {
+    const std::string k(key);
+    // A thickness at zero has its own code: the report proposes to give it a value rather than to edit the feature.
+    throw FeatureError::coded(k.find("thickness") != std::string::npos ? "zeroThickness" : "nonPositiveValue",
+                              "« " + k + " » doit être strictement positif", {{"param", k}, {"value", v}});
+  }
   return v;
 }
 
@@ -28,7 +34,7 @@ std::string BuildContext::str(std::string_view key) const {
 
 const SketchProfile& BuildContext::sketch(std::string_view key) const {
   const SketchProfile* s = sketches_ ? sketches_(str(key)) : nullptr;
-  if (!s) throw FeatureError("Esquisse introuvable ou en erreur");
+  if (!s) throw FeatureError::coded("sketchMissing", "Esquisse introuvable ou en erreur", {{"param", std::string(key)}, {"sketch", str(key)}});
   return *s;
 }
 
@@ -38,8 +44,9 @@ std::vector<const SketchProfile*> BuildContext::sketches(std::string_view key) c
   for (size_t at = 0; at <= list.size();) {
     const size_t comma = std::min(list.find(',', at), list.size());
     if (comma > at) {
-      const SketchProfile* s = sketches_ ? sketches_(std::string_view(list).substr(at, comma - at)) : nullptr;
-      if (!s) throw FeatureError("Esquisse introuvable ou en erreur");
+      const std::string id(std::string_view(list).substr(at, comma - at));
+      const SketchProfile* s = sketches_ ? sketches_(id) : nullptr;
+      if (!s) throw FeatureError::coded("sketchMissing", "Esquisse introuvable ou en erreur", {{"param", std::string(key)}, {"sketch", id}});
       out.push_back(s);
     }
     at = comma + 1;
@@ -49,7 +56,9 @@ std::vector<const SketchProfile*> BuildContext::sketches(std::string_view key) c
 
 std::shared_ptr<const Tool> BuildContext::featureTool(std::string_view key) const {
   std::shared_ptr<const Tool> t = tools_ ? tools_(str(key)) : nullptr;
-  if (!t) throw FeatureError("Fonction de référence introuvable, en erreur, ou sans volume à répéter");
+  if (!t)
+    throw FeatureError::coded("featureMissing", "Fonction de référence introuvable, en erreur, ou sans volume à répéter",
+                              {{"param", std::string(key)}, {"feature", str(key)}});
   return t;
 }
 
@@ -86,29 +95,47 @@ TargetKind FeatureRegistry::target(std::string_view type) const {
 }
 
 void registerPartFeatures(FeatureRegistry& r) {
-  r.add("box", buildBox);
-  r.add("cylinder", buildCylinder);
+  r.add("box", buildBox, TargetKind::SolidOrMesh);
+  r.add("cylinder", buildCylinder, TargetKind::SolidOrMesh);
   r.add("fillet", buildFillet);
+  r.add("faceFillet", buildFaceFillet);
   r.add("chamfer", buildChamfer);
   r.add("shell", buildShell);
   r.add("draft", buildDraft);
+  r.add("pull", buildPull);
+  r.add("rib", buildRib);
   r.add("sketch", buildSketch, TargetKind::Any);
   r.add("sketch3d", buildSketch3D, TargetKind::Any);
-  r.add("extrude", buildExtrude);
-  r.add("twistExtrude", buildTwistExtrude);
-  r.add("thinExtrude", buildThinExtrude);
-  r.add("revolve", buildRevolve);
-  r.add("mirror", buildMirror);
-  r.add("linearPattern", buildLinearPattern);
-  r.add("circularPattern", buildCircularPattern);
-  r.add("sketchPattern", buildSketchPattern);
-  r.add("curvePattern", buildCurvePattern);
-  r.add("importStep", buildImportStep);
-  r.add("sweep", buildSweep);
-  r.add("loft", buildLoft);
-  r.add("hole", buildHole);
-  r.add("slot", buildSlot);
-  r.add("profile", buildProfile);
+  r.add("extrude", buildExtrude, TargetKind::SolidOrMesh);
+  r.add("twistExtrude", buildTwistExtrude, TargetKind::SolidOrMesh);
+  r.add("thinExtrude", buildThinExtrude, TargetKind::SolidOrMesh);
+  r.add("revolve", buildRevolve, TargetKind::SolidOrMesh);
+  r.add("mirror", buildMirror, TargetKind::SolidOrMesh);
+  r.add("linearPattern", buildLinearPattern, TargetKind::SolidOrMesh);
+  r.add("circularPattern", buildCircularPattern, TargetKind::SolidOrMesh);
+  r.add("sketchPattern", buildSketchPattern, TargetKind::SolidOrMesh);
+  r.add("curvePattern", buildCurvePattern, TargetKind::SolidOrMesh);
+  r.add("tablePattern", buildTablePattern, TargetKind::SolidOrMesh);
+  r.add("importStep", buildImportStep, TargetKind::SolidOrMesh);
+  r.add("importMesh", buildImportMesh, TargetKind::Any);
+  // Mesh bodies (part/meshedit.cpp): editing a mesh target, or a boolean whose result is a mesh.
+  r.add("meshRepair", buildMeshRepair, TargetKind::Mesh);
+  r.add("meshSimplify", buildMeshSimplify, TargetKind::Mesh);
+  r.add("meshSmooth", buildMeshSmooth, TargetKind::Mesh);
+  r.add("meshPlaneCut", buildMeshPlaneCut, TargetKind::Mesh);
+  r.add("meshBoolean", buildMeshBoolean, TargetKind::SolidOrMesh);
+  r.add("meshTexture", buildMeshTexture, TargetKind::SolidOrMesh);
+  r.add("meshToSolid", buildMeshToSolid, TargetKind::Mesh);
+  r.add("sweep", buildSweep, TargetKind::SolidOrMesh);
+  r.add("loft", buildLoft, TargetKind::SolidOrMesh);
+  r.add("hole", buildHole, TargetKind::SolidOrMesh);
+  r.add("thread", buildThread);
+  r.add("wrap", buildWrap);
+  r.add("deleteFace", buildDeleteFace);
+  r.add("moveHole", buildMoveHole);
+  r.add("offsetFace", buildOffsetFace);
+  r.add("slot", buildSlot, TargetKind::SolidOrMesh);
+  r.add("profile", buildProfile, TargetKind::SolidOrMesh);
   r.add("frameMembers", buildFrameMembers);
   r.add("sheetBase", buildSheetBase);
   r.add("edgeFlange", buildEdgeFlange);

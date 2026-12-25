@@ -1,3 +1,4 @@
+import { contributions } from "../host.ts";
 import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { evaluate, isValidName, MATERIAL_FAMILIES, materialSheet, MATERIALS, type Feature } from "@solidus-cad/sdk";
 import { FamilyPanel } from "./FamilyPanel.tsx";
@@ -46,9 +47,11 @@ import { COLOR_SWATCHES, pickColor } from "./colorPick.ts";
 import { DIMS_ICON, EDIT_ICON } from "./menuIcons.ts";
 import { checkpointMenu } from "./CheckpointDialog.tsx";
 import { commit as commitDoc, hoverTreeNode } from "../store.ts";
-import { freezeLinks, linkTitle, sketchLinks } from "../assembly/external.ts";
+import { freezeLinks, linkTitle, sketchLinks, suspendLinks } from "../assembly/external.ts";
+import { openExternalRefs } from "../assembly/ExternalRefsDialog.tsx";
 import { Stepper } from "./Stepper.tsx";
 import { openFirstPartTour } from "../tour/FirstPartTour.tsx";
+import { openRecalcReport } from "./RecalcReport.tsx";
 
 const FRAME_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M4 20V6h16v14"/><path d="M7 20V9h10v11"/></svg>';
@@ -241,18 +244,20 @@ function Bodies() {
       { label: t("tree.bodyTarget"), run: () => setTargetBody(id) },
       { label: `${t("body.color")}…`, run: () => pickColor(ev.clientX, ev.clientY, color ?? state.doc.appearance.color, (c) => setBodyDisplay(id, (b) => void (b.color = c))) },
       ...(color ? [{ label: t("body.colorReset"), run: () => setBodyDisplay(id, (b) => void delete b.color) }] : []),
+      ...contributions("bodyMenuItems").flatMap((c) => c.items(id)),
       { label: t("body.delete"), run: () => deleteBodyOf(id), danger: true },
     ]);
   };
   const solids = () => state.bodies.filter((id) => bodyKind(id) === "solid");
   const surfaces = () => state.bodies.filter((id) => bodyKind(id) === "surface");
+  const meshes = () => state.bodies.filter((id) => bodyKind(id) === "mesh");
   const row = (id: string) => {
     const hidden = () => bodyHidden(id);
-    const surface = bodyKind(id) === "surface";
+    const kind = bodyKind(id);
     return (
       <div class="tree-row" classList={{ active: target() === id, consumed: state.consumedBodies.includes(id) }} onClick={() => setTargetBody(id)} onContextMenu={(e) => menu(e, id)} onMouseEnter={() => hoverTreeNode({ body: id })} onMouseLeave={() => hoverTreeNode(null)} title={t("tree.bodyTarget")}>
-        <span class="asm-icon" title={t(surface ? "body.surface" : "body.solid")}>
-          {surface ? "◇" : "◆"}
+        <span class="asm-icon" title={t(kind === "surface" ? "body.surface" : kind === "mesh" ? "body.mesh" : "body.solid")}>
+          {kind === "surface" ? "◇" : kind === "mesh" ? "◬" : "◆"}
         </span>
         <span class="name">{bodyName(id)}</span>
         <Show when={state.doc.bodies?.[id]?.color}>{(c) => <span class="tree-color" style={{ background: c() }} title={t("body.color")} />}</Show>
@@ -270,7 +275,7 @@ function Bodies() {
     );
   };
   return (
-    <Show when={state.bodies.length > 1 || surfaces().length > 0}>
+    <Show when={state.bodies.length > 1 || surfaces().length > 0 || meshes().length > 0}>
       <div class="tree-section">
         <button class="tree-section-title" onClick={() => setOpen(!open())}>
           <span class="chevron" classList={{ open: open() }}>
@@ -284,6 +289,10 @@ function Bodies() {
           <Show when={surfaces().length > 0}>
             <div class="tree-subtitle">{t("tree.surfaces")}</div>
             <For each={surfaces()}>{row}</For>
+          </Show>
+          <Show when={meshes().length > 0}>
+            <div class="tree-subtitle">{t("tree.meshes")}</div>
+            <For each={meshes()}>{row}</For>
           </Show>
         </Show>
       </div>
@@ -502,15 +511,32 @@ export function FeatureTree() {
         />
       </Show>
       <Show when={sketchLinks(f).length}>
-        <span class="link-badge" classList={{ broken: sketchLinks(f).some((l) => l.broken) }} title={linkTitle(f)}>
-          {sketchLinks(f).some((l) => l.broken) ? "⚠" : "🔗"}
+        <span
+          class="link-badge"
+          classList={{ broken: sketchLinks(f).some((l) => l.broken), suspended: sketchLinks(f).every((l) => l.suspended) }}
+          title={linkTitle(f)}
+          data-testid="link-badge"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (state.doc.id) openExternalRefs(state.doc.id);
+          }}
+        >
+          {sketchLinks(f).some((l) => l.broken) ? "⚠" : sketchLinks(f).every((l) => l.suspended) ? "❄" : "🔗"}
         </span>
       </Show>
       <Show when={state.doc.appearance.features?.[f.id]}>
         {(c) => <span class="tree-color" style={{ background: c() }} title={t("color.feature")} />}
       </Show>
       <Show when={error() && !after()}>
-        <span class="badge-error" aria-label={error()!}>
+        <span
+          class="badge-error clickable"
+          aria-label={error()!}
+          title={t("rr.open")}
+          onClick={(e) => {
+            e.stopPropagation();
+            openRecalcReport(f.id);
+          }}
+        >
           !
         </span>
       </Show>
@@ -587,7 +613,15 @@ export function FeatureTree() {
             },
             ...(state.doc.appearance.features?.[id] ? [{ label: t("color.featureReset"), run: () => setFeatureColor(id, null) }] : []),
           ]),
-      ...(sketchLinks(f).length ? [{ label: t("link.break"), separator: true, run: () => commitDoc((d) => freezeLinks(d, id)) }] : []),
+      ...(sketchLinks(f).length
+        ? [
+            { label: `${t("link.list")}…`, separator: true, run: () => state.doc.id && openExternalRefs(state.doc.id) },
+            sketchLinks(f).every((l) => l.suspended)
+              ? { label: t("link.resumeAll"), run: () => commitDoc((d) => suspendLinks(d, false, id)) }
+              : { label: t("link.suspendAll"), run: () => commitDoc((d) => suspendLinks(d, true, id)) },
+            { label: t("link.break"), run: () => commitDoc((d) => freezeLinks(d, id)) },
+          ]
+        : []),
       { label: t("tree.delete"), run: () => deleteFeature(id), danger: true, separator: true },
     ]);
   };

@@ -254,6 +254,89 @@ export function planarFace(m: MeshPayload, face: number): { p: [number, number, 
   return { p: ref.p, n: [n.x, n.y, n.z] };
 }
 
+/** Kind of the body that owns a face (solid when the mesh has no body information). */
+export function faceBodyKind(m: MeshPayload, face: number): "solid" | "surface" | "mesh" {
+  const id = m.faceGroups[face * 3 + 2];
+  const body = id === undefined ? undefined : m.bodies?.find((b) => id >= b.faces[0] && id < b.faces[0] + b.faces[1]);
+  return body?.kind ?? "solid";
+}
+
+/**
+ * Face of a mesh body (STL…): plane of the flat region around `triangle` (index in the full mesh), i.e. the triangles
+ * connected to it whose normal is within 0.5° of its own, area-weighted. Null if the triangle is not in `face`. The
+ * plane is computed once, when it is picked: a sketch keeps it as is (frozen, like the other picked faces).
+ */
+export function meshRegionPlane(m: MeshPayload, face: number, triangle: number): { p: [number, number, number]; n: [number, number, number] } | null {
+  const start = m.faceGroups[face * 3]!;
+  const count = m.faceGroups[face * 3 + 1]!;
+  const first = triangle * 3;
+  if (first < start || first >= start + count) return null;
+  // Vertices are split along sharp edges: triangles are connected through equal positions.
+  const node = new Map<string, number>();
+  const keyOf = (i: number) => `${m.positions[i * 3]},${m.positions[i * 3 + 1]},${m.positions[i * 3 + 2]}`;
+  const nodeOf = (k: number) => {
+    const key = keyOf(m.indices[k]!);
+    let n = node.get(key);
+    if (n === undefined) node.set(key, (n = node.size));
+    return n;
+  };
+  const edges = new Map<string, number[]>();
+  const tris = count / 3;
+  const corners = new Int32Array(count);
+  for (let k = 0; k < count; k++) corners[k] = nodeOf(start + k);
+  for (let t = 0; t < tris; t++)
+    for (let c = 0; c < 3; c++) {
+      const a = corners[t * 3 + c]!;
+      const b = corners[t * 3 + ((c + 1) % 3)]!;
+      const key = a < b ? `${a},${b}` : `${b},${a}`;
+      const list = edges.get(key);
+      if (list) list.push(t);
+      else edges.set(key, [t]);
+    }
+  const tri = new THREE.Triangle();
+  const normalOf = (t: number, out: THREE.Vector3) => {
+    const k = start + t * 3;
+    tri.set(P(m.positions, m.indices[k]!), P(m.positions, m.indices[k + 1]!), P(m.positions, m.indices[k + 2]!));
+    tri.getNormal(out);
+    return tri.getArea();
+  };
+  const seed = (first - start) / 3;
+  const n0 = new THREE.Vector3();
+  if (normalOf(seed, n0) <= 0) return null;
+  const cos = Math.cos((0.5 * Math.PI) / 180);
+  const seen = new Uint8Array(tris);
+  const queue = [seed];
+  seen[seed] = 1;
+  const n = new THREE.Vector3();
+  const sumN = new THREE.Vector3();
+  const sumP = new THREE.Vector3();
+  const mid = new THREE.Vector3();
+  let area = 0;
+  while (queue.length) {
+    const t = queue.pop()!;
+    const a = normalOf(t, n);
+    tri.getMidpoint(mid);
+    sumN.addScaledVector(n, a);
+    sumP.addScaledVector(mid, a);
+    area += a;
+    for (let c = 0; c < 3; c++) {
+      const x = corners[t * 3 + c]!;
+      const y = corners[t * 3 + ((c + 1) % 3)]!;
+      for (const u of edges.get(x < y ? `${x},${y}` : `${y},${x}`) ?? []) {
+        if (seen[u]) continue;
+        const nu = new THREE.Vector3();
+        if (normalOf(u, nu) > 0 && nu.dot(n0) >= cos) {
+          seen[u] = 1;
+          queue.push(u);
+        }
+      }
+    }
+  }
+  sumN.normalize();
+  sumP.divideScalar(area);
+  return { p: [sumP.x, sumP.y, sumP.z], n: [sumN.x, sumN.y, sumN.z] };
+}
+
 /** Mesh face containing a triangle (triangle index in the full mesh). */
 export function faceOfTriangle(m: MeshPayload, triangle: number): number {
   const offset = triangle * 3;

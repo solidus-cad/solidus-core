@@ -25,6 +25,7 @@
 #include <limits>
 #include <cstdio>
 #include <exception>
+#include <tuple>
 
 namespace cad {
 namespace {
@@ -59,7 +60,59 @@ std::string describeCurrentException() {
   }
 }
 
+std::pair<std::string, Json> classifyError(std::string_view m, std::string_view type) {
+  auto has = [&](std::string_view part) { return m.find(part) != std::string_view::npos; };
+  auto starts = [&](std::string_view part) { return m.substr(0, part.size()) == part; };
+  if (starts("Arête introuvable")) return {"referenceLost", {{"kind", "edge"}}};
+  if (starts("Face introuvable")) return {"referenceLost", {{"kind", "face"}}};
+  if (starts("Sommet introuvable")) return {"referenceLost", {{"kind", "vertex"}}};
+  if (has("aucun contour fermé")) return {"sketchNotClosed", Json::object()};
+  if (has("Esquisse introuvable ou en erreur")) return {"sketchMissing", Json::object()};
+  if (has("Plan introuvable ou en erreur")) return {"planeMissing", Json::object()};
+  if (has("Fonction de référence introuvable")) return {"featureMissing", Json::object()};
+  if (has("opération booléenne a échoué")) return {"booleanFailed", Json::object()};
+  if (starts("Le congé a échoué")) return {"filletFailed", Json::object()};
+  if (starts("Le chanfrein a échoué")) return {"chamferFailed", Json::object()};
+  if (starts("La coque a échoué")) return {"shellFailed", Json::object()};
+  if (has("face d'arrivée") || has("Face d'arrivée")) return {"upToFaceNotFound", Json::object()};
+  if (has("sommet d'arrivée")) return {"upToVertexNotFound", Json::object()};
+  if (has("épaisseur nulle") || has("Épaisseur nulle")) return {"zeroThickness", Json::object()};
+  if (has("longueur nulle") || has("Longueur nulle")) return {"zeroLength", Json::object()};
+  if (starts("Corps introuvable") || starts("Aucun corps")) return {"bodyMissing", Json::object()};
+  if (starts("Le corps cible est") || starts("Un corps outil est")) return {"wrongBodyKind", Json::object()};
+  if (starts("Fonction inconnue")) return {"unknownFeature", Json::object()};
+  if (starts("Paramètre inconnu") || has(" : Paramètre inconnu")) return {"parameterInvalid", Json::object()};
+  // A dress-up feature whose OCCT algorithm throws instead of reporting a failure.
+  if (type == "fillet") return {"filletFailed", Json::object()};
+  if (type == "chamfer") return {"chamferFailed", Json::object()};
+  if (type == "shell") return {"shellFailed", Json::object()};
+  return {"failed", Json::object()};
+}
+
 namespace {
+
+/// Status of the feature whose build threw the current exception: message, code and details.
+FeatureStatus failedStatus(const FeatureInput& f) {
+  FeatureStatus s{f.id, false, describeCurrentException()};
+  try {
+    throw;
+  } catch (const FeatureError& e) {
+    if (!e.code().empty()) {
+      s.code = e.code();
+      s.details = e.details();
+      return s;
+    }
+  } catch (const Standard_Failure& e) {
+    auto [code, details] = classifyError(s.error, f.type);
+    s.code = code == "failed" ? "kernelFailed" : code;
+    s.details = std::move(details);
+    s.details["exception"] = e.DynamicType()->Name();
+    return s;
+  } catch (...) {
+  }
+  std::tie(s.code, s.details) = classifyError(s.error, f.type);
+  return s;
+}
 
 /// Projected edges for a sketch: each GeomRef resolved on the current body, described by its end points, its
 /// midpoint and its supporting circle; the client projects them onto the sketch plane (deferred preparation, core/CONCEPTION.md).
@@ -134,7 +187,11 @@ Json RecomputeOutput::toJson() const {
   Json st = Json::array();
   for (const FeatureStatus& s : statuses) {
     Json o = {{"id", s.id}, {"ok", s.ok}};
-    if (!s.ok) o["error"] = s.error;
+    if (!s.ok) {
+      o["error"] = s.error;
+      if (!s.code.empty()) o["code"] = s.code;
+      if (!s.details.empty()) o["details"] = s.details;
+    }
     st.push_back(std::move(o));
   }
   j["statuses"] = std::move(st);
@@ -157,7 +214,7 @@ Json RecomputeOutput::toJson() const {
   Json mb = Json::array();
   for (const MeshedBody& b : bodies) {
     Json e = {{"id", b.id}, {"faces", {b.faceStart, b.faceCount}}, {"edges", {b.edgeStart, b.edgeCount}},
-              {"kind", b.kind == BodyKind::Surface ? "surface" : "solid"}};
+              {"kind", b.kind == BodyKind::Surface ? "surface" : b.kind == BodyKind::Mesh ? "mesh" : "solid"}};
     if (b.consumed) e["consumed"] = true;
     mb.push_back(std::move(e));
   }
@@ -200,8 +257,10 @@ std::optional<TopoDS_Shape> shapeOf(const Entries& bodies) {
 
 /// Bodies of the part as seen from outside: non-consumed solids.
 constexpr auto partSolid = [](const auto& b) { return b.solid() && !b.consumed; };
-/// Exported bodies: non-consumed solids and surfaces.
+/// Exported bodies: non-consumed solids, surfaces and meshes.
 constexpr auto notConsumed = [](const auto& b) { return !b.consumed; };
+/// Mesh bodies of the part (triangles only: outside the B-rep algorithms, see part/meshbody.hpp).
+constexpr auto partMesh = [](const auto& b) { return b.body->kind == BodyKind::Mesh && !b.consumed; };
 
 int count(const TopoDS_Shape& shape, TopAbs_ShapeEnum type) {
   TopTools_IndexedMapOfShape map;
@@ -239,6 +298,9 @@ RecomputeOutput Engine::recompute(const Json& input, const Resolver& resolver) {
   const std::string meshBefore = input.value("meshBefore", "");
   // Record the bodies as they are BEFORE this function (those it can target while being edited).
   const std::string bodiesBefore = input.value("bodiesBefore", "");
+  // Display of an assembly: lower bound of the mesh deflection (mm), see MeshOptions::minDeflection.
+  MeshOptions displayMesh = meshOptions;
+  displayMesh.minDeflection = std::max(meshOptions.minDeflection, input.value("minDeflection", 0.0));
 
   std::unordered_map<std::string, OutputPtr> used;
   std::unordered_map<std::string, const SketchProfile*> sketches;
@@ -282,7 +344,9 @@ RecomputeOutput Engine::recompute(const Json& input, const Resolver& resolver) {
     // Reference plane: resolved by the client, no shape; its frame enters the key of the rest of the tree.
     if (f.type == "plane") {
       key = hash(key + f.type + f.prepared.dump());
-      out.statuses.push_back({f.id, f.error.empty(), f.error});
+      FeatureStatus st{f.id, f.error.empty(), f.error};
+      if (!st.ok) std::tie(st.code, st.details) = classifyError(f.error, f.type);
+      out.statuses.push_back(std::move(st));
       continue;
     }
     key = hash(key + f.type + f.canonical);
@@ -295,8 +359,15 @@ RecomputeOutput Engine::recompute(const Json& input, const Resolver& resolver) {
       // Target body: the one designated by the feature, otherwise the active body.
       const std::ptrdiff_t target = indexOf(f.body.empty() ? active : f.body);
       if (!f.body.empty() && target < 0) throw FeatureError("Corps introuvable");
-      if (target >= 0 && !bodies[target].solid() && registry_.target(f.type) == TargetKind::Solid)
-        throw FeatureError("Le corps cible est une surface : choisissez un corps solide");
+      if (target >= 0) {
+        const TargetKind accepted = registry_.target(f.type);
+        const BodyKind kind = bodies[target].body->kind;
+        if (accepted == TargetKind::Mesh && kind != BodyKind::Mesh) throw FeatureError("Le corps cible n'est pas un maillage");
+        if ((accepted == TargetKind::Solid || accepted == TargetKind::SolidOrMesh) && kind == BodyKind::Surface)
+          throw FeatureError("Le corps cible est une surface : choisissez un corps solide");
+        if (accepted == TargetKind::Solid && kind == BodyKind::Mesh)
+          throw FeatureError("Le corps cible est un maillage : cette fonction ne s'applique qu'aux corps solides");
+      }
       if (!result) {
         if (!f.error.empty()) throw FeatureError(f.error);
         const FeatureBuilder* builder = registry_.find(f.type);
@@ -326,12 +397,15 @@ RecomputeOutput Engine::recompute(const Json& input, const Resolver& resolver) {
         std::shared_ptr<const Body> ptr(result, body);
         if (body->tool) tools[f.id] = body->tool;
         if (body->sheet) sheet = body->sheet;
+        const bool meshData = body->kind == BodyKind::Mesh || f.type.starts_with("mesh") || f.type == "importMesh";
         // The active body is the last solid created or modified: a surface does not become the default target.
         if (target < 0 || body->created) {
           bodies.push_back({f.id, ptr, body->sheet});
           bodies.back().step = f.type == "importStep";
+          bodies.back().fromMesh = meshData;
           if (body->kind == BodyKind::Solid) active = f.id;
         } else {
+          bodies[target].fromMesh = bodies[target].fromMesh || meshData;
           bodies[target].body = ptr;
           if (body->sheet) bodies[target].sheet = body->sheet;
           if (body->kind == BodyKind::Solid) active = bodies[target].id;
@@ -339,15 +413,24 @@ RecomputeOutput Engine::recompute(const Json& input, const Resolver& resolver) {
       } else if (const BodyChanges* c = std::get_if<BodyChanges>(result.get())) {
         if (target < 0 && (c->target || c->removeTarget)) throw FeatureError("Aucun corps");
         const std::string targetId = target >= 0 ? bodies[target].id : std::string();
+        // Origin of the data: a body merged into the target, or the target split into new bodies, passes it on.
+        bool meshData = f.type.starts_with("mesh") || (target >= 0 && bodies[target].fromMesh);
+        for (const BodyEntry& b : bodies)
+          if (b.fromMesh && (std::find(c->removed.begin(), c->removed.end(), b.id) != c->removed.end() ||
+                             std::find(c->consumed.begin(), c->consumed.end(), b.id) != c->consumed.end()))
+            meshData = true;
         const bool fromStep = target >= 0 && bodies[target].step;
+        if (target >= 0) bodies[target].fromMesh = meshData;
         if (c->target) {
           bodies[target].body = std::shared_ptr<const Body>(result, &*c->target);
           if (c->target->tool) tools[f.id] = c->target->tool;
         }
         if (!c->created.empty() && c->created.front().tool) tools[f.id] = c->created.front().tool;
-        for (size_t k = 0; k < c->created.size(); k++) {
+        for (size_t k = 0; k < c->created.size(); k++)
+        {
           bodies.push_back({k == 0 ? f.id : f.id + "#" + std::to_string(k + 1), std::shared_ptr<const Body>(result, &c->created[k]), nullptr});
           bodies.back().step = fromStep;
+          bodies.back().fromMesh = meshData || c->created[k].kind == BodyKind::Mesh;
         }
         std::erase_if(bodies, [&](const BodyEntry& b) {
           return (c->removeTarget && b.id == targetId) || std::find(c->removed.begin(), c->removed.end(), b.id) != c->removed.end();
@@ -367,7 +450,7 @@ RecomputeOutput Engine::recompute(const Json& input, const Resolver& resolver) {
       out.statuses.push_back({f.id, true, {}});
     } catch (...) {
       // The feature in error is skipped: the rest of the tree restarts from the last valid state.
-      out.statuses.push_back({f.id, false, describeCurrentException()});
+      out.statuses.push_back(failedStatus(f));
     }
   }
 
@@ -396,19 +479,22 @@ RecomputeOutput Engine::recompute(const Json& input, const Resolver& resolver) {
     if (!display.empty()) {
       std::vector<TopoDS_Shape> shapes;
       for (const BodyEntry& b : display) shapes.push_back(b.body->shape);
-      tessellateBodies(shapes, meshOptions, mesh_);
+      tessellateBodies(shapes, displayMesh, mesh_);
       out.timings.mesh = lap();
     }
-    // Mass: solids of the part; a part without solids gives the area of its surfaces.
-    if (const std::optional<TopoDS_Shape> shape = shapeOf(bodies, partSolid))
-      out.mass = massProperties(*shape);
+    // Mass: solids and meshes of the part; a part without either gives the area of its surfaces.
+    const std::optional<TopoDS_Shape> solids = shapeOf(bodies, partSolid), meshes = shapeOf(bodies, partMesh);
+    if (solids || meshes)
+      out.mass = massProperties(solids ? &*solids : nullptr, meshes ? &*meshes : nullptr);
     else if (const std::optional<TopoDS_Shape> surfaces = shapeOf(bodies, notConsumed))
       out.mass = surfaceProperties(*surfaces);
     if (out.mass) {
       const bool surface = std::any_of(bodies.begin(), bodies.end(), [](const BodyEntry& b) { return !b.solid(); });
       if (bodies.size() > 1 || surface)
         for (const BodyEntry& b : bodies)
-          out.bodyMass.emplace_back(b.id, b.solid() ? massProperties(b.body->shape) : surfaceProperties(b.body->shape));
+          out.bodyMass.emplace_back(b.id, b.solid()                           ? massProperties(b.body->shape)
+                                          : b.body->kind == BodyKind::Mesh ? massProperties(nullptr, &b.body->shape)
+                                                                           : surfaceProperties(b.body->shape));
       out.timings.mass = lap();
     }
     int faces = 0, edges = 0;
@@ -416,8 +502,11 @@ RecomputeOutput Engine::recompute(const Json& input, const Resolver& resolver) {
       const std::vector<std::string> fn = b.body->names.faceNames(b.body->shape);
       const std::vector<std::string> en = b.body->names.edgeNames(b.body->shape);
       out.bodies.push_back({b.id, faces, static_cast<int>(fn.size()), edges, static_cast<int>(en.size()), b.body->kind, b.consumed});
-      // A solid has no free edge: they are only searched for on surfaces.
-      if (!b.solid()) {
+      // A solid has no free edge: they are only searched for on surfaces; on a mesh, they are its named boundaries.
+      if (b.body->kind == BodyKind::Mesh) {
+        for (size_t k = 0; k < en.size(); k++)
+          if (en[k].find("/border(") != std::string::npos) out.freeEdges.push_back(edges + static_cast<int>(k));
+      } else if (!b.solid()) {
         const std::vector<bool> free = TopoNames::freeEdges(b.body->shape);
         for (size_t k = 0; k < free.size(); k++)
           if (free[k]) out.freeEdges.push_back(edges + static_cast<int>(k));
@@ -493,8 +582,15 @@ MeshData Engine::camMesh(std::string_view docId, double deflection) const {
 
 std::vector<uint8_t> Engine::exportShape(std::string_view format, std::string_view docId) const {
   const auto it = docs_.find(std::string(docId));
-  const std::optional<TopoDS_Shape> shape = it == docs_.end() ? std::nullopt : shapeOf(it->second.bodies, notConsumed);
-  if (!shape) throw std::runtime_error("Aucune géométrie à exporter");
+  // STEP describes B-rep geometry only: the mesh bodies are left out (STL, OBJ and 3MF export them).
+  const bool step = format == "step";
+  const auto exported = [step](const auto& b) { return notConsumed(b) && !(step && b.body->kind == BodyKind::Mesh); };
+  const std::optional<TopoDS_Shape> shape = it == docs_.end() ? std::nullopt : shapeOf(it->second.bodies, exported);
+  if (!shape) {
+    if (step && it != docs_.end() && std::any_of(it->second.bodies.begin(), it->second.bodies.end(), partMesh))
+      throw std::runtime_error("Les corps maillés ne s'exportent pas en STEP : choisissez STL, OBJ ou 3MF");
+    throw std::runtime_error("Aucune géométrie à exporter");
+  }
   return cad::exportShape(*shape, format);
 }
 
@@ -529,8 +625,12 @@ std::vector<uint8_t> Engine::exportPlaced(std::string_view format, const std::ve
   std::vector<TopoDS_Shape> shapes;
   for (const Placed& p : parts) {
     const std::optional<TopoDS_Shape> shape = partShape(p.docId);
-    if (!shape) continue;
-    shapes.push_back(BRepBuilderAPI_Transform(*shape, placement(p.matrix), true, false).Shape());
+    if (shape) shapes.push_back(BRepBuilderAPI_Transform(*shape, placement(p.matrix), true, false).Shape());
+    // Mesh bodies (STL, OBJ, 3MF): placed by a location, a copy would lose the transformation of their faces.
+    const auto doc = docs_.find(p.docId);
+    if (format != "step" && doc != docs_.end())
+      if (const std::optional<TopoDS_Shape> meshes = shapeOf(doc->second.bodies, partMesh))
+        shapes.push_back(meshes->Moved(TopLoc_Location(placement(p.matrix))));
   }
   if (shapes.empty()) throw std::runtime_error("Aucune géométrie à exporter");
   return cad::exportShape(compoundOf(shapes), format);

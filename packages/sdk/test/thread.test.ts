@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { holeThread, paramShown, THREADS, type ParamSpec } from "../src/index.ts";
+import { holeThread, paramShown, threadPitch, threadSpec, THREADS, THREAD_SIZE_KEY, type ParamSpec } from "../src/index.ts";
 
 describe("threads of tapped holes", () => {
   const num = (p: Record<string, string>) => (k: string) => Number(p[k]);
@@ -31,5 +31,20 @@ describe("threads of tapped holes", () => {
     expect(paramShown(size, { type: "tapped", thread: "G" }, specs)).toBe(false);
     expect(paramShown(sizeG, { type: "tapped", thread: "G" }, specs)).toBe(true);
     expect(paramShown(sizeG, { type: "simple", thread: "G" }, specs)).toBe(false);
+  });
+
+  it("gives the pitch of every size of the cylindrical standards (thread feature)", () => {
+    expect(threadPitch("M", "M8")).toBe(1.25);
+    expect(threadPitch("MF", "M10×1.25")).toBe(1.25);
+    expect(threadPitch("G", "G1/4")).toBeCloseTo(1.337, 3);
+    expect(threadPitch("UNC", "1/4-20 UNC")).toBe(1.27);
+    expect(threadPitch("UNF", "#10-32 UNF")).toBeCloseTo(0.79375, 4);
+    for (const std of ["M", "MF", "G", "UNC", "UNF"] as const)
+      for (const name of Object.keys(THREADS[std])) expect(threadPitch(std, name), name).toBeGreaterThan(0);
+    expect(threadSpec({ thread: "M", size: "M12" }, num({}))).toEqual({ name: "M12", major: 12, tap: 10.2, pitch: 1.75 });
+    const p = { thread: "custom", threadD: "14", threadPitch: "1.25" };
+    expect(threadSpec(p, num(p))?.pitch).toBe(1.25);
+    // Taper threads are not modeled.
+    expect(threadSpec({ thread: "NPT", [THREAD_SIZE_KEY.NPT]: "1/4-18 NPT" }, num({}))).toBeNull();
   });
 });

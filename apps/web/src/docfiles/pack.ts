@@ -6,6 +6,7 @@ import { directRefs, encodeDoc, extOf, isNativeFile, kindOf, nameOf, openFile, u
 import { docFile, docFs } from "./fs.ts";
 import { basename, commonDir, dirname, isSafeEntry, join, relative, safeFileName } from "./path.ts";
 import { setMissingToReview, type DocReference } from "./missing.ts";
+import { prepareShape } from "./shape.ts";
 
 /**
  * Pack & Export: a zip with a document and everything it references, in the folder tree they have on disk.
@@ -30,6 +31,19 @@ const loaded = (id: string) => !!partDoc(id) || !!assemblyDoc(id);
 
 /** Path of a file in the zip, below `base`. Other drive: the drive letter becomes a folder. */
 const inZip = (base: string, file: string) => relative(base, file) ?? file.replace(/^([A-Za-z]):/, "$1").replace(/^\/+/, "");
+
+/** Computes the shape (shape.brp) of a document and of the parts and assemblies it references, before buildPack. */
+export async function preparePackShapes(head: string): Promise<void> {
+  const seen = new Set<string>();
+  const walk = async (id: string): Promise<void> => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    const kind = kindOf(id);
+    if (kind === "part" || kind === "assembly") await prepareShape(id, kind);
+    for (const r of directRefs(id)) if (loaded(r.id)) await walk(r.id);
+  };
+  await walk(head);
+}
 
 /**
  * Zip of a document and of its references, ready to be written. Null (with a message) if a reference is missing:

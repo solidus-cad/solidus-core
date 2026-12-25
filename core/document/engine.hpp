@@ -18,6 +18,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <unordered_map>
 #include <vector>
 
@@ -27,7 +28,14 @@ struct FeatureStatus {
   std::string id;
   bool ok = true;
   std::string error;
+  /// Failure: stable code of the cause (referenceLost, sketchNotClosed, booleanFailed, filletFailed…, see core/CONCEPTION.md,
+  /// "Recompute report") and its details (lost reference, parameter…). Added to the protocol, `error` is unchanged.
+  std::string code;
+  Json details = Json::object();
 };
+
+/// Code and details of an error message without code (written in French at the source, see recompute report).
+std::pair<std::string, Json> classifyError(std::string_view message, std::string_view featureType = {});
 
 struct RecomputeOutput {
   std::vector<FeatureStatus> statuses;
@@ -118,8 +126,8 @@ public:
   /// evenly spread along it. Throws std::runtime_error.
   std::vector<ContinuitySample> continuity(std::string_view docId, std::string_view edgeName) const;
 
-  /// Analysis request on the last recompute of the document (core/document/query.cpp), JSON in and out: feature
-  /// recognition on a STEP body. Throws std::runtime_error.
+  /// Analysis request on the last recompute of the document (core/document/query.cpp), JSON in and out: mesh regions,
+  /// primitive fitted on a region, section of the meshes, deviation map, feature recognition. Throws std::runtime_error.
   Json query(std::string_view docId, const Json& request) const;
 
   /// Sheet metal: flat pattern of the part (last recompute of the document). Throws if the part is not sheet metal.
@@ -176,9 +184,10 @@ private:
     std::shared_ptr<const SheetState> sheet;
     /// Used by a feature (thickened surface…): outside the part as seen from outside, hidden by default.
     bool consumed = false;
-    /// Created by a STEP import (importStep), or split from such a body: feature recognition only accepts these
-    /// (see analysis/recognize.hpp).
-    bool step = false;
+    /// Created by a STEP import (importStep), and built or modified from mesh data at some point (import of a mesh,
+    /// mesh feature, mesh converted to a solid, merged with such a body): feature recognition accepts a STEP body
+    /// that never received mesh data (see analysis/recognize.hpp).
+    bool step = false, fromMesh = false;
     bool solid() const { return body->kind == BodyKind::Solid; }
   };
   struct DocState {

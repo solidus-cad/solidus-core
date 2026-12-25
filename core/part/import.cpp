@@ -7,18 +7,32 @@
 // Op "new": a new body instead of an addition to the previous one.
 // Naming: the k-th face of the file (TopExp::MapShapes order) is "<id>/face(k)".
 #include "part/features.hpp"
+#include "part/import.hpp"
 
+#include <BRepGProp.hxx>
 #include <BRepTools.hxx>
+#include <GProp_GProps.hxx>
 #include <BRep_Builder.hxx>
 #include <BinTools.hxx>
 #include <IGESControl_Controller.hxx>
 #include <IGESControl_Reader.hxx>
+#include <IGESData_IGESEntity.hxx>
+#include <IGESData_IGESModel.hxx>
+#include <IGESGraph_Color.hxx>
+#include <Interface_InterfaceModel.hxx>
+#include <TransferBRep.hxx>
+#include <Transfer_TransientProcess.hxx>
+#include <XSControl_TransferReader.hxx>
+#include <XSControl_WorkSession.hxx>
 #include <Standard_Failure.hxx>
 #include <STEPControl_Reader.hxx>
 #include <TopExp.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstdio>
 #include <atomic>
 #include <filesystem>
 #include <fstream>
@@ -61,7 +75,9 @@ TopoDS_Shape readStep(const std::string& bytes) {
 
 /// The IGES reader has no stream input (IGESSelect_WorkLibrary does not implement ReadStream): temporary file
 /// (MEMFS in WASM).
-TopoDS_Shape readIges(const std::string& bytes) {
+/// `colors`: filled with the color of each face of the shape (TopExp::MapShapes order, as the face names), from the
+/// color of its IGES entity or of the nearest entity that contains it (shell, solid), "#rrggbb"; empty when none.
+TopoDS_Shape readIges(const std::string& bytes, std::vector<std::string>* colors = nullptr) {
   static std::atomic<int> counter{0};
   const std::filesystem::path path =
       std::filesystem::temp_directory_path() / ("cad-import-" + std::to_string(counter++) + ".igs");
@@ -73,7 +89,44 @@ TopoDS_Shape readIges(const std::string& bytes) {
   std::filesystem::remove(path, ec);
   if (status != IFSelect_RetDone) throw FeatureError("Fichier IGES illisible");
   if (reader.TransferRoots() == 0) throw FeatureError("Le fichier IGES ne contient aucune forme");
-  return reader.OneShape();
+  TopoDS_Shape shape = reader.OneShape();
+  if (colors) {
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(shape, TopAbs_FACE, faces);
+    colors->assign(faces.Extent(), "");
+    const Handle(Transfer_TransientProcess) tp = reader.WS()->TransferReader()->TransientProcess();
+    const Handle(Interface_InterfaceModel) model = reader.Model();
+    // As IGESCAFControl_Reader: rank color (1 to 8) or color definition (entity 314, RGB in percent). Entities that
+    // contain faces first, then the faces themselves: the color of a face replaces that of its shell or solid.
+    for (int pass = 0; pass < 2 && !tp.IsNull() && !model.IsNull(); pass++)
+      for (int i = 1; i <= model->NbEntities(); i++) {
+        const Handle(IGESData_IGESEntity) ent = Handle(IGESData_IGESEntity)::DownCast(model->Value(i));
+        if (ent.IsNull() || (ent->DefColor() != IGESData_DefValue && ent->DefColor() != IGESData_DefReference)) continue;
+        const Handle(Transfer_Binder) binder = tp->Find(ent);
+        if (binder.IsNull()) continue;
+        const TopoDS_Shape s = TransferBRep::ShapeResult(binder);
+        if (s.IsNull() || (s.ShapeType() == TopAbs_FACE) != (pass == 1)) continue;
+        double r = 0, g = 0, b = 0;
+        if (ent->DefColor() == IGESData_DefValue) {
+          // 1 black, 2 red, 3 green, 4 blue, 5 yellow, 6 magenta, 7 cyan, 8 white (IGESCAFControl::DecodeColor).
+          static const int ranks[9][3] = {{1, 1, 1}, {0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 1, 0}, {1, 0, 1}, {0, 1, 1}, {1, 1, 1}};
+          const int k = ent->RankColor() >= 1 && ent->RankColor() <= 8 ? ent->RankColor() : 0;
+          r = ranks[k][0], g = ranks[k][1], b = ranks[k][2];
+        } else {
+          const Handle(IGESGraph_Color) c = Handle(IGESGraph_Color)::DownCast(ent->Color());
+          if (c.IsNull()) continue;
+          c->RGBIntensity(r, g, b);
+          r = std::clamp(r / 100, 0.0, 1.0), g = std::clamp(g / 100, 0.0, 1.0), b = std::clamp(b / 100, 0.0, 1.0);
+        }
+        char hex[8];
+        std::snprintf(hex, sizeof hex, "#%02x%02x%02x", static_cast<int>(std::lround(r * 255)), static_cast<int>(std::lround(g * 255)), static_cast<int>(std::lround(b * 255)));
+        TopTools_IndexedMapOfShape sub;
+        TopExp::MapShapes(s, TopAbs_FACE, sub);
+        for (int f = 1; f <= sub.Extent(); f++)
+          if (const int k = faces.FindIndex(sub(f)); k > 0) (*colors)[k - 1] = hex;
+      }
+  }
+  return shape;
 }
 
 /// Text BRep ("DBRep_DrawableShape" / "CASCADE Topology V…") or binary ("Open CASCADE Topology V…", BinTools).
@@ -95,6 +148,22 @@ TopoDS_Shape readBrep(const std::string& bytes) {
 }
 
 }  // namespace
+
+Json igesFaceColors(const std::string& base64) {
+  std::vector<std::string> colors;
+  const TopoDS_Shape shape = readIges(fromBase64(base64), &colors);
+  TopTools_IndexedMapOfShape faces;
+  TopExp::MapShapes(shape, TopAbs_FACE, faces);
+  Json out = Json::array();
+  for (int i = 1; i <= faces.Extent(); i++) {
+    if (colors[i - 1].empty()) continue;
+    GProp_GProps props;
+    BRepGProp::SurfaceProperties(faces(i), props);
+    const gp_Pnt c = props.CentreOfMass();
+    out.push_back({{"face", i}, {"color", colors[i - 1]}, {"p", {c.X(), c.Y(), c.Z()}}, {"size", props.Mass()}});
+  }
+  return {{"count", faces.Extent()}, {"faces", std::move(out)}};
+}
 
 FeatureOutput buildImportStep(const BuildContext& ctx) {
   const Json& imported = ctx.feature().imported;

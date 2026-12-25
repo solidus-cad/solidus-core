@@ -119,7 +119,7 @@ export class NativeKernelEngine {
 
   private async recomputeNow(doc: PartDocument, opts: RecomputeOptions = {}): Promise<WasmRecomputeResult> {
     const t0 = performance.now();
-    const prep = prepareDocument(doc, this.sketches, { meshBefore: opts.meshBefore, bodiesBefore: opts.bodiesBefore });
+    const prep = prepareDocument(doc, this.sketches, { meshBefore: opts.meshBefore, bodiesBefore: opts.bodiesBefore, minDeflection: opts.minDeflection });
     const t1 = performance.now();
     let frame = decodeFrame(await this.exchange(JSON.stringify({ type: "request", kind: "recompute", input: prep.input })));
     // Deferred preparation: the kernel waits for the reply before continuing the recompute.
@@ -233,7 +233,10 @@ export class NativeKernelEngine {
   query(doc: PartDocument, request: KernelQuery): Promise<unknown> {
     return this.serial(async () => {
       await this.recomputeNow(doc);
-      return (await this.call("query", { docId: doc.id ?? "", request })).header.value;
+      // Request on placed parts (stepPmi): their documents are recomputed too, and not sent to the kernel.
+      const { docs, ...rest } = request as KernelQuery & { docs?: PartDocument[] };
+      if (docs) await this.recomputeAll(docs);
+      return (await this.call("query", { docId: doc.id ?? "", request: rest })).header.value;
     });
   }
 
@@ -264,7 +267,11 @@ export class NativeKernelClient implements KernelClient {
   private inFlight = false;
   private queue = new Map<string, { doc: PartDocument; opts?: RecomputeOptions; waiters: { resolve: (r: RecomputeResult) => void; reject: (e: Error) => void }[] }>();
 
-  constructor(private readonly engine: NativeKernelEngine) {
+  /** `onDispose`: run by dispose() (extra lane: stops its kernel process). */
+  constructor(
+    private readonly engine: NativeKernelEngine,
+    private readonly onDispose?: () => void,
+  ) {
     this.ready = engine.ping().then(() => undefined);
   }
 
@@ -347,10 +354,15 @@ export class NativeKernelClient implements KernelClient {
     return Promise.resolve(this.engine.featureAt(docId, faceId));
   }
 
-  dispose(): void {}
+  dispose(): void {
+    this.onDispose?.();
+  }
 }
 
-/** Tauri transport: desktop `kernel_exchange` command (apps/desktop/src-tauri/src/kernel.rs). */
-export function tauriExchange(invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>): Exchange {
-  return async (frame) => (await invoke("kernel_exchange", { frame })) as ArrayBuffer;
+/**
+ * Tauri transport: desktop `kernel_exchange` command (apps/desktop/src-tauri/src/kernel.rs). `lane` > 0: an extra
+ * kernel process of the window (assembly meshes computed in parallel), with its own documents.
+ */
+export function tauriExchange(invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>, lane = 0): Exchange {
+  return async (frame) => (await invoke("kernel_exchange", lane > 0 ? { frame, lane } : { frame })) as ArrayBuffer;
 }

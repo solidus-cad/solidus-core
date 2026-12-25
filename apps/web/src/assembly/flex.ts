@@ -77,6 +77,8 @@ export interface Leaf {
  */
 export function leavesOf(c: AssemblyComponent, getAsm: (id: string) => AssemblyDocument | undefined, world: Mat = c.matrix, prefix = "", depth = 0): Leaf[] {
   const key = prefix ? `${prefix}/${c.id}` : c.id;
+  // Suppressed by the active configuration: out of the display, the bill of materials and the drawings.
+  if (c.suppressed) return [];
   if (!c.assemblyId) return [{ key, partId: c.partId, matrix: world, name: c.name, hidden: !!c.hidden, skeleton: !!c.skeleton, ...(c.color ? { color: c.color } : {}) }];
   const sub = getAsm(c.assemblyId);
   if (!sub || depth > 16) return [];
@@ -118,6 +120,8 @@ export function assemblySystem(a: AssemblyDocument, getAsm: (id: string) => Asse
   const flexible: AssemblyComponent[] = [];
 
   for (const c of a.components) {
+    // Suppressed occurrence: out of the solve (its constraints find no body and are skipped).
+    if (c.suppressed) continue;
     const sub = c.assemblyId ? getAsm(c.assemblyId) : undefined;
     if (!sub || !c.flexible) {
       // Pattern copy: driven by its seed, a fixed support for the solver.

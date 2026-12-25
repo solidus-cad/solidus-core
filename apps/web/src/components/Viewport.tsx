@@ -8,26 +8,28 @@ import { t } from "../i18n.ts";
 import { theme } from "../theme.ts";
 import { fluidMotion } from "../fluid.ts";
 import { unwrap } from "solid-js/store";
-import { activeDatums, attachViewer, treeHover, consumedSketches, continueSketchFor, editFeature, editingFeature, editingSketch, faceColorOf, featureAtFace, parameterScope, pickDatumRef, refTarget, selectPlane, setFaceColor, setFeatureColor, setState, showFeatureDims, state, toggleRef } from "../store.ts";
+import { activeDatums, attachViewer, treeHover, confirmEdit, consumedSketches, continueSketchFor, editFeature, editingFeature, editingSketch, faceColorOf, featureAtFace, parameterScope, pickDatumRef, refTarget, selectPlane, setFaceColor, setFeatureColor, setState, showFeatureDims, state, toggleRef } from "../store.ts";
 import { COLOR_SWATCHES, pickColor } from "./colorPick.ts";
 import { DIMS_ICON, EDIT_ICON } from "./menuIcons.ts";
 import { FeatureDims } from "./FeatureDims.tsx";
 import { SheetSide } from "./SheetSide.tsx";
 import { openContextMenu } from "./ContextMenu.tsx";
 import { refMarks } from "../datum.ts";
-import { asmDatumViews, asmPlanes, editingAsmPlane, pickAsmDatumRef, selectAsmPlane } from "../assembly/planes.ts";
-import { asmPattern, editingPattern, patternEdgeAccepts, patternRole, pickPatternEdge, pickPatternRef } from "../assembly/patternEdit.ts";
+import { asmDatumViews, asmPlanes, confirmAsmPlane, editingAsmPlane, pickAsmDatumRef, selectAsmPlane } from "../assembly/planes.ts";
+import { asmPattern, confirmPattern, editingPattern, patternEdgeAccepts, patternRole, pickPatternEdge, pickPatternRef } from "../assembly/patternEdit.ts";
 import { pathMarks } from "../assembly/patternPath.ts";
 import { SketchEditor } from "../sketch/SketchEditor.tsx";
 import { Sketch3DEditor } from "../sketch3d/Sketch3DEditor.tsx";
 import { SectionPanel } from "./SectionPanel.tsx";
 import { ViewSelector } from "./ViewSelector.tsx";
+import { DisplayModeButton } from "./DisplayModeButton.tsx";
 import { activeSection, openSectionPanel, sectionSettings, toggleSection } from "../section.ts";
 import { activeKind, canPasteComponents, pasteFromClipboard, inPlaceGhosts, leafMatrix, pickDatumForMate, pickBasePlaneForMate, mateAcceptsRef, moveComponent, pickComponent, pickMateEntity, returnToSelection, selectableOf, setViewHover, ws } from "../workspace.ts";
 import { componentMenuItems } from "../assembly/componentMenu.ts";
 import { Dynamic } from "solid-js/web";
 import { contributions, moduleHidesBody } from "../host.ts";
 import { bindMeasure } from "../measure.ts";
+import { bindThreads } from "../threads.ts";
 import { CentreLabels, MeasureLabel, MeasurePanel, PmiLabels } from "./MeasurePanel.tsx";
 import { gesturesEnabled } from "../gestures/gestures.ts";
 import { CommentPins, CommentPinsToggle } from "./CommentPins.tsx";
@@ -90,10 +92,13 @@ export function Viewport() {
     setViewer(v);
     bindMeasure(v);
     bindExtrudeTrack(v);
+    bindThreads(v);
     for (const b of contributions("viewerBinders")) b.bind(v);
     // Gesture menu active: right drag is left to it (panning stays on left drag).
     createEffect(() => v.setRightDragPan(!gesturesEnabled()));
     createEffect(() => v.setFluidMotion(fluidMotion()));
+    // Same preference: levels of detail of the parts small on screen (heavy assemblies).
+    createEffect(() => v.setLevelOfDetail(fluidMotion()));
     createEffect(() =>
       v.setViewCubeLabels({
         front: t("cube.front"),
@@ -231,11 +236,21 @@ export function Viewport() {
     if (items.length) openContextMenu(e, items);
   };
 
+  // Right click without dragging while a feature is being edited: validates it, as the OK button (not a sketch:
+  // there the right click cancels the tool step in progress; the sketch is validated by the check of the view).
+  const confirmOnRightClick = (): boolean => {
+    if (activeKind() === "part" && state.editing && !editingSketch()) return confirmEdit(), true;
+    if (activeKind() === "assembly" && editingAsmPlane()) return confirmAsmPlane(), true;
+    if (activeKind() === "assembly" && editingPattern()) return confirmPattern(), true;
+    return false;
+  };
+
   // Right click without dragging in a part: feature that created the face under the pointer (otherwise the one chosen in the tree).
   let rightDown: { x: number; y: number } | null = null;
   const onContextMenu = async (e: MouseEvent) => {
     e.preventDefault();
     const moved = !rightDown || Math.hypot(e.clientX - rightDown.x, e.clientY - rightDown.y) > 4;
+    if (!moved && confirmOnRightClick()) return;
     if (!moved && activeKind() === "assembly") return assemblyMenu(e);
     if (moved || activeKind() !== "part" || state.editing) return;
     const hit = viewer()?.faceAt(e.clientX, e.clientY);
@@ -282,6 +297,11 @@ export function Viewport() {
       <div class="canvas-host" ref={el} />
       <Show when={viewer() && editingSketch()}>
         <SketchEditor viewer={viewer()!} />
+        <button class="sketch-confirm" title={t("sk.finish")} aria-label={t("sk.finish")} onClick={confirmEdit} onContextMenu={(e) => e.stopPropagation()}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m5 12 5 5 9-10" />
+          </svg>
+        </button>
       </Show>
       <Show when={viewer() && activeKind() === "part" && state.dimsFeature && !state.editing}>
         <FeatureDims viewer={viewer()!} />
@@ -312,6 +332,7 @@ export function Viewport() {
               </svg>
             </button>
           </Show>
+          <DisplayModeButton />
           <ViewSelector viewer={viewer()!} />
           <Show when={activeKind() === "part" || activeKind() === "assembly"}>
             <CommentPinsToggle />

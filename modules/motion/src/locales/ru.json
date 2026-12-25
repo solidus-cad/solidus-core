@@ -87,5 +87,9 @@
  "mot.noEncoder": "Этот браузер не умеет кодировать видео (WebCodecs недоступен).",
  "mot.webmFallback": "H.264 недоступен: видео будет сохранено в WebM.",
  "mot.videoCancelled": "Экспорт видео отменён.",
- "mot.videoSaved": "Видео сохранено."
+ "mot.videoSaved": "Видео сохранено.",
+ "mot.g.explode": "Разнесение",
+ "mot.explodeView": "Разнесённый вид",
+ "mot.explodePlay": "Воспроизвести разнесение",
+ "mot.explodeAssemble": "Собрать обратно"
 }

@@ -4,7 +4,7 @@ import { MATERIALS, type Inertia } from "@solidus-cad/sdk";
 import type { Viewer } from "@solidus-cad/viewer";
 import { t, type TKey } from "../i18n.ts";
 import { pmiMode, setPmiMode, type PmiMode } from "../measure.ts";
-import { editPmi, pmiHover, pmiNotes, pmiShown, pmiView, setPmiHover, togglePmiShown } from "../pmi.ts";
+import { editPmi, pmiHover, pmiHV, pmiNotes, pmiPending, pmiShown, pmiView, setPmiHover, setPmiHV, togglePmiShown } from "../pmi.ts";
 import type { PmiNote } from "@solidus-cad/sdk";
 import { angleResult, assignMaterial, AXIS_COLORS, axisLegs, type MassReport, clearPoints, closeMeasure, currentModuleTool, distance, hasMeasure, massReport, measure, modulePicking, pointOwner, radiusEnd, setMeasure, setTool, type MeasureTool } from "../measure.ts";
 import { activeKind, ws } from "../workspace.ts";
@@ -92,12 +92,38 @@ function SoonButton(props: { id: string; icon: string; label: string }) {
   );
 }
 
+type ToolGroup = ReturnType<typeof toolGroups>[number];
+
+/** Buttons of a module group of the Tools ribbon (liaison graph, tools, announced tools). */
+const groupSize = (g: ToolGroup) => (g.group === "assembly" ? 1 : 0) + g.tools.length + comingSoonTools(g.group).length;
+
+const groupLabel = (g: ToolGroup) =>
+  g.group === "assembly" ? t("meas.g.assembly") : g.group === "calc" ? t("meas.g.calc") : (g.label?.() ?? (comingSoonGroupLabel(g.group) ? t(comingSoonGroupLabel(g.group)!) : g.group));
+
+/**
+ * Module groups of the Tools ribbon, as blocks: a group of several buttons is a block of its own; consecutive groups of a
+ * single button (3D printing, film, rendering…) share one stacked block (up to 3 buttons, one per row), labels joined.
+ */
+function toolBlocks(): { groups: ToolGroup[]; size: number }[] {
+  const out: { groups: ToolGroup[]; size: number; single: boolean }[] = [];
+  for (const g of toolGroups()) {
+    const n = groupSize(g);
+    if (n === 0) continue;
+    const last = out[out.length - 1];
+    if (n === 1 && !g.stacked && last?.single && last.size < 3) {
+      last.groups.push(g);
+      last.size++;
+    } else out.push({ groups: [g], size: n, single: n === 1 && !g.stacked });
+  }
+  return out;
+}
+
 /** Banner of the Tools workbench (measurements, liaison graph, module tools). */
 export function MeasureRibbon() {
   return (
     <div class="ribbon-body">
       <div class="ribbon-group">
-        <div class="ribbon-buttons">
+        <div class="ribbon-buttons stacked wide">
           <For each={TOOLS}>
             {(b) => (
               <button
@@ -116,7 +142,7 @@ export function MeasureRibbon() {
         <div class="ribbon-group-label">{t("meas.g.tools")}</div>
       </div>
       <div class="ribbon-group">
-        <div class="ribbon-buttons">
+        <div class="ribbon-buttons stacked wide">
           <button class="ribbon-btn" classList={{ pressed: measure.tool === "pmi" }} title={t("pmi.dimTip")} onClick={() => setTool("pmi")}>
             <span class="icon" innerHTML={PMI_ICON} />
             <span>{t("pmi.dim")}</span>
@@ -128,29 +154,34 @@ export function MeasureRibbon() {
         </div>
         <div class="ribbon-group-label">{t("pmi.group")}</div>
       </div>
-      <For each={toolGroups()}>
-        {(g) => (
-          <Show when={g.group === "assembly" || g.tools.length > 0 || comingSoonTools(g.group).length > 0}>
-            <div class="ribbon-group">
-              <div class="ribbon-buttons" classList={{ stacked: !!g.stacked, wide: !!g.stacked }}>
-                <Show when={g.group === "assembly"}>
-                  <button
-                    class="ribbon-btn"
-                    classList={{ pressed: measure.tool === "liaisons" }}
-                    disabled={activeKind() !== "assembly"}
-                    title={activeKind() !== "assembly" ? t("lia.noAsm") : undefined}
-                    onClick={() => setTool("liaisons")}
-                  >
-                    <span class="icon" innerHTML={LIAISON_ICON} />
-                    <span>{t("lia.graph")}</span>
-                  </button>
-                </Show>
-                <For each={g.tools}>{(tool) => <ToolButtonView tool={tool} />}</For>
-                <For each={comingSoonTools(g.group)}>{(s) => <SoonButton id={s.id} icon={s.icon} label={t(s.label)} />}</For>
-              </div>
-              <div class="ribbon-group-label">{g.group === "assembly" ? t("meas.g.assembly") : g.group === "calc" ? t("meas.g.calc") : (g.label?.() ?? (comingSoonGroupLabel(g.group) ? t(comingSoonGroupLabel(g.group)!) : g.group))}</div>
+      <For each={toolBlocks()}>
+        {(blk) => (
+          <div class="ribbon-group">
+            {/* Stacked like the other workbenches as soon as the block has two buttons; a lone tool stays large. */}
+            <div class="ribbon-buttons" classList={{ stacked: blk.size > 1 || blk.groups.some((g) => g.stacked), wide: blk.size > 1 || blk.groups.some((g) => g.stacked) }}>
+              <For each={blk.groups}>
+                {(g) => (
+                  <>
+                    <Show when={g.group === "assembly"}>
+                      <button
+                        class="ribbon-btn"
+                        classList={{ pressed: measure.tool === "liaisons" }}
+                        disabled={activeKind() !== "assembly"}
+                        title={activeKind() !== "assembly" ? t("lia.noAsm") : undefined}
+                        onClick={() => setTool("liaisons")}
+                      >
+                        <span class="icon" innerHTML={LIAISON_ICON} />
+                        <span>{t("lia.graph")}</span>
+                      </button>
+                    </Show>
+                    <For each={g.tools}>{(tool) => <ToolButtonView tool={tool} />}</For>
+                    <For each={comingSoonTools(g.group)}>{(s) => <SoonButton id={s.id} icon={s.icon} label={t(s.label)} />}</For>
+                  </>
+                )}
+              </For>
             </div>
-          </Show>
+            <div class="ribbon-group-label">{blk.groups.map(groupLabel).join(" · ")}</div>
+          </div>
         )}
       </For>
       <div class="ribbon-group">
@@ -507,7 +538,13 @@ function PmiResults(props: { viewer: Viewer | null }) {
           )}
         </For>
       </div>
-      <div class="muted">{t(PMI_MODES.find((m) => m.mode === pmiMode())!.hint)}</div>
+      <Show when={pmiMode() === "distance"}>
+        <label class="check" title={t("pmi.hvTip")}>
+          <input type="checkbox" checked={pmiHV()} onChange={(e) => setPmiHV(e.currentTarget.checked)} />
+          {t("pmi.hv")}
+        </label>
+      </Show>
+      <div class="muted">{t(pmiPending() ? "pmi.hint.place" : pmiMode() === "distance" && !pmiHV() ? "pmi.hint.aligned" : PMI_MODES.find((m) => m.mode === pmiMode())!.hint)}</div>
       <Show when={pmiNotes().length} fallback={<div class="muted">{t("pmi.none")}</div>}>
         <ul class="pmi-list" aria-label={t("pmi.list")}>
           <For each={pmiNotes()}>
@@ -553,8 +590,9 @@ export function PmiLabels(props: { viewer: Viewer }) {
   onCleanup(props.viewer.onViewChange(() => setTick((x) => x + 1)));
   const labels = () => {
     void tick();
-    if (!pmiShown() || activeKind() === "drawing") return [];
-    return pmiNotes().flatMap((n) => {
+    if (activeKind() === "drawing") return [];
+    const pending = pmiPending();
+    return [...(pmiShown() ? pmiNotes() : []), ...(pending ? [pending] : [])].flatMap((n) => {
       const pv = pmiView(props.viewer, n);
       if (!pv) return [];
       return [{ id: pv.id, text: pv.text, lost: pv.lost, ...props.viewer.worldToScreen({ x: pv.label[0], y: pv.label[1], z: pv.label[2] }) }];
@@ -563,7 +601,7 @@ export function PmiLabels(props: { viewer: Viewer }) {
   return (
     <For each={labels()}>
       {(l) => (
-        <div class="pmi-label" classList={{ lost: l.lost, hover: pmiHover() === l.id }} style={{ left: `${l.x}px`, top: `${l.y}px` }} data-pmi={l.id}>
+        <div class="pmi-label" classList={{ lost: l.lost, hover: pmiHover() === l.id || pmiPending()?.id === l.id }} style={{ left: `${l.x}px`, top: `${l.y}px` }} data-pmi={l.id}>
           {l.text}
         </div>
       )}

@@ -56,6 +56,8 @@ function PreviewCell(props: { index: number }) {
     createEffect(() => v.setGridVisible(state.gridVisible));
     createEffect(() => v.setRealistic(state.realistic));
     createEffect(() => v.setFluidMotion(fluidMotion()));
+    // Same preference: levels of detail of the parts small on screen (heavy assemblies).
+    createEffect(() => v.setLevelOfDetail(fluidMotion()));
     createEffect(() =>
       v.setViewCubeLabels({ front: t("cube.front"), back: t("cube.back"), top: t("cube.top"), bottom: t("cube.bottom"), left: t("cube.left"), right: t("cube.right") }),
     );

@@ -3,7 +3,8 @@ import { expect, test } from "@playwright/test";
 /**
  * Display bench of a heavy assembly (run with PERF=1): 400 distinct parts (~2,000 triangles each) and 1,500
  * occurrences of a small screw, then the view turns continuously for 4 s; prints frames per second, draw calls and
- * triangles of a still frame. Synthetic geometry, injected directly into the viewer.
+ * triangles of a still frame. Synthetic geometry, injected directly into the viewer. PERF_FLUID=0: without the reduced
+ * quality of a moving camera; PERF_LOD=0: without the levels of detail (parts small on screen simplified).
  */
 test.skip(!process.env.PERF, "bench: PERF=1");
 test.setTimeout(180_000);
@@ -16,10 +17,12 @@ test("bench: rotation of a heavy assembly", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator(".statusbar")).toContainText("Prêt", { timeout: 30_000 });
   const fluid = process.env.PERF_FLUID ?? "1";
-  const result = await page.evaluate(async (fluid) => {
+  const lod = process.env.PERF_LOD ?? "1";
+  const result = await page.evaluate(async ([fluid, lod]) => {
     const { getViewer } = await import("/src/store.ts");
     const v = getViewer()!;
     (v as unknown as { setFluidMotion?: (on: boolean) => void }).setFluidMotion?.(fluid === "1");
+    v.setLevelOfDetail(lod === "1");
     /** UV sphere (seg × seg/2), slightly deformed by `k` so that the parts differ; edges: the equator and a meridian. */
     const sphere = (r: number, seg: number, k: number) => {
       const rows = seg / 2;
@@ -79,6 +82,6 @@ test("bench: rotation of a heavy assembly", async ({ page }) => {
     const fps = frames / ((performance.now() - t0) / 1000);
     await new Promise((r) => setTimeout(r, 600));
     return { fps: Math.round(fps * 10) / 10, still, after: v.renderStats() };
-  }, fluid);
-  console.log(`BENCH fluid=${fluid} ${JSON.stringify(result)}`);
+  }, [fluid, lod] as const);
+  console.log(`BENCH fluid=${fluid} lod=${lod} ${JSON.stringify(result)}`);
 });

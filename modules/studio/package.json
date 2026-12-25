@@ -1,0 +1,31 @@
+{
+  "name": "@solidus-cad/studio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Film studio of cadycam: promotional films of a design shot from a recipe (.cyfilm), rendered offline and encoded in the browser.",
+  "license": "AGPL-3.0-only WITH AdditionRef-Solidus-Plugin-Exception",
+  "type": "module",
+  "main": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./extension": "./src/extension.tsx"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@solidus-cad/sdk": "workspace:*",
+    "@solidus-cad/sketch": "workspace:*",
+    "@solidus-cad/viewer": "workspace:*"
+  },
+  "peerDependencies": {
+    "solid-js": "^1.9.17"
+  },
+  "devDependencies": {
+    "solid-js": "^1.9.17",
+    "@playwright/test": "^1.64.1",
+    "@types/node": "^24.0.0"
+  }
+}

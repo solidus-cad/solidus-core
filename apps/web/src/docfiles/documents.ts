@@ -8,15 +8,20 @@ import {
   addPartDocument,
   assemblyDoc,
   canonical,
+  finalPartResult,
   hideTab,
   isDirty,
   markSaved,
   openAssemblyBundle,
   partDoc,
+  referenceBox,
+  refreshAssembly,
+  releaseUnusedDocuments,
   remapAssemblyRef,
   replaceFromFile,
   ws,
 } from "../workspace.ts";
+import { addUnloaded, isUnloadedIn, removeUnloaded, unloadedRefs } from "./unloaded.ts";
 import { readCheckpoints, writeCheckpoints } from "../checkpoints.ts";
 import { t } from "../i18n.ts";
 import { docAtPath, docFile, docFs, setDocFile, type FileFilter } from "./fs.ts";
@@ -24,13 +29,17 @@ import { basename, dirname, extname, join, relative, safeFileName } from "./path
 import { missingRefs, setMissing, type DocReference } from "./missing.ts";
 import { announceWrite, onFileWritten } from "./sync.ts";
 import { readThumbnail, thumbnailOf, THUMBNAIL_FILE } from "./thumbnail.ts";
+import { prepareShape, readShape, shapeOf, SHAPE_FILE } from "./shape.ts";
+import { encodeMeshCache, meshCacheMissing, meshKey, MESH_FILE, readMeshCache, setMeshCacheWritten } from "./meshCache.ts";
 import { touchRecent } from "./recent.ts";
 
 /**
  * Documents saved as separate files:
  * - `.vpart` : `document.json` (+ checkpoints) ;
  * - `.vasm`: `assembly.json` + `references.json` (parts and sub-assemblies, by path) + checkpoints;
- * - both: `thumbnail.jpg`, image of the 3D view at the last save (thumbnail.ts).
+ * - both: `thumbnail.jpg`, image of the 3D view at the last save (thumbnail.ts), and `shape.brp`, exact shape for
+ *   other programs (shape.ts);
+ * - `.vpart`: `mesh.bin`, its last display mesh, so that an assembly shows it without recomputing it (meshCache.ts).
  * Modules add their own documents (drawing `.vdrw`, CAM program `.vcam`…) with `registerModuleDoc`.
  * A reference keeps its path relative to the file that contains it, and its absolute path as a fallback.
  * If neither is found, it is flagged (missing.ts) and the user replaces it.
@@ -38,8 +47,8 @@ import { touchRecent } from "./recent.ts";
  * are written to their own files on the first save.
  */
 
-export const PART_FILTER: FileFilter = { name: "Pièce Solidus", exts: ["vpart"] };
-export const ASSEMBLY_FILTER: FileFilter = { name: "Assemblage Solidus", exts: ["vasm"] };
+export const PART_FILTER: FileFilter = { name: "Pièce cadycam", exts: ["vpart"] };
+export const ASSEMBLY_FILTER: FileFilter = { name: "Assemblage cadycam", exts: ["vasm"] };
 
 /**
  * Document of a module registered as an assembly: its content in the archive, and path references
@@ -75,7 +84,7 @@ const moduleOf = (kind: string | undefined) => modules.find((m) => m.kind === ki
 /** Formats opened by File › Open: application and module documents. */
 export function nativeFilters(): FileFilter[] {
   const own = [PART_FILTER, ASSEMBLY_FILTER, ...modules.map((m) => m.filter)];
-  return [{ name: "Solidus", exts: own.flatMap((f) => f.exts) }, ...own];
+  return [{ name: "cadycam", exts: own.flatMap((f) => f.exts) }, ...own];
 }
 
 /** Is the file a native document (application or module)? */
@@ -157,10 +166,32 @@ const pendingMissing = new Map<string, DocReference[]>();
  * Opens a document (and, recursively, those it references). Returns its identifier, null if it is unreadable.
  * Already open from this file: simply found again.
  */
-export async function openFile(path: string, opts: { activate?: boolean } = {}): Promise<string | null> {
-  const id = await opening(() => load(path, new Set()), opts);
+export async function openFile(path: string, opts: { activate?: boolean; skip?: ReadonlySet<string> } = {}): Promise<string | null> {
+  // Opened by the user, not already open: an automatic copy of the file may be offered instead (autosaveSession.ts).
+  const open = docAtPath(path);
+  if (openHook && opts.activate !== false && !(open && ws.entries.some((e) => e.id === open))) {
+    const id = await openHook(path);
+    if (id) {
+      activate(id);
+      touchRecent(path, id, nameOf(id));
+      return id;
+    }
+  }
+  const id = await opening(() => load(path, new Set(), newReading(opts.skip)), opts);
   if (id && opts.activate !== false) touchRecent(path, id, nameOf(id));
   return id;
+}
+
+/** Before a file is opened by the user: returns the document opened in its place, or null to read the file. */
+let openHook: ((path: string) => Promise<string | null>) | null = null;
+export function setOpenHook(fn: typeof openHook): void {
+  openHook = fn;
+}
+
+/** Called after each document file written by this window. */
+const writeListeners = new Set<(path: string) => void>();
+export function onDocWritten(fn: (path: string) => void): void {
+  writeListeners.add(fn);
 }
 
 /**
@@ -169,7 +200,7 @@ export async function openFile(path: string, opts: { activate?: boolean } = {}):
  * Older files, which embed their parts, thus open in full.
  */
 export function importNative(name: string, data: Uint8Array): Promise<string | null> {
-  return opening(() => loadBytes(data, extname(name), null, new Set()), {});
+  return opening(() => loadBytes(data, extname(name), null, new Set(), newReading()), {});
 }
 
 async function opening(run: () => Promise<string | null>, opts: { activate?: boolean }): Promise<string | null> {
@@ -188,6 +219,16 @@ async function opening(run: () => Promise<string | null>, opts: { activate?: boo
 }
 
 /**
+ * Reopens a document from its content kept by the crash recovery (encodeDoc), without activating it; `path`: its file,
+ * from which its relative references are resolved. Its references already open are found again; the others are read
+ * from their files. Null if the content is unreadable or its kind unknown (module not loaded).
+ */
+export function restoreBytes(data: Uint8Array, kind: string, path: string | undefined): Promise<string | null> {
+  if (!BUILTIN[kind] && !moduleOf(kind)) return Promise.resolve(null);
+  return opening(() => loadBytes(data, extOf(kind), path ?? null, new Set(path ? [path] : []), newReading()), { activate: false });
+}
+
+/**
  * Free identifier for a document read: a document open elsewhere (file copy, version without a file)
  * may carry the same one; the file read then receives a new one.
  */
@@ -195,16 +236,51 @@ function freeId(id: string | undefined): string {
   return !id || ws.entries.some((e) => e.id === id) ? newId() : id;
 }
 
-async function load(path: string, visiting: Set<string>): Promise<string | null> {
+/**
+ * Files being read during one opening, by path: the references of an assembly are read in parallel, and a part used
+ * by two sub-assemblies is read only once (the second waits for the first). `waits`: which file waits for which;
+ * waiting for a file that (indirectly) waits for us would never end: such a reference is circular.
+ */
+interface Reading {
+  files: Map<string, Promise<string | null>>;
+  waits: Map<string, Set<string>>;
+  /** References not to read (partial loading, unloaded.ts): kept unloaded by the documents that use them. */
+  skip?: ReadonlySet<string>;
+}
+
+const newReading = (skip?: ReadonlySet<string>): Reading => ({ files: new Map(), waits: new Map(), ...(skip?.size ? { skip } : {}) });
+
+/** References of an assembly file (Open options: what may be left unloaded). */
+export async function fileReferences(path: string): Promise<DocReference[]> {
+  return readReferences(unzipSync(await docFs.read(path)));
+}
+
+/** Does `from` wait, directly or not, for `to`? */
+function waitsFor(reading: Reading, from: string, to: string, seen = new Set<string>()): boolean {
+  if (from === to) return true;
+  if (seen.has(from)) return false;
+  seen.add(from);
+  return [...(reading.waits.get(from) ?? [])].some((n) => waitsFor(reading, n, to, seen));
+}
+
+/** `ancestors`: files of the branch being opened, the one that references `path` last. */
+async function load(path: string, ancestors: Set<string>, reading: Reading): Promise<string | null> {
   const open = docAtPath(path);
   if (open && ws.entries.some((e) => e.id === open)) return open;
-  if (visiting.has(path)) return null; // circular reference
-  visiting.add(path);
-  return loadBytes(await docFs.read(path), extname(path), path, visiting);
+  if (ancestors.has(path)) return null; // circular reference
+  const from = [...ancestors].pop();
+  if (from !== undefined && waitsFor(reading, path, from)) return null; // circular, through another branch
+  if (from !== undefined) reading.waits.set(from, (reading.waits.get(from) ?? new Set()).add(path));
+  const pending = reading.files.get(path);
+  if (pending) return pending;
+  const branch = new Set(ancestors).add(path);
+  const run = docFs.read(path).then((data) => loadBytes(data, extname(path), path, branch, reading));
+  reading.files.set(path, run);
+  return run;
 }
 
 /** Reads a document; `path` null: imported document, without a file. */
-async function loadBytes(data: Uint8Array, ext: string, path: string | null, visiting: Set<string>): Promise<string | null> {
+async function loadBytes(data: Uint8Array, ext: string, path: string | null, visiting: Set<string>, reading: Reading): Promise<string | null> {
   if (ext === ".vpart") {
     const { doc, files } = readPartArchive(data);
     const fileId = doc.id;
@@ -212,8 +288,12 @@ async function loadBytes(data: Uint8Array, ext: string, path: string | null, vis
     const fresh = !ws.entries.some((e) => e.id === doc.id);
     const id = addPartDocument(doc);
     // Copy of an already open file (new identifier): its checkpoints remain those of the original.
-    if (fresh && fileId === id) readCheckpoints(files, id);
+    const own = fresh && fileId === id;
+    if (own) readCheckpoints(files, id);
     readThumbnail(files, id);
+    readShape(files, id);
+    // `own`: the file can be written again as read (checkpoints included) to add its mesh (refreshMeshCaches).
+    readMeshCache(files, id, own);
     if (path) setDocFile(id, path);
     return id;
   }
@@ -229,44 +309,105 @@ async function loadBytes(data: Uint8Array, ext: string, path: string | null, vis
     for (const x of fresh) if (x !== id || id === fileId) readCheckpoints(files, x);
     readThumbnail(files, id);
     if (path) setDocFile(id, path);
-    await resolveRefs(id, path, refs, visiting, (from, to) => remapAssemblyRef(id, from, to));
+    await resolveRefs(id, path, refs, visiting, reading, (from, to) => remapAssemblyRef(id, from, to));
     return id;
   }
   const module = modules.find((m) => `.${m.filter.exts[0]}` === ext);
   if (module) {
     const id = module.read(files, freeId);
     if (path) setDocFile(id, path);
-    await resolveRefs(id, path, refs, visiting, (from, to) => module.remap(id, from, to));
+    await resolveRefs(id, path, refs, visiting, reading, (from, to) => module.remap(id, from, to));
     return id;
   }
   throw new Error("format inconnu");
 }
 
-/** Opens the referenced documents; a document found under another identifier is re-designated in the owner. */
-async function resolveRefs(owner: string, path: string | null, refs: DocReference[], visiting: Set<string>, remap: (from: string, to: string) => void): Promise<void> {
+/**
+ * Opens the referenced documents, all at once (file reads overlap); a document found under another identifier is
+ * re-designated in the owner, in the order of the references.
+ */
+async function resolveRefs(
+  owner: string,
+  path: string | null,
+  refs: DocReference[],
+  visiting: Set<string>,
+  reading: Reading,
+  remap: (from: string, to: string) => void,
+): Promise<void> {
   const dir = path === null ? null : dirname(path);
-  const missing: DocReference[] = [];
-  for (const r of refs) {
-    if (ws.entries.some((e) => e.id === r.id) && (partDoc(r.id) || assemblyDoc(r.id))) continue; // already open (other assembly)
+  const open = new Set(ws.entries.map((e) => e.id));
+  const find = async (r: DocReference): Promise<string | null> => {
     // Imported document: its folder is unknown, its relative paths point to nothing.
     const candidates = [...(dir === null ? [] : [join(dir, r.path)]), ...(r.absolute ? [r.absolute] : [])];
-    const open = new Set(ws.entries.map((e) => e.id));
-    let found: string | null = null;
     for (const c of candidates) {
       if (!(await docFs.exists(c))) continue;
       try {
-        found = await load(c, visiting);
+        const found = await load(c, visiting, reading);
+        if (found) return found;
       } catch {
-        found = null;
+        // unreadable: next candidate
       }
-      if (found) break;
     }
-    if (found && kindOf(found) === r.kind) {
-      if (!open.has(found) && kindOf(owner) === "assembly") hideTab(found);
-      if (found !== r.id) remap(r.id, found);
+    return null;
+  };
+  // Already open (other assembly): nothing to read.
+  const already = (r: DocReference) => ws.entries.some((e) => e.id === r.id) && !!(partDoc(r.id) || assemblyDoc(r.id));
+  // Left unloaded at the opening: kept as is, its box drawn in its place.
+  const skipped = (r: DocReference) => !!reading.skip?.has(r.id) && !already(r);
+  for (const r of refs) if (skipped(r)) addUnloaded(owner, { ...r, absolute: r.absolute ?? (dir === null ? undefined : join(dir, r.path)) });
+  const found = await Promise.all(refs.map((r) => (already(r) || skipped(r) ? Promise.resolve(undefined) : find(r))));
+  const missing: DocReference[] = [];
+  refs.forEach((r, i) => {
+    const f = found[i];
+    if (f === undefined) return;
+    if (f && kindOf(f) === r.kind) {
+      if (!open.has(f) && kindOf(owner) === "assembly") hideTab(f);
+      if (f !== r.id) remap(r.id, f);
     } else missing.push({ ...r, absolute: r.absolute ?? (dir === null ? undefined : join(dir, r.path)) });
-  }
+  });
   if (missing.length) pendingMissing.set(owner, missing);
+}
+
+// --- Partial loading -------------------------------------------------------------------------------------
+
+/**
+ * Unloads a part or sub-assembly of assembly `owner` (all its occurrences there): its box is drawn in its place, and
+ * the document is closed if nothing else uses it. Refused (false) for a document without a file or with unsaved
+ * changes, which could not be read back.
+ */
+export function unloadReference(owner: string, id: string): boolean {
+  const file = docFile(id);
+  const kind = kindOf(id);
+  if (!file || (kind !== "part" && kind !== "assembly")) return (setMessage(t("asm.unloadNoFile")), false);
+  if (isDirty(id)) return (setMessage(t("asm.unloadDirty")), false);
+  const ownerFile = docFile(owner);
+  const box = referenceBox(id);
+  addUnloaded(owner, { id, kind, name: nameOf(id), path: ownerFile ? (relative(dirname(ownerFile), file) ?? file) : file, absolute: file, ...(box ? { box } : {}) });
+  releaseUnusedDocuments();
+  refreshAssembly();
+  return true;
+}
+
+/** Loads an unloaded reference of `owner` again (Load in the tree). */
+export async function loadReference(owner: string, id: string): Promise<boolean> {
+  const ref = unloadedRefs(owner).find((r) => r.id === id);
+  if (!ref) return false;
+  removeUnloaded(owner, id);
+  const path = docFile(owner) ?? null;
+  await opening(async () => {
+    await resolveRefs(owner, path, [{ ...ref }], new Set(path ? [path] : []), newReading(), (from, to) => {
+      if (kindOf(owner) === "assembly") remapAssemblyRef(owner, from, to);
+      else remapRef(owner, from, to);
+    });
+    return owner;
+  }, { activate: false });
+  refreshAssembly();
+  return true;
+}
+
+/** Loads every unloaded reference of `owner`. */
+export async function loadAllReferences(owner: string): Promise<void> {
+  for (const r of [...unloadedRefs(owner)]) await loadReference(owner, r.id);
 }
 
 // --- Enregistrement ------------------------------------------------------------------------------------------
@@ -296,6 +437,8 @@ export async function saveDoc(id: string, opts: { as?: boolean } = {}): Promise<
     touchRecent(path, id, nameOf(id));
     if (docFs.kind === "snapshot") setMessage(t("file.downloadHint"));
     else setMessage(written.length > 1 ? t("file.savedWithRefs").replace("{n}", String(written.length - 1)) : t("status.saved"));
+    // In the background: the save is done, the parts' meshes are an extra.
+    if (kind === "assembly") void refreshMeshCaches(id).catch(() => undefined);
     return true;
   } catch (e) {
     setMessage(`${t("file.writeError")} ${(e as Error).message ?? ""}`.trim());
@@ -320,6 +463,7 @@ async function write(id: string, path: string, done: Set<string>, written: strin
     const taken = new Set<string>();
     for (const r of directRefs(id)) {
       if (!partDoc(r.id) && !assemblyDoc(r.id)) continue; // not found: kept below
+      if (isUnloadedIn(id, r.id)) continue; // not loaded: kept below
       let file = docFile(r.id);
       if (!done.has(r.id) && (!file || isDirty(r.id))) {
         file ??= await freePath(dir, nameOf(r.id), extOf(r.kind), taken);
@@ -327,15 +471,23 @@ async function write(id: string, path: string, done: Set<string>, written: strin
         await write(r.id, file, done, written);
       }
       file = docFile(r.id) ?? file!;
-      refs.push({ id: r.id, kind: r.kind, name: nameOf(r.id), path: relative(dir, file) ?? file, absolute: file });
+      const box = referenceBox(r.id);
+      refs.push({ id: r.id, kind: r.kind, name: nameOf(r.id), path: relative(dir, file) ?? file, absolute: file, ...(box ? { box } : {}) });
     }
     for (const m of unresolvedRefs(id)) refs.push({ ...m, path: relative(dir, m.absolute ?? m.path) ?? m.path });
+    // Unloaded references (partial loading): written back unchanged, still used.
+    const used = new Set(directRefs(id).map((r) => r.id));
+    for (const u of unloadedRefs(id)) if (used.has(u.id)) refs.push({ ...u, path: relative(dir, u.absolute ?? u.path) ?? u.path });
   }
+  const kind = kindOf(id);
+  if (kind === "part" || kind === "assembly") await prepareShape(id, kind);
   await docFs.write(path, encodeDoc(id, refs));
+  if (kind === "part" && finalPartResult(id)) setMeshCacheWritten(id);
   setDocFile(id, path);
   markSaved([id]);
   written.push(id);
   announceWrite(path);
+  for (const fn of writeListeners) fn(path);
 }
 
 // --- Files saved by another window ---------------------------------------------------------------------------
@@ -368,15 +520,18 @@ async function reloadFile(path: string): Promise<void> {
   if (fileId === id) readCheckpoints(files, id);
   if (kind === "assembly") {
     await opening(async () => {
-      await resolveRefs(id, path, readReferences(files), new Set([path]), (from, to) => remapAssemblyRef(id, from, to));
+      await resolveRefs(id, path, readReferences(files), new Set([path]), newReading(), (from, to) => remapAssemblyRef(id, from, to));
       return id;
     }, { activate: false });
   }
   setMessage(t("file.reloaded").replace("{name}", name));
 }
 
-/** File content of a document, in its current state; `refs` is ignored for a part. */
-export function encodeDoc(id: string, refs: DocReference[]): Uint8Array {
+/**
+ * File content of a document, in its current state; `refs` is ignored for a part. `light`: without the thumbnail, the
+ * exact shape and the mesh, which the application computes again (crash recovery snapshots, recovery.ts).
+ */
+export function encodeDoc(id: string, refs: DocReference[], opts: { light?: boolean } = {}): Uint8Array {
   const kind = kindOf(id)!;
   const files: Record<string, Uint8Array> = {};
   if (kind === "part") {
@@ -387,7 +542,56 @@ export function encodeDoc(id: string, refs: DocReference[]): Uint8Array {
     files["references.json"] = strToU8(JSON.stringify({ format: "cad.references", references: refs } satisfies ReferencesFile, null, 2));
   }
   writeCheckpoints(files, id);
-  const thumb = kind === "part" || kind === "assembly" ? thumbnailOf(id) : undefined;
-  // JPEG already compressed: stored as is.
-  return zipSync(thumb ? { ...files, [THUMBNAIL_FILE]: [thumb, { level: 0 }] } : files, { level: 6 });
+  const full = !opts.light && (kind === "part" || kind === "assembly");
+  const thumb = full ? thumbnailOf(id) : undefined;
+  // Shape computed before the write (prepareShape), if the document has not changed since.
+  const shape = full ? shapeOf(id, kind) : undefined;
+  if (shape) files[SHAPE_FILE] = shape;
+  const mesh = full && kind === "part" ? meshCacheOf(id) : undefined;
+  // JPEG already compressed: stored as is. Mesh: floats compress little, fast level.
+  return zipSync(
+    { ...files, ...(thumb ? { [THUMBNAIL_FILE]: [thumb, { level: 0 }] } : {}), ...(mesh ? { [MESH_FILE]: [mesh, { level: 1 }] } : {}) },
+    { level: 6 },
+  );
+}
+
+/** mesh.bin of a part, from its last complete recompute for its current content (none if it is not known). */
+function meshCacheOf(id: string): Uint8Array | undefined {
+  const doc = partDoc(id);
+  const f = doc ? finalPartResult(id) : undefined;
+  return f && doc ? encodeMeshCache(doc, f.result, f.minDeflection) : undefined;
+}
+
+/**
+ * After an assembly is saved: its parts whose file has no mesh for their content (files written before mesh.bin, or
+ * by an older kernel) are written again, unchanged, with their mesh, so that the next opening skips their recompute.
+ * Only files this window read in full (checkpoints included) and that have not changed on disk since; on the web,
+ * only in a project folder (never as downloads). Failures are ignored: the file stays as it was.
+ */
+async function refreshMeshCaches(id: string, seen = new Set<string>()): Promise<number> {
+  if (docFs.kind === "snapshot" || seen.has(id)) return 0;
+  seen.add(id);
+  let n = 0;
+  for (const r of directRefs(id)) {
+    if (r.kind === "assembly") {
+      n += await refreshMeshCaches(r.id, seen);
+      continue;
+    }
+    const file = docFile(r.id);
+    const doc = partDoc(r.id);
+    if (!file || !doc || seen.has(r.id) || isDirty(r.id) || !meshCacheMissing(r.id) || !finalPartResult(r.id)) continue;
+    seen.add(r.id);
+    try {
+      // The file still holds this content (not changed by another program since it was read).
+      const onDisk = readPartArchive(await docFs.read(file)).doc;
+      if (meshKey(onDisk) !== meshKey(doc)) continue;
+      await docFs.write(file, encodeDoc(r.id, []));
+      setMeshCacheWritten(r.id);
+      announceWrite(file);
+      n++;
+    } catch (e) {
+      console.info("mesh.bin :", file, (e as Error).message);
+    }
+  }
+  return n;
 }

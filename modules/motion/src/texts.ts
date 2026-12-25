@@ -91,6 +91,10 @@ const dict = {
   "mot.webmFallback": { fr: "H.264 indisponible : la vidéo sera enregistrée en WebM.", en: "H.264 unavailable: the video will be saved as WebM." },
   "mot.videoCancelled": { fr: "Export vidéo annulé.", en: "Video export cancelled." },
   "mot.videoSaved": { fr: "Vidéo enregistrée.", en: "Video saved." },
+  "mot.g.explode": { fr: "Éclaté", en: "Exploded view" },
+  "mot.explodeView": { fr: "Vue éclatée", en: "Exploded view" },
+  "mot.explodePlay": { fr: "Rejouer l'éclaté", en: "Replay explode" },
+  "mot.explodeAssemble": { fr: "Remonter", en: "Reassemble" },
 } as const;
 
 const own = defineTexts("motion", dict, import.meta.glob<Record<string, string>>("./locales/*.json", { import: "default" }));

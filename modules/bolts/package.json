@@ -1,0 +1,32 @@
+{
+  "name": "@solidus-cad/bolts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Fasteners module of Solidus: bolting wizard of the assemblies (screw, washers and nut sized to the hole), tightening torques, bill of materials.",
+  "license": "AGPL-3.0-only WITH AdditionRef-Solidus-Plugin-Exception",
+  "type": "module",
+  "main": "src/engine/index.ts",
+  "exports": {
+    ".": "./src/engine/index.ts",
+    "./extension": "./src/extension.tsx"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@solidus-cad/sdk": "workspace:*",
+    "@solidus-cad/viewer": "workspace:*"
+  },
+  "peerDependencies": {
+    "solid-js": "^1.9.17"
+  },
+  "devDependencies": {
+    "solid-js": "^1.9.17",
+    "@playwright/test": "^1.64.1",
+    "@types/node": "^24.0.0",
+    "@solidus-cad/kernel-wasm": "workspace:*",
+    "@solidus-cad/sketch": "workspace:*"
+  }
+}

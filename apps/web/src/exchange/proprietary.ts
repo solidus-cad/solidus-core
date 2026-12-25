@@ -17,3 +17,9 @@ const CLOSED: [RegExp, ClosedFormat][] = [
 ];
 
 export const closedFormat = (name: string): ClosedFormat | undefined => CLOSED.find(([re]) => re.test(name))?.[1];
+
+/**
+ * Formats no reader opens, the kernel nor cadmpeg: JT (Siemens visualization format, B-rep in a proprietary
+ * compressed segment). i18n key of the message that says what to ask for instead.
+ */
+export const unreadableFormat = (name: string): "import.jt" | undefined => (/\.jt$/i.test(name) ? "import.jt" : undefined);

@@ -8,12 +8,14 @@ import { lengthUnit, draftingStandard } from "../units.ts";
 import { profileReady, setUserName, userName } from "../profile.ts";
 import { openUserSettings } from "../components/UserDialog.tsx";
 import { ExampleCards } from "../components/ExampleCards.tsx";
+import { CommunityModels } from "./CommunityModels.tsx";
 import { TipCard } from "../components/TipsPane.tsx";
 import { RecentList, RecentModeSwitch } from "../docfiles/RecentList.tsx";
+import { TemplateList } from "./TemplateList.tsx";
 import { recentFiles } from "../docfiles/recent.ts";
 import { startFirstPartTour } from "../tour/FirstPartTour.tsx";
 import { readOnly } from "../edition.ts";
-import { hideHome, homeActive, LATE_OPENING, markAnswered, opening, postpone, postponedNow } from "./home.ts";
+import { hideHome, homeActive, homeEvent, LATE_OPENING, markAnswered, opening, postpone, postponedNow } from "./home.ts";
 
 const svg = (body: string) => `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
 const ICONS = {
@@ -63,9 +65,9 @@ const question = createMemo(() =>
         .sort((a, b) => a.from - b.from || (a.order ?? 100) - (b.order ?? 100))[0],
 );
 
-function Tile(props: { icon: string; label: string; sub: string; run: () => void; disabled?: boolean }) {
+function Tile(props: { icon: string; label: string; sub: string; run: () => void; disabled?: boolean; halo?: boolean }) {
   return (
-    <button class="home-tile" disabled={props.disabled} onClick={() => props.run()}>
+    <button class="home-tile" classList={{ "home-halo": props.halo && !props.disabled }} disabled={props.disabled} onClick={() => props.run()}>
       <span class="home-tile-icon" innerHTML={props.icon} />
       <strong>{props.label}</strong>
       <small>{props.sub}</small>
@@ -113,6 +115,8 @@ function OpenSourceDialog() {
 /** Home tab: new documents, recent files, examples, then account, open source and first steps in the side column. */
 export function HomeView() {
   const late = opening >= LATE_OPENING;
+  /** First opening: a halo on "New part" and on the first example, the two ways to start. */
+  const first = opening === 1;
   const cards = () =>
     contributions("homeCards")
       .filter((c) => c.id !== question()?.hidesCard)
@@ -124,22 +128,24 @@ export function HomeView() {
         <section class="home-view" aria-label={t("home.title")}>
           <div class="home-main">
             <div class="home-tiles">
-              <Tile icon={ICONS.part} label={t("ws.newPart")} sub={t("home.newPartSub")} run={newPart} disabled={readOnly()} />
-              <Tile icon={ICONS.assembly} label={t("ws.newAssembly")} sub={t("home.newAsmSub")} run={newAssembly} disabled={readOnly()} />
-              <Tile icon={ICONS.open} label={t("cmd.open")} sub={t("home.openSub")} run={() => void openDocument()} />
-              <Tile icon={ICONS.import} label={t("cmd.import")} sub={t("home.importSub")} run={() => void importDocument()} />
+              <Tile icon={ICONS.part} label={t("ws.newPart")} sub={t("home.newPartSub")} run={() => (homeEvent("newPart"), newPart())} disabled={readOnly()} halo={first} />
+              <Tile icon={ICONS.assembly} label={t("ws.newAssembly")} sub={t("home.newAsmSub")} run={() => (homeEvent("newAssembly"), newAssembly())} disabled={readOnly()} />
+              <Tile icon={ICONS.open} label={t("cmd.open")} sub={t("home.openSub")} run={() => (homeEvent("open"), void openDocument())} />
+              <Tile icon={ICONS.import} label={t("cmd.import")} sub={t("home.importSub")} run={() => (homeEvent("import"), void importDocument())} />
             </div>
+            <TemplateList />
             <Show when={recentFiles().length}>
               <div class="home-section-head">
                 <h3>{t("home.recent")}</h3>
                 <RecentModeSwitch />
               </div>
-              <RecentList onOpen={hideHome} />
+              <RecentList onOpen={() => (homeEvent("recent"), hideHome())} />
             </Show>
             <details class="home-examples" open={recentFiles().length < 5}>
               <summary>{t("ex.title")}</summary>
-              <ExampleCards onOpened={hideHome} />
+              <ExampleCards onOpened={() => (homeEvent("example"), hideHome())} haloFirst={first} rotate={3} />
             </details>
+            <CommunityModels onOpened={() => (homeEvent("example"), hideHome())} />
           </div>
           <aside class="home-side">
             <Show
@@ -178,7 +184,7 @@ export function HomeView() {
               <div class="home-card">
                 <strong>{t("home.tour")}</strong>
                 <p>{t("home.tourText")}</p>
-                <button class="link-btn" onClick={startFirstPartTour}>
+                <button class="link-btn" onClick={() => (homeEvent("tour"), startFirstPartTour())}>
                   ▶ {t("home.tourStart")}
                 </button>
               </div>

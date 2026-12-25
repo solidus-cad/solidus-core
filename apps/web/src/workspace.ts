@@ -25,7 +25,7 @@ import {
   type Feature,
   type RecomputeResult,
 } from "@solidus-cad/sdk";
-import { axisOf, chainTransform, type AssemblyBundle } from "@solidus-cad/assembly";
+import { activateConfiguration, applyConfiguration, axisOf, captureConfiguration, chainTransform, copiesFollowSeeds, documentInConfiguration, pruneConfigurations, syncActiveConfiguration, type AssemblyBundle } from "@solidus-cad/assembly";
 import { refreshEdgePath } from "./assembly/patternPath.ts";
 import { faceColorsOf, faceOfTriangle, mateRefOf, remapMateRef, resolveNamed, type AsmItem, type MatePick } from "@solidus-cad/viewer";
 import { syncExternalRefs, syncLinkedParts } from "./assembly/external.ts";
@@ -37,6 +37,7 @@ import {
   computeInterferences,
   forgetKernelDoc,
   getViewer,
+  lastPartResult,
   recomputeDoc,
   restoreDoc,
   restorePartSession,
@@ -44,13 +45,17 @@ import {
   setPartMeshVisible,
   state,
   takePartSession,
-  wasRecovered,
+  startedFromAutosave,
   type PartSession,
 } from "./store.ts";
 import { saveActive, saveBlob } from "./files.ts";
 import { saveDoc } from "./docfiles/documents.ts";
 import { forgetDocFile } from "./docfiles/fs.ts";
-import { clearMissing } from "./docfiles/missing.ts";
+import { forgetMeshCache, takeMeshCache } from "./docfiles/meshCache.ts";
+import { assemblyFloor } from "./assembly/displayFloor.ts";
+import { isLight, lightweightOpen, markLight, unmarkLight } from "./assembly/lightState.ts";
+import { clearMissing, type DocReference } from "./docfiles/missing.ts";
+import { boxLines, isUnloaded, isUnloadedIn, removeUnloaded, unloadedRefs } from "./docfiles/unloaded.ts";
 import { ask, showDialog } from "./components/Dialog.tsx";
 import { docKind, docKinds } from "./host.ts";
 import { packHistory, unpackHistory, whenIdle, type History } from "./history.ts";
@@ -174,13 +179,29 @@ export const [ws, setWs] = createStore<WorkspaceState>({
 
 const parts = new Map<string, PartSession>();
 const assemblies = new Map<string, AssemblyDocument>();
-/** Part meshes, recomputed only when the part's document changes (and solved sketches, for skeletons). */
-const meshes = new Map<string, { json: string; mesh: MeshPayload | null; sketches?: Record<string, SketchSolveInfo>; faceColors?: (string | null)[]; stale?: boolean }>();
+/**
+ * Part meshes, recomputed only when the part's document changes (and solved sketches, for skeletons). `final`: the
+ * whole recompute, written into the part's file (docfiles/meshCache.ts) when it is saved.
+ */
+const meshes = new Map<
+  string,
+  {
+    json: string;
+    mesh: MeshPayload | null;
+    sketches?: Record<string, SketchSolveInfo>;
+    faceColors?: (string | null)[];
+    stale?: boolean;
+    final?: { result: RecomputeResult; minDeflection: number };
+  }
+>();
 
 /** Bounding box of a computed part (same-part mirror of the assembly patterns, parts and sub-assemblies), per mesh. */
 type V3Box = { lo: [number, number, number]; hi: [number, number, number] };
 const boxes = new WeakMap<MeshPayload, V3Box>();
-setPartBoxes((partId) => {
+setPartBoxes(partBoxOf);
+
+/** Bounds of a part in its own frame, from its last mesh. */
+function partBoxOf(partId: string): V3Box | undefined {
   const m = meshes.get(partId)?.mesh;
   if (!m || m.positions.length < 3) return undefined;
   let b = boxes.get(m);
@@ -197,7 +218,77 @@ setPartBoxes((partId) => {
     boxes.set(m, b);
   }
   return b;
-});
+}
+
+/**
+ * Bounds of a part or an assembly in its own frame (saved in references.json, drawn while it is unloaded), undefined
+ * while unknown (part not computed).
+ */
+export function referenceBox(id: string): DocReference["box"] {
+  if (partDoc(id)) return partBoxOf(id);
+  const a = assemblyDoc(id);
+  if (!a) return undefined;
+  const lo: [number, number, number] = [Infinity, Infinity, Infinity];
+  const hi: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+  const grow = (m: readonly number[], b: V3Box) => {
+    for (let i = 0; i < 8; i++) {
+      const p = [i & 1 ? b.hi[0] : b.lo[0], i & 2 ? b.hi[1] : b.lo[1], i & 4 ? b.hi[2] : b.lo[2]];
+      for (let k = 0; k < 3; k++) {
+        const v = m[k]! * p[0]! + m[4 + k]! * p[1]! + m[8 + k]! * p[2]! + m[12 + k]!;
+        if (v < lo[k]!) lo[k] = v;
+        if (v > hi[k]!) hi[k] = v;
+      }
+    }
+  };
+  for (const l of asmLeaves(a)) {
+    const b = l.skeleton ? undefined : partBoxOf(l.partId);
+    if (b) grow(l.matrix, b);
+  }
+  for (const it of unloadedItems(a, id)) {
+    const u = unloadedRefs(it.owner).find((r) => r.id === it.ref)?.box;
+    if (u) grow(it.matrix, u);
+  }
+  return lo[0]! <= hi[0]! ? { lo, hi } : undefined;
+}
+
+/**
+ * Occurrences of assembly `a` (id `owner`) whose document is not loaded (partial loading, unloaded.ts), sub-assemblies
+ * expanded: key, matrix in the frame of `a`, owner of the reference.
+ */
+function unloadedItems(a: AssemblyDocument, owner: string, parent: AssemblyComponent | null = null, world: number[] = [], prefix = "", depth = 0): { key: string; matrix: number[]; owner: string; ref: string; hidden: boolean }[] {
+  const out: { key: string; matrix: number[]; owner: string; ref: string; hidden: boolean }[] = [];
+  if (depth > 16) return out;
+  for (const c of a.components) {
+    if (c.suppressed) continue;
+    const matrix = parent ? mul4(world, [...localOf(parent, c)]) : [...c.matrix];
+    const key = prefix ? `${prefix}/${c.id}` : c.id;
+    const ref = c.assemblyId ?? c.partId;
+    if (ref && isUnloadedIn(owner, ref)) out.push({ key, matrix, owner, ref, hidden: !!c.hidden });
+    else if (c.assemblyId) {
+      const sub = assemblyDoc(c.assemblyId);
+      if (sub) out.push(...unloadedItems(sub, c.assemblyId, c, matrix, key, depth + 1));
+    }
+  }
+  return out;
+}
+
+/** Edges of the box of each unloaded reference (the same array while the box does not change: no rebuild). */
+const boxEdges = new Map<string, { box: string; lines: Float32Array }>();
+function unloadedBoxLines(owner: string, ref: string): Float32Array | undefined {
+  const box = unloadedRefs(owner).find((r) => r.id === ref)?.box;
+  if (!box) return undefined;
+  const k = `${owner}:${ref}`;
+  const sig = JSON.stringify(box);
+  let e = boxEdges.get(k);
+  if (!e || e.box !== sig) {
+    e = { box: sig, lines: boxLines(box) };
+    boxEdges.set(k, e);
+  }
+  return e.lines;
+}
+
+/** Color of the box drawn in place of an unloaded occurrence. */
+const UNLOADED_COLOR = "#8a94a3";
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(unwrap(v))) as T;
 
@@ -404,6 +495,15 @@ export function markSaved(ids: string[]): void {
   setSavedRev((n) => n + 1);
 }
 
+/** Records documents as differing from their file (unsaved work brought back by the crash recovery). */
+export function markUnsaved(ids: string[]): void {
+  for (const id of ids) savedJson.delete(id);
+  setSavedRev((n) => n + 1);
+}
+
+/** Current content of a document (part, assembly or module document), as compared by isDirty. */
+export const docContent = (id: string): object | undefined => docOf(id);
+
 /** Does the document differ from its last saved version? Reactive (the active document is read via the store). */
 export function isDirty(id: string): boolean {
   void savedRev();
@@ -419,7 +519,7 @@ export function assemblyContents(id: string): string[] {
 }
 
 // Starting document: already "saved", unless it comes from the autosave.
-if (!wasRecovered) markSaved([firstId]);
+if (!startedFromAutosave) markSaved([firstId]);
 
 export function newPart(): void {
   let n = 1;
@@ -496,6 +596,12 @@ export function commitAsm(mutate: (a: AssemblyDocument) => void, before?: Assemb
   setWs("asm", produce((a) => {
     mutate(a!);
     errors = updatePatterns(a!);
+    // Active configuration: it records the state of the document after each change.
+    if (a!.activeConfiguration) {
+      copiesFollowSeeds(a!);
+      pruneConfigurations(a!);
+      syncActiveConfiguration(a!);
+    }
   }));
   setPatternErrors(errors);
   syncAsmFlags();
@@ -619,7 +725,11 @@ export function redoAsm(): void {
 
 /** Parts of all occurrences of the active assembly (subassemblies expanded). */
 export function asmLeaves(a: AssemblyDocument | null = ws.asm): Leaf[] {
-  return a ? a.components.flatMap((c) => leavesOf(c, assemblyDoc)) : [];
+  if (!a) return [];
+  // Partial loading: unloaded sub-assemblies and parts have no leaves (their box is drawn instead, pushItems).
+  const getAsm = (id: string) => (isUnloaded(id) ? undefined : assemblyDoc(id));
+  const leaves = a.components.flatMap((c) => leavesOf(c, getAsm));
+  return leaves.some((l) => isUnloaded(l.partId)) ? leaves.filter((l) => !isUnloaded(l.partId)) : leaves;
 }
 
 /**
@@ -663,7 +773,12 @@ export function refreshAssembly(): void {
   if (!a) return;
   syncFrames(a);
   syncMirroredParts(a);
-  const ids = [...new Set(asmLeaves(a).map((l) => l.partId))];
+  const leaves = asmLeaves(a);
+  displayFloor = assemblyFloor(leaves);
+  const ids = [...new Set(leaves.map((l) => l.partId))];
+  // Visible parts first, the heaviest (most features) first among them: the assembly takes shape sooner.
+  const visible = new Set(leaves.filter((l) => !l.hidden).map((l) => l.partId));
+  const priority = (id: string, doc: PartDocument) => (visible.has(id) ? 0 : 1_000_000) - doc.features.length;
   for (const id of ids) {
     const doc = partDoc(id);
     if (!doc) continue;
@@ -690,7 +805,16 @@ export function refreshAssembly(): void {
       if (ws.asm?.patterns?.some((p) => (p.sketch && keys.has(p.sketch.component)) || p.kind === "mirror")) previewPatterns();
       if (ws.asm && syncMirroredParts(ws.asm)) refreshAssembly();
       pushItems();
-    });
+    }, priority(id, doc));
+  }
+  // Every mesh read from the files: nothing to compute, the loading is over at once.
+  if (loading.pending === 0 && loading.done === 0 && loading.cached > 0) {
+    const ms = performance.now() - loading.start;
+    if (loading.cached >= LOADING_SHOWN) {
+      console.info(`Maillages d'assemblage : 0 pièces calculées, ${loading.cached} lues dans les fichiers, ${Math.round(ms)} ms`);
+      setMessage(t("asm.partsLoaded").replace("{n}", String(loading.cached)).replace("{s}", (ms / 1000).toFixed(1)).replace("{c}", String(loading.cached)));
+    }
+    loading.cached = 0;
   }
   // Parts edited in place: their linked sketches follow the moved occurrences.
   syncLinkedParts(ws.activeId);
@@ -700,8 +824,10 @@ export function refreshAssembly(): void {
 /**
  * Mesh of a part, recomputed only when its document changes. `onReady` is called when
  * a new mesh arrives (not if it comes from the cache). `key`: cache key (part identifier, or stock shape).
+ * A mesh kept in the part's file (docfiles/meshCache.ts) for its current content is taken as is, without recomputing.
+ * `priority`: order among the parts waiting for a mesh kernel (lowest first).
  */
-export function ensurePartMesh(key: string, doc: PartDocument, onReady?: (r: RecomputeResult) => void): void {
+export function ensurePartMesh(key: string, doc: PartDocument, onReady?: (r: RecomputeResult) => void, priority = 0): void {
   // Analysis studies do not change the geometry: no recomputation when they change.
   const json = meshJson(doc);
   const cached = meshes.get(key);
@@ -712,12 +838,92 @@ export function ensurePartMesh(key: string, doc: PartDocument, onReady?: (r: Rec
     return;
   }
   meshes.delete(key);
+  const floor = displayFloor;
+  // Lightweight opening: a file mesh of the same content is shown as is (engine, plugins or bound aside).
+  const light = lightweightOpen() ? takeMeshCache(key, doc, floor, true) : undefined;
+  const kept = lightweightOpen() ? light?.result : takeMeshCache(key, doc, floor);
+  if (kept) {
+    // Not exact (other engine...): not written back into the file before the part is recomputed.
+    const final = !light || light.exact ? { result: kept, minDeflection: floor } : undefined;
+    meshes.set(key, { json, ...meshEntry(kept, doc), final });
+    if (light) markLight(key);
+    if (loadingIdle()) loading.start = performance.now();
+    loading.cached++;
+    // Asynchronous, as after a recompute: the callers do not expect onReady during their loop.
+    queueMicrotask(() => {
+      if (meshes.get(key)?.json === json) onReady?.(kept);
+    });
+    return;
+  }
   meshes.set(key, { json, mesh: cached?.mesh ?? null, sketches: cached?.sketches, faceColors: cached?.faceColors, stale: true });
-  void recomputeDoc(doc).then((r) => {
-    if (meshes.get(key)?.json !== json) return; // a newer version is on its way
-    meshes.set(key, { json, mesh: r.mesh, sketches: r.sketches, faceColors: r.mesh ? faceColorsOf(r.mesh, doc.appearance, r.faceFeatures) : undefined });
-    onReady?.(r);
-  });
+  partLoadStarted();
+  void recomputeDoc(doc, { priority, minDeflection: floor })
+    .then((r) => {
+      if (meshes.get(key)?.json !== json) return; // a newer version is on its way
+      meshes.set(key, { json, ...meshEntry(r, doc), final: { result: r, minDeflection: floor } });
+      unmarkLight(key);
+      onReady?.(r);
+    })
+    .finally(partLoadDone);
+}
+
+function meshEntry(r: RecomputeResult, doc: PartDocument) {
+  return { mesh: r.mesh, sketches: r.sketches, faceColors: r.mesh ? faceColorsOf(r.mesh, doc.appearance, r.faceFeatures) : undefined };
+}
+
+/**
+ * Last complete recompute of part `id` for its current content, and the deflection bound it was computed with:
+ * written into its file (mesh.bin). The active part: its last recompute, if nothing is being edited or recomputed.
+ */
+export function finalPartResult(id: string): { result: RecomputeResult; minDeflection: number } | undefined {
+  const doc = partDoc(id);
+  if (!doc) return undefined;
+  if (activeKind() === "part" && state.doc.id === id) {
+    const r = lastPartResult();
+    if (r && !r.bodiesBefore && !state.editing && state.kernel === "ready") return { result: r, minDeflection: 0 };
+  }
+  const e = meshes.get(id);
+  return e?.final && !e.stale && e.json === meshJson(doc) ? e.final : undefined;
+}
+
+// --- Loading the meshes of an assembly --------------------------------------------------------
+// Lower bound of the deflection for a large assembly, and progress of the meshes being computed (status bar).
+
+/** Lower bound of the display mesh deflection of the active assembly (mm), 0: full resolution. */
+let displayFloor = 0;
+
+/** Meshes being computed since the last idle moment: progress in the status bar, total time at the end. */
+const loading = { pending: 0, done: 0, cached: 0, start: 0 };
+const loadingIdle = () => loading.pending === 0 && loading.done === 0 && loading.cached === 0;
+
+function partLoadStarted(): void {
+  if (loadingIdle()) loading.start = performance.now();
+  loading.pending++;
+  showLoading();
+}
+
+function partLoadDone(): void {
+  loading.pending--;
+  loading.done++;
+  showLoading();
+  if (loading.pending > 0) return;
+  const total = loading.done + loading.cached;
+  const ms = performance.now() - loading.start;
+  if (total >= LOADING_SHOWN) {
+    console.info(`Maillages d'assemblage : ${loading.done} pièces calculées, ${loading.cached} lues dans les fichiers, ${Math.round(ms)} ms`);
+    setMessage(t("asm.partsLoaded").replace("{n}", String(total)).replace("{s}", (ms / 1000).toFixed(1)).replace("{c}", String(loading.cached)));
+  }
+  loading.done = 0;
+  loading.cached = 0;
+}
+
+/** Progress shown from this many parts (a single edited part recomputes without a message). */
+const LOADING_SHOWN = 3;
+
+function showLoading(): void {
+  const all = loading.pending + loading.done;
+  if (all < LOADING_SHOWN || loading.pending === 0) return;
+  setMessage(t("asm.loadingParts").replace("{done}", String(loading.done)).replace("{n}", String(all)));
 }
 
 /** Has the part's mesh been computed (successfully or not) for its current version? (STEP import progress.) */
@@ -756,7 +962,25 @@ function meshJson(doc: PartDocument): string {
 export function notePartMesh(id: string, doc: PartDocument, r: RecomputeResult): void {
   if (!r.mesh) return;
   meshes.delete(id);
-  meshes.set(id, { json: meshJson(doc), mesh: r.mesh, sketches: r.sketches, faceColors: faceColorsOf(r.mesh, doc.appearance, r.faceFeatures) });
+  // While a feature is edited, the mesh may show the part before it: not written into the file.
+  const final = r.bodiesBefore ? undefined : { result: r, minDeflection: 0 };
+  meshes.set(id, { json: meshJson(doc), ...meshEntry(r, doc), final });
+  unmarkLight(id);
+}
+
+/**
+ * Resolves lightweight parts (assembly/lightState.ts): their mesh read from the file is replaced by a recompute of
+ * the kernel (shown in the meantime). All the lightweight parts of the active assembly without `ids`.
+ */
+export function resolveParts(ids?: readonly string[]): number {
+  const todo = (ids ?? asmLeaves().map((l) => l.partId)).filter((id, i, all) => all.indexOf(id) === i && isLight(id));
+  for (const id of todo) {
+    const e = meshes.get(id);
+    // Another content than the current one: ensurePartMesh recomputes it, the file mesh being already taken.
+    if (e) e.json = "";
+  }
+  if (todo.length) refreshAssembly();
+  return todo.length;
 }
 
 /**
@@ -913,6 +1137,12 @@ function pushItems(): void {
       selected: selected(l.key),
       hidden: l.hidden || !!hiddenOverride?.(l.key),
     });
+  }
+  // Partial loading: the box of each unloaded occurrence, in grey, in its place.
+  for (const u of unloadedItems(a, ws.activeId)) {
+    const lines = unloadedBoxLines(u.owner, u.ref);
+    if (!lines) continue;
+    items.push({ key: u.key, mesh: null, lines, lineColor: UNLOADED_COLOR, matrix: pose ? mul4(pose(u.key), u.matrix) : u.matrix, color: UNLOADED_COLOR, selected: selected(u.key), hidden: u.hidden });
   }
   exploding = explodeItems?.(items) ?? false;
   v.setAssembly(items);
@@ -1086,6 +1316,17 @@ function solveInto(a: AssemblyDocument, prefer?: Set<string>): void {
   }
   setWs({ dof: r.dof, failing: r.failing });
   if (!r.ok) setMessage(t("mate.failing"));
+}
+
+/**
+ * Assembly edit then solve of the constraints, as one history entry (modules adding occurrences and their
+ * constraints at once). `prefer`: occurrences expected to move, the others staying in place as far as possible.
+ */
+export function commitAsmSolved(mutate: (a: AssemblyDocument) => void, prefer?: Set<string>): void {
+  commitAsm((a) => {
+    mutate(a);
+    solveInto(a, prefer);
+  });
 }
 
 /**
@@ -1918,6 +2159,89 @@ export function deleteSelection(): void {
   setWs("selection", []);
 }
 
+/** Some occurrence of the active assembly is hidden. */
+export const hasHiddenComponents = (): boolean => !!ws.asm?.components.some((c) => c.hidden);
+
+/** "Show all" (menu of the assembly root): every hidden occurrence shown again, in one undoable step. */
+export function showAllComponents(): void {
+  if (!hasHiddenComponents()) return;
+  commitAsm((a) => {
+    for (const c of a.components) if (c.hidden) delete c.hidden;
+  });
+}
+
+// --- Assembly configurations (variants, build states) -------------------------------------------
+
+/** Switches the active configuration of the assembly (the current one keeps what was changed), then solves. */
+export function activateAsmConfiguration(id: string): void {
+  if (!ws.asm || ws.asm.activeConfiguration === id) return;
+  commitAsm((a) => {
+    if (activateConfiguration(a, id)) solveInto(a);
+  });
+}
+
+/**
+ * New configuration, copy of the current state, made active. The first one also records the state of the assembly
+ * as it was in a « Default » configuration, so that it can be found again.
+ */
+export function newAsmConfiguration(name?: string): string | null {
+  if (!ws.asm) return null;
+  const id = newId();
+  commitAsm((a) => {
+    const list = (a.configurations ??= []);
+    if (!list.length) {
+      const base = newId();
+      list.push(captureConfiguration(a, { id: base, name: t("asm.cfg.default") }));
+      a.activeConfiguration = base;
+    }
+    syncActiveConfiguration(a);
+    list.push(captureConfiguration(a, { id, name: name?.trim() || `${t("asm.cfg.name")} ${list.length + 1}` }));
+    a.activeConfiguration = id;
+  });
+  return id;
+}
+
+export function renameAsmConfiguration(id: string, name: string): void {
+  const n = name.trim();
+  if (!n) return;
+  commitAsm((a) => {
+    const c = a.configurations?.find((x) => x.id === id);
+    if (c) c.name = n;
+  });
+}
+
+/** Deletes a configuration; the active one deleted, the next one is applied (none left: the assembly stays as is). */
+export function deleteAsmConfiguration(id: string): void {
+  commitAsm((a) => {
+    const list = a.configurations ?? [];
+    const i = list.findIndex((c) => c.id === id);
+    if (i < 0) return;
+    list.splice(i, 1);
+    if (a.activeConfiguration === id) {
+      delete a.activeConfiguration;
+      const next = list[Math.min(i, list.length - 1)];
+      if (next) {
+        applyConfiguration(a, next);
+        solveInto(a);
+      }
+    }
+    if (!list.length) delete a.configurations;
+  });
+}
+
+/** Suppresses (or unsuppresses) top-level occurrences: out of the solve, the display, the BOM and the drawings. */
+export function setComponentsSuppressed(ids: readonly string[], on: boolean): void {
+  commitAsm((a) => {
+    for (const c of a.components) {
+      if (!ids.includes(c.id) || c.pattern) continue;
+      if (on) c.suppressed = true;
+      else delete c.suppressed;
+    }
+    copiesFollowSeeds(a);
+    solveInto(a);
+  });
+}
+
 export function updateComponent(id: string, patch: Partial<AssemblyComponent>): void {
   commitAsm((a) => {
     const c = a.components.find((x) => x.id === id);
@@ -2285,8 +2609,17 @@ export interface BomRow {
   mass: number | null;
 }
 
-export function bom(): BomRow[] {
-  return bomOf(ws.asm);
+/** Configuration whose bill of materials is shown (BOM dialog); null: the active state of the assembly. */
+let bomConfiguration: string | null = null;
+export function setBomConfiguration(id: string | null): void {
+  bomConfiguration = id;
+}
+
+export function bom(cfg: string | null = bomConfiguration): BomRow[] {
+  const a = ws.asm;
+  // Another configuration: BOM of a copy of the assembly in that configuration, without switching.
+  if (a && cfg && cfg !== a.activeConfiguration && a.configurations?.some((c) => c.id === cfg)) return bomOf(documentInConfiguration(unwrap(a), cfg));
+  return bomOf(a);
 }
 
 /** Bill of materials of an assembly (subassemblies expanded, skeletons excluded). */
@@ -2310,10 +2643,10 @@ export function bomOf(a: AssemblyDocument | null | undefined): BomRow[] {
   });
 }
 
-export function bomTable(): string[][] {
+export function bomTable(cfg: string | null = bomConfiguration): string[][] {
   return [
     [t("bom.item"), t("doc.reference"), t("doc.designation"), t("doc.material"), t("bom.qty"), t("bom.mass")],
-    ...bom().map((r) => [String(r.item), r.reference, r.designation, r.material, String(r.quantity), r.mass === null ? "" : String(Math.round(r.mass * 1000) / 1000)]),
+    ...bom(cfg).map((r) => [String(r.item), r.reference, r.designation, r.material, String(r.quantity), r.mass === null ? "" : String(Math.round(r.mass * 1000) / 1000)]),
   ];
 }
 
@@ -2466,7 +2799,13 @@ export function addPartDocument(doc: PartDocument): string {
 /** Is the document referenced by an assembly, a drawing or a module document? */
 function isUsed(id: string): boolean {
   const all = [...assemblies.values(), ...(ws.asm ? [ws.asm] : [])];
-  return all.some((a) => a.components.some((c) => c.partId === id || c.assemblyId === id)) || docKinds().some((k) => k.usesDoc(id));
+  // An assembly that does not load the document (partial loading) does not hold it.
+  return all.some((a) => !isUnloadedIn(a.id ?? "", id) && a.components.some((c) => c.partId === id || c.assemblyId === id)) || docKinds().some((k) => k.usesDoc(id));
+}
+
+/** Releases the documents opened for an assembly that nothing loads any more (after Unload). */
+export function releaseUnusedDocuments(): void {
+  releaseBackground();
 }
 
 /** Closes a document; if it has been modified, first offers to save it. */
@@ -2538,9 +2877,29 @@ function dropDocument({ id, kind }: DocEntry): void {
   forgetCheckpoints(id);
   forgetDocFile(id);
   clearMissing(id);
+  removeUnloaded(id);
   if (ws.previews[id]) setWs("previews", produce((x) => void delete x[id]));
-  if (kind === "part") forgetKernelDoc(id);
+  if (kind === "part") {
+    forgetKernelDoc(id);
+    forgetMeshCache(id);
+    unmarkLight(id);
+  }
   setWs("entries", (list) => list.filter((x) => x.id !== id));
+}
+
+/**
+ * Closes, without a question, documents opened only to be read (new template from a file): unmodified ones lose
+ * their tab, then are released with the parts they alone used. A modified one keeps its tab.
+ */
+export function discardDocuments(ids: string[]): void {
+  for (const id of ids) if (!isDirty(id)) setWs("entries", (e) => e.id === id, "background", true);
+  const active = ws.entries.find((e) => e.id === ws.activeId);
+  if (active?.background) {
+    const other = ws.entries.find((e) => !e.background);
+    if (other) activate(other.id);
+    else newPart();
+  }
+  releaseBackground();
 }
 
 /** Closes the documents without a tab that nothing uses anymore; a modified one gets its tab back. */

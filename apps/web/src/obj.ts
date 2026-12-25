@@ -107,6 +107,8 @@ export interface PrintObject {
   name: string;
   tris: Tri[];
   placements: (number[] | undefined)[];
+  /** Display color (#rrggbb), written as a base material of the core specification; absent: none. */
+  color?: string;
 }
 
 const CONTENT_TYPES = `<?xml version="1.0" encoding="UTF-8"?>
@@ -132,11 +134,15 @@ const transformOf = (m: number[]) => [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14].ma
 export function objectsTo3mf(objects: PrintObject[]): Uint8Array {
   const resources: string[] = [];
   const items: string[] = [];
+  // Colors: one group of base materials after the objects (ids 1…n), one entry per distinct color.
+  const colors = [...new Set(objects.map((o) => o.color).filter((c): c is string => !!c && /^#[0-9a-f]{6}$/i.test(c)))];
+  const materials = objects.length + 1;
   objects.forEach((o, n) => {
     const { verts, faces } = weld(o.tris);
     if (!faces.length) return;
     const id = n + 1;
-    const xml = [`<object id="${id}" type="model" name="${xmlAttr(o.name)}"><mesh><vertices>`];
+    const color = o.color ? colors.indexOf(o.color) : -1;
+    const xml = [`<object id="${id}" type="model" name="${xmlAttr(o.name)}"${color >= 0 ? ` pid="${materials}" pindex="${color}"` : ""}><mesh><vertices>`];
     for (let i = 0; i < verts.length; i += 3) xml.push(`<vertex x="${mm(verts[i]!)}" y="${mm(verts[i + 1]!)}" z="${mm(verts[i + 2]!)}"/>`);
     xml.push("</vertices><triangles>");
     for (let i = 0; i < faces.length; i += 3) xml.push(`<triangle v1="${faces[i]}" v2="${faces[i + 1]}" v3="${faces[i + 2]}"/>`);
@@ -145,8 +151,10 @@ export function objectsTo3mf(objects: PrintObject[]): Uint8Array {
     for (const m of o.placements) items.push(`<item objectid="${id}"${m ? ` transform="${transformOf(m)}"` : ""}/>`);
   });
   if (!items.length) throw new Error(t("exp.empty"));
+  if (colors.length)
+    resources.unshift(`<basematerials id="${materials}">${colors.map((c, i) => `<base name="${i + 1}" displaycolor="${c.toUpperCase()}"/>`).join("")}</basematerials>`);
   const model = `<?xml version="1.0" encoding="UTF-8"?>
-<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Application">Solidus</metadata><resources>${resources.join("")}</resources><build>${items.join("")}</build></model>`;
+<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Application">cadycam</metadata><resources>${resources.join("")}</resources><build>${items.join("")}</build></model>`;
   return zipSync({
     "[Content_Types].xml": strToU8(CONTENT_TYPES),
     "_rels/.rels": strToU8(RELS),

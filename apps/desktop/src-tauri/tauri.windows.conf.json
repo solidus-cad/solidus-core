@@ -1,6 +1,6 @@
 {
   "build": {
-    "beforeBuildCommand": "pnpm --filter @solidus-cad/web build && pnpm --filter @solidus-cad/desktop thumbnail-win"
+    "beforeBuildCommand": "pnpm --filter @solidus-cad/web build && pnpm --filter @solidus-cad/desktop thumbnail-win && pnpm --filter @solidus-cad/desktop helpers"
   },
   "bundle": {
     "resources": {

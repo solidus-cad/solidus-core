@@ -28,6 +28,12 @@ struct MeshOptions {
   double deflection = 0;
   /// Angular deflection, in radians.
   double angularDeflection = 0.25;
+  /// Lower bound of the linear deflection (mm), 0: none. Display of an assembly: a small part seen among large ones
+  /// does not need the triangles that its own size would give it. When it applies (above the deflection of the part),
+  /// the angular deflection is also relaxed to coarseAngularDeflection: on small round faces it is the angle, not the
+  /// distance, that sets the number of triangles.
+  double minDeflection = 0;
+  double coarseAngularDeflection = 0.45;
   bool parallel = false;
 };
 

@@ -47,17 +47,20 @@ import {
   type CurvatureKind,
   type ParamSpec,
   sketchFits,
+  acceptsBody,
   paramShown,
   type MassProperties,
+  type MeshBody,
   type MeshPayload,
   type PartDocument,
   type FlatPattern,
 } from "@solidus-cad/sdk";
-import { createKernel } from "./kernel.ts";
+import { createKernel, createMeshKernels } from "./kernel.ts";
 import { objectsTo3mf, placeTriangles, readTriangles, stlToObj, trianglesToObj, trianglesToStl, type PrintObject } from "./obj.ts";
 import { faceColorsOf, hideBodies, type DisplayMode, type FacePick, type Viewer } from "@solidus-cad/viewer";
 import { t, tx } from "./i18n.ts";
 import { isSecondaryWindow } from "./desktop.ts";
+import { hasRecoveryMarker } from "./docfiles/recoveryKey.ts";
 import { unpackHistory, type History } from "./history.ts";
 import { assignRef } from "./datum.ts";
 
@@ -92,7 +95,7 @@ interface AppState {
   /** Body picked in the tree as the target of the next features (null: the active body). */
   targetBody: string | null;
   /** Kind of each body (absent: solid), from the mesh of the last recompute. */
-  bodyKinds: Record<string, "solid" | "surface">;
+  bodyKinds: Record<string, BodyKind>;
   /** Bodies consumed by a feature (thickened surface…): hidden by default. */
   consumedBodies: string[];
   /**
@@ -127,13 +130,14 @@ interface AppState {
   canRedo: boolean;
 }
 
-const AUTOSAVE_KEY = "cad.autosave";
+export const AUTOSAVE_KEY = "cad.autosave";
 
 function clone<T>(v: T): T {
   return JSON.parse(JSON.stringify(unwrap(v))) as T;
 }
 
-function loadAutosave(): PartDocument | null {
+/** Active part kept by the autosave (single slot, main window), null if none. */
+export function loadAutosave(): PartDocument | null {
   try {
     const raw = localStorage.getItem(AUTOSAVE_KEY);
     const doc = raw ? (JSON.parse(raw) as PartDocument) : null;
@@ -144,9 +148,14 @@ function loadAutosave(): PartDocument | null {
 }
 
 // Additional window: starts on a new part, without autosave (desktop.ts, isSecondaryWindow).
-const recovered = isSecondaryWindow ? null : loadAutosave();
-/** The starting document comes from the autosave (work not saved to a file). */
-export const wasRecovered = recovered !== null;
+// Recovery base holding this window's documents (docfiles/recovery.ts): they are reopened once the kernel is ready,
+// the autosave serving only as a fallback; the window starts on a blank part meanwhile.
+const recoveryPending = hasRecoveryMarker();
+const recovered = isSecondaryWindow || recoveryPending ? null : loadAutosave();
+/** The starting document comes from the autosave. */
+export const startedFromAutosave = recovered !== null;
+/** Unsaved work is brought back at startup (autosave, or documents of the recovery base). */
+export const wasRecovered = recovered !== null || recoveryPending;
 
 export const [state, setState] = createStore<AppState>({
   doc: recovered ?? createPartDocument("Pièce1"),
@@ -184,6 +193,8 @@ export const [state, setState] = createStore<AppState>({
 // --- Kernel and view------------------------------------------------------------
 
 const kernel = createKernel();
+/** Display meshes of the parts of an assembly: computed several at a time (kernel.ts). */
+const meshKernels = createMeshKernels(kernel);
 let viewer: Viewer | null = null;
 
 kernel.ready.then(
@@ -347,6 +358,21 @@ export function toggleRef(ref: GeomRef): void {
   advanceRefGroup();
 }
 
+/**
+ * Recompute report, « pick again »: removes the lost reference `index` (Feature.refs) of the feature being edited, and
+ * points the picking at its group: the next click designates the replacement.
+ */
+export function dropEditedRef(index: number | undefined, group?: string): void {
+  const id = state.editing?.featureId;
+  if (!id) return;
+  if (index !== undefined)
+    preview((d) => {
+      const f = d.features.find((x) => x.id === id);
+      if (f?.refs && index < f.refs.length) f.refs = f.refs.filter((_, i) => i !== index);
+    });
+  if (group) setState("refGroup", group);
+}
+
 /** Active group full (its `max` reached): the next clicks go to the first other group still short of elements. */
 function advanceRefGroup(): void {
   const f = editingFeature();
@@ -443,6 +469,10 @@ export async function exportShape(format: FileExportFormat): Promise<Uint8Array>
  * IGES: compound built by the kernel, like STEP. Rhino, OpenUSD: that STEP, rewritten by the external converter.
  * SolidCraft: the STEP compound in an import feature. FreeCAD: one Part::Feature per occurrence (BRep).
  */
+/** OCCT BRep of placed parts, recomputed if needed: the `shape.brp` written in .vpart / .vasm (docfiles/shape.ts). */
+export const placedBrep = (parts: PlacedPart[]): Promise<Uint8Array> =>
+  kernel.exportPlaced ? kernel.exportPlaced("brep", parts) : Promise.reject(new Error("Export d'assemblage non disponible avec ce noyau"));
+
 export async function exportPlaced(format: FileExportFormat, parts: PlacedPart[], name: string): Promise<Uint8Array> {
   if (format === "step" || format === "iges" || format === "sc" || format === "fcstd" || format === "3dm" || format === "usd") {
     if (!kernel.exportPlaced) throw new Error("Export d'assemblage non disponible avec ce noyau");
@@ -485,6 +515,8 @@ let partMeshVisible = true;
 const partListeners = new Set<(r: RecomputeResult) => void>();
 /** Last recompute of the active part: redisplayed without recomputing when a body is hidden or recoloured. */
 let lastResult: RecomputeResult | null = null;
+/** Last recompute of the active part (its mesh written into the file when it is saved: docfiles/meshCache.ts). */
+export const lastPartResult = (): RecomputeResult | null => lastResult;
 
 /** Displays the part mesh, without its hidden bodies, with the colours of the faces, features and bodies. */
 /** Hidden body: the user's choice, otherwise hidden if it is consumed (like a used sketch). */
@@ -561,8 +593,11 @@ export function assignSketch(sketchId: string, featureId: string): boolean {
   return true;
 }
 
+/** Kind of a body: solid (default), surface or mesh. */
+export type BodyKind = NonNullable<MeshBody["kind"]>;
+
 /** Kind of a body (solid by default). */
-export function bodyKind(id: string): "solid" | "surface" {
+export function bodyKind(id: string): BodyKind {
   return state.bodyKinds[id] ?? "solid";
 }
 
@@ -699,10 +734,14 @@ export function forgetKernelDoc(id: string): void {
   kernel.forget?.(id);
 }
 
-/** Recomputes any part (not active) without touching the interface state. */
-export async function recomputeDoc(doc: PartDocument): Promise<RecomputeResult> {
+/**
+ * Recomputes any part (not active) for its display mesh, without touching the interface state: on one of the mesh
+ * kernels (several parts at a time), by `priority` (lowest first); `minDeflection`: coarser mesh (large assembly).
+ */
+export async function recomputeDoc(doc: PartDocument, opts: { priority?: number; minDeflection?: number } = {}): Promise<RecomputeResult> {
   const plain = JSON.parse(JSON.stringify(unwrap(doc))) as PartDocument;
-  return kernel.recompute(plain.features.some((f) => f.plugin) ? withPluginData(plain, await resolvePluginRecipes(plain)) : plain);
+  const ready = plain.features.some((f) => f.plugin) ? withPluginData(plain, await resolvePluginRecipes(plain)) : plain;
+  return meshKernels.recompute(ready, opts.minDeflection ? { minDeflection: opts.minDeflection } : undefined, opts.priority ?? 0);
 }
 
 /** Analysis request on a part (cad-core Engine::query, core/document/query.cpp): feature recognition of a STEP body. */
@@ -857,7 +896,7 @@ export function loadDocument(doc: PartDocument): void {
 function defaultParam(spec: ParamSpec): string {
   const active = state.doc.features.slice(0, state.doc.rollback);
   if (spec.kind === "feature") {
-    const tools = ["box", "cylinder", "extrude", "twistExtrude", "thinExtrude", "revolve", "sweep", "loft", "hole", "slot", "profile"];
+    const tools = ["box", "cylinder", "extrude", "twistExtrude", "thinExtrude", "revolve", "pull", "sweep", "loft", "hole", "slot", "profile"];
     return [...active].reverse().find((f) => tools.includes(f.type) && !f.suppressed)?.id ?? spec.default;
   }
   if (spec.kind !== "sketch") return spec.default;
@@ -911,10 +950,14 @@ export function beginFeature(type: string): void {
   // Multi-body: the feature targets the chosen body (if it is of a kind it accepts), otherwise the active body (last
   // solid). With a single body, nothing is written (behaviour unchanged even if the first feature is deleted or reordered).
   // A feature that creates its own body (surface) has no target.
+  // Mesh bodies are never the active body: a mesh feature, or a feature accepting a mesh in a part without a solid, takes
+  // the last mesh body, and always writes its target.
   const bodyTarget = def.bodyTarget ?? "solid";
-  const chosen = state.targetBody && (bodyTarget === "any" || bodyKind(state.targetBody) === "solid") ? state.targetBody : null;
-  const target = chosen ?? state.activeBody;
-  if (bodyTarget !== "none" && state.bodies.length > 1 && target && type !== "plane" && type !== "sketch3d") feature.body = target;
+  const chosen = state.targetBody && acceptsBody(bodyTarget, bodyKind(state.targetBody)) ? state.targetBody : null;
+  const lastMesh = [...state.bodies].reverse().find((b) => bodyKind(b) === "mesh") ?? null;
+  const target = chosen ?? (bodyTarget === "mesh" || (bodyTarget === "solidOrMesh" && !state.activeBody) ? lastMesh : state.activeBody);
+  const meshTarget = !!target && bodyKind(target) === "mesh";
+  if (bodyTarget !== "none" && (state.bodies.length > 1 || meshTarget) && target && type !== "plane" && type !== "sketch3d") feature.body = target;
   const sel = state.selection;
   const face = sel.length === 1 && viewer ? viewer.planeOfFace(sel[0]!.index) : null;
   const datum = state.selectedPlane && activeDatums().get(state.selectedPlane)?.frame ? state.selectedPlane : null;
@@ -931,6 +974,14 @@ export function beginFeature(type: string): void {
       feature.sketch.plane.external = clone(ghost.link);
     } else if (ghost) setState("message", t("sk.notPlanar"));
     else if (datum) feature.sketch.plane.datum = datum;
+  }
+  // Pull: a planar face selected before the command is the profile (pulled along its outer normal).
+  if (type === "pull" && face) {
+    const ref = viewer?.faceRefOf(sel[0]!.index);
+    if (ref) {
+      feature.params.from = "face";
+      feature.refs = [{ ...ref, group: "face" }];
+    }
   }
   if (type === "plane") {
     // First element: the selected flat face, or the selected plane (base or reference).

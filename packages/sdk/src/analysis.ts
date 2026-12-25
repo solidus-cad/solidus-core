@@ -111,9 +111,39 @@ export interface SolidStudy {
   selfWeight: boolean;
 }
 
+/**
+ * Topology optimisation of the part (module topopt): fixtures and loads are those of the solid study (`solid`);
+ * the optimisation adds the target volume, the voxel resolution and the faces kept as they are.
+ */
+export interface TopoptStudy {
+  /** Material kept, fraction of the design volume (0.1 … 0.6). */
+  volumeFraction: number;
+  /** Voxel resolution: about 20 k, 60 k or 150 k voxels in the bounding box. */
+  resolution: "coarse" | "medium" | "fine";
+  /** Faces kept as they are (bores, mounting faces), besides the faces of the fixtures and loads. */
+  keep: { id: string; ref: GeomRef }[];
+  /** Thickness kept under these faces, in voxels. */
+  keepLayers: number;
+  /** Optimised body (multi-body part); absent: the solid bodies of the part, but the forbidden ones. */
+  body?: string;
+  /** Bodies where no material may go (passages, tool access). */
+  forbidden?: string[];
+  /** Mid-planes of symmetry of the part's bounding box, by their normal axis. */
+  symmetry?: ("x" | "y" | "z")[];
+  /** Section constant along this axis (part cut from a plate, extruded profile). */
+  extrude?: "x" | "y" | "z";
+  /** Minimum member size (mm); absent or 0: free (no projection). */
+  minSize?: number;
+  /** Load case of each load of the solid study (load id → 0, 1 or 2); absent: case 0. */
+  loadCase?: Record<string, number>;
+  /** Weight of each load case in the objective (default 1). */
+  caseWeights?: number[];
+}
+
 export interface AnalysisStudies {
   beam?: BeamStudy;
   solid?: SolidStudy;
+  topopt?: TopoptStudy;
 }
 
 /** Gravity (mm/s² → N/kg × 1000): the self-weight is ρ·A·g (N/mm), with ρ in kg/mm³ and g = 9.81 m/s². */

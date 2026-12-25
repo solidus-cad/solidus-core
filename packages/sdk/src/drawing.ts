@@ -41,6 +41,8 @@ export type ViewKind = "front" | "top" | "right" | "left" | "bottom" | "back" | 
 
 export interface DrawingView {
   id: string;
+  /** Sheet of the view (DrawingPage.id); absent: the first sheet. Its dimensions and attached annotations follow it. */
+  page?: string;
   /** Projected part (PartDocument.id), or, if `assemblyId` is set, the reference part for the title block. */
   partId: string;
   /** View of an assembly (AssemblyDocument.id). */
@@ -49,6 +51,8 @@ export interface DrawingView {
   hiddenComponents?: string[];
   /** Occurrences not cut in a section view (shafts, screws, pins...). */
   uncutComponents?: string[];
+  /** Assembly views: named exploded view shown (`AssemblyDocument.explodedViews`, all steps played). */
+  explodedView?: string;
   /**
    * Section view: plane perpendicular to the viewing direction, at `depth` mm; label (A, B...).
    * Offset section (stepped cutting line, ISO 128-44): `steps` change the depth of the plane from the coordinate `at`
@@ -61,6 +65,15 @@ export interface DrawingView {
   alignedTo?: string;
   /** Unfolded view (sheet metal): flat pattern of the part. */
   flat?: boolean;
+  /**
+   * Broken view (ISO 128-30): bands of the projection removed (model coordinates of the view), the remaining parts
+   * brought together; dimensions across a break keep their true value.
+   */
+  breaks?: ViewBreak[];
+  /** Break lines: ruled line with a zigzag (default) or freehand curve. */
+  breakStyle?: "zigzag" | "curve";
+  /** Broken-out sections: inside a closed contour, the material in front of a plane is removed, the cut hatched. */
+  brokenOut?: BrokenOutSection[];
   kind: ViewKind;
   /** Center of the view on the sheet (mm, origin at bottom left). */
   x: number;
@@ -69,6 +82,23 @@ export interface DrawingView {
   scale: number;
   hiddenLines: boolean;
   label?: string;
+}
+
+/** Band removed from a broken view: from `from` to `to` along x (vertical break lines) or y (horizontal ones). */
+export interface ViewBreak {
+  axis: "x" | "y";
+  from: number;
+  to: number;
+}
+
+/**
+ * Broken-out section (local section, ISO 128-50): closed contour of the view (model coordinates, smoothed as a freehand
+ * line), cutting plane at `depth` mm along the viewing direction (same measure as a section view).
+ */
+export interface BrokenOutSection {
+  id: string;
+  pts: [number, number][];
+  depth: number;
 }
 
 /** Bounding box of a projection [xmin, ymin, xmax, ymax]. */
@@ -170,6 +200,8 @@ export interface DimensionTolerance {
 
 export interface DrawingNote {
   id: string;
+  /** Sheet (DrawingPage.id); absent: the first sheet. */
+  page?: string;
   x: number;
   y: number;
   text: string;
@@ -366,6 +398,8 @@ interface AnnotationBase {
   id: string;
   /** Attached view: `anchor` is then in the model coordinates of the view; otherwise in sheet mm. */
   view?: string;
+  /** Sheet when not attached to a view (DrawingPage.id); absent: the first sheet. */
+  page?: string;
   anchor: [number, number];
   /** Position of the text / symbol (sheet mm). */
   x: number;
@@ -402,7 +436,7 @@ export type AnnotationKind = DrawingAnnotation["kind"];
 export type EntityStyle = "visible" | "thin" | "axis" | "hidden";
 
 /** Free drawing: sheet coordinates (mm), or model coordinates if attached to a view. */
-export type DrawingEntity = { id: string; view?: string; style: EntityStyle } & (
+export type DrawingEntity = { id: string; view?: string; /** Sheet when not attached to a view; absent: the first. */ page?: string; style: EntityStyle } & (
   | { kind: "line"; pts: [number, number][] }
   | { kind: "polyline"; pts: [number, number][]; closed?: boolean }
   | { kind: "rect"; pts: [number, number][] }
@@ -413,6 +447,8 @@ export type DrawingEntity = { id: string; view?: string; style: EntityStyle } & 
 
 export interface DrawingTable {
   id: string;
+  /** Sheet (DrawingPage.id); absent: the first sheet. */
+  page?: string;
   /** Top left corner (sheet mm). */
   x: number;
   y: number;
@@ -425,7 +461,16 @@ export interface DrawingTable {
 export type BomColumn = "item" | "reference" | "designation" | "material" | "quantity" | "mass";
 
 export interface DrawingBom {
+  /** Identifier of an additional table (`DrawingDocument.boms`). */
+  id?: string;
   assemblyId: string;
+  /**
+   * Lines listed: the whole document, or only the parts of its sheet (shown in its views or ballooned there); item
+   * numbers are those of the document in both cases. Default: document for `bom`, sheet for the tables of `boms`.
+   */
+  scope?: "document" | "sheet";
+  /** Sheet (DrawingPage.id); absent: the first sheet. */
+  page?: string;
   /** Bottom right corner (sheet mm); by default above the title block. */
   x?: number;
   y?: number;
@@ -451,10 +496,31 @@ export interface DrawingDocument {
   sketch?: DrawingEntity[];
   tables?: DrawingTable[];
   bom?: DrawingBom;
+  /** Additional bills of materials (one per sheet, typically), numbered like the main one. */
+  boms?: DrawingBom[];
   /** General ISO 13715 edge condition note (near the title block). */
   edgeDefault?: EdgeSpec;
   properties?: DocumentProperties;
+  /** Sheets of the drawing, in order; absent or a single one: one sheet. Same format and title block on each. */
+  pages?: DrawingPage[];
 }
+
+/** Sheet of a drawing with several sheets. */
+export interface DrawingPage {
+  id: string;
+  /** Name shown on its tab (default "Sheet n"). */
+  name?: string;
+}
+
+/** Index of the sheet of an element: its own `page`, else that of its view, else the first sheet (0). */
+export function pageIndex(d: Pick<DrawingDocument, "pages" | "views">, el: { page?: string; view?: string }): number {
+  const id = el.page ?? (el.view ? d.views.find((v) => v.id === el.view)?.page : undefined);
+  if (!id || !d.pages?.length) return 0;
+  return Math.max(0, d.pages.findIndex((p) => p.id === id));
+}
+
+/** Number of sheets of a drawing. */
+export const pageCount = (d: Pick<DrawingDocument, "pages">): number => Math.max(1, d.pages?.length ?? 0);
 
 /** ISO holes (mm): tap drill, clearance hole (ISO 273), counterbore ISO 4762, countersink ISO 10642 (90°). */
 export const ISO_HOLES: Record<string, { tap: number; clear: number; cbD: number; cbH: number; cskD: number }> = {
@@ -537,6 +603,43 @@ export function holeThread(params: Record<string, string | undefined>, num: (key
   return t ? { name, ...t } : null;
 }
 
+/** Coarse pitch of the ISO metric sizes (ISO 261). */
+const COARSE_PITCH: Record<string, number> = { M3: 0.5, M4: 0.7, M5: 0.8, M6: 1, M8: 1.25, M10: 1.5, M12: 1.75, M16: 2, M20: 2.5, M24: 3 };
+/** Threads per inch of the pipe threads G and Rc (ISO 228-1, ISO 7-1), by size. */
+const PIPE_TPI: Record<string, number> = { "1/8": 28, "1/4": 19, "3/8": 19, "1/2": 14, "3/4": 14, "1": 11, "1 1/4": 11, "1 1/2": 11, "2": 11 };
+
+/**
+ * Pitch (mm) of a thread of the tables: ISO 261 coarse pitch, the "×P" of a fine metric size, the threads per inch of
+ * the pipe and unified threads ("1/4-20 UNC": 20 TPI). Null for an unknown designation.
+ */
+export function threadPitch(std: Exclude<ThreadStandard, "custom">, name: string): number | null {
+  if (std === "M") return COARSE_PITCH[name] ?? null;
+  if (std === "MF") {
+    const p = Number(name.split("×")[1]);
+    return p > 0 ? p : null;
+  }
+  if (std === "G" || std === "Rc") {
+    const tpi = PIPE_TPI[name.slice(std.length)];
+    return tpi ? Math.round((25.4 / tpi) * 10000) / 10000 : null;
+  }
+  // UNC, UNF, NPT: "<size>-<TPI> …".
+  const tpi = Number(/-(\d+(?:\.\d+)?)\s/.exec(name)?.[1]);
+  return tpi > 0 ? Math.round((25.4 / tpi) * 10000) / 10000 : null;
+}
+
+/**
+ * Thread of a "thread" feature (or of a tapped hole): designation, major diameter, tap drill and pitch (mm), from the
+ * same parameters as `holeThread`. Null for an unknown size or a taper thread (Rc, NPT: not modeled).
+ */
+export function threadSpec(params: Record<string, string | undefined>, num: (key: string) => number): { name: string; major: number; tap: number; pitch: number } | null {
+  const std = (params.thread ?? "M") as ThreadStandard;
+  if (std === "Rc" || std === "NPT") return null;
+  const t = holeThread(params, num);
+  if (!t) return null;
+  const pitch = std === "custom" ? num("threadPitch") : threadPitch(std, t.name);
+  return pitch && pitch > 0 ? { ...t, pitch } : null;
+}
+
 export function createDrawingDocument(name: string): DrawingDocument {
   return {
     format: "cad.drawing",
@@ -561,7 +664,15 @@ export function sheetDimensions(d: Pick<DrawingDocument, "sheet">): [number, num
 export const STANDARD_SCALES = [10, 5, 2, 1, 1 / 2, 1 / 5, 1 / 10, 1 / 20, 1 / 50, 1 / 100];
 
 export function scaleLabel(s: number): string {
-  return s >= 1 ? `${Math.round(s)}:1` : `1:${Math.round(1 / s)}`;
+  if (!(s > 0)) return "1:1";
+  // Exact ratio with small terms (1.5 → 3:2, 0.4 → 2:5); otherwise rounded to 2 decimals (never 1.5 shown as 2:1).
+  const big = s >= 1 ? s : 1 / s;
+  for (let q = 1; q <= 20; q++) {
+    const p = big * q;
+    if (Math.abs(p - Math.round(p)) < 1e-6 * p) return s >= 1 ? `${Math.round(p)}:${q}` : `${q}:${Math.round(p)}`;
+  }
+  const r = String(Math.round(big * 100) / 100);
+  return s >= 1 ? `${r}:1` : `1:${r}`;
 }
 
 /** Projection of a view computed by the kernel. */

@@ -87,5 +87,9 @@
  "mot.noEncoder": "Questo browser non sa codificare video (WebCodecs non disponibile).",
  "mot.webmFallback": "H.264 non disponibile: il video verrà salvato in WebM.",
  "mot.videoCancelled": "Esportazione video annullata.",
- "mot.videoSaved": "Video salvato."
+ "mot.videoSaved": "Video salvato.",
+ "mot.g.explode": "Esploso",
+ "mot.explodeView": "Vista esplosa",
+ "mot.explodePlay": "Riproduci l'esploso",
+ "mot.explodeAssemble": "Rimonta"
 }

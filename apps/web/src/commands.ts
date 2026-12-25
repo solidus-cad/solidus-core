@@ -23,11 +23,13 @@ import { lastConversion, openLastConversion } from "./components/ConversionDialo
 import { openRecentDialog } from "./docfiles/RecentDialog.tsx";
 import { showHome } from "./home/home.ts";
 import { docFs } from "./docfiles/fs.ts";
-import { openAssemblyExport } from "./components/ExportAssemblyDialog.tsx";
+import { openAssemblyExport, openPartExport } from "./components/ExportAssemblyDialog.tsx";
 import { openBatchExport } from "./components/BatchExportDialog.tsx";
+import { openPublishModel } from "./components/PublishModelDialog.tsx";
 import { openCheckpointCreate, openCheckpointList } from "./components/CheckpointDialog.tsx";
 import * as wsp from "./workspace.ts";
 import { toggleSection } from "./section.ts";
+import { importDxfCommand } from "./sketch/dxfImport.ts";
 import { installKeymapDispatcher } from "./keymap/dispatcher.ts";
 import { registerActions, unregisterActions, type Scope, type ShortcutAction } from "./keymap/registry.ts";
 import { benchRegistry } from "./plugins/benches.ts";
@@ -44,6 +46,8 @@ import { openAppearance } from "./components/AppearanceDialog.tsx";
 import { theme, toggleTheme } from "./theme.ts";
 import { toggleLengthUnit } from "./units.ts";
 import { fluidMotion, toggleFluidMotion } from "./fluid.ts";
+import { lightweightOpen, setLightweightOpen } from "./assembly/lightState.ts";
+import { openWithOptions } from "./docfiles/OpenOptionsDialog.tsx";
 import { initGesturesPersistence } from "./gestures/gestures.ts";
 import "./keymap/common.ts";
 import { openBugReport } from "./bugreport/BugReportDialog.tsx";
@@ -87,7 +91,9 @@ const modes: DisplayMode[] = ["shaded", "shadedEdges", "wireframe", "hiddenLines
 
 /** Active assembly: choice of exported parts (dialog); otherwise export of the active part. */
 const exportEnabled = () => wsp.activeKind() === "assembly" || (wsp.activeKind() === "part" && !!state.mass);
-const exportCommand = (format: FileExportFormat) => (wsp.activeKind() === "assembly" ? openAssemblyExport(format) : void exportAs(format));
+/** Assembly: which parts. Part with 3D dimensions, in STEP: whether to write them (AP242 PMI). */
+const exportCommand = (format: FileExportFormat) =>
+  wsp.activeKind() === "assembly" ? openAssemblyExport(format) : format === "step" && state.doc.pmi?.length ? openPartExport(format) : void exportAs(format);
 
 /** Angle of one arrow-key press (view rotation), radians. */
 const KEY_STEP = Math.PI / 12;
@@ -97,9 +103,11 @@ const builtin: AppCommand[] = [
   { id: "file.new", label: fixed("cmd.new"), run: newDocument },
   { id: "file.open", label: fixed("cmd.open"), run: openDocument },
   { id: "file.openRecent", label: fixed("file.openRecent"), run: openRecentDialog },
+  { id: "file.openOptions", label: fixed("open.options"), run: () => void openWithOptions() },
   { id: "file.save", label: fixed("cmd.save"), run: () => void saveActive() },
   { id: "file.saveAs", label: fixed("cmd.saveAs"), run: () => void saveActiveAs() },
   { id: "file.import", label: fixed("cmd.import"), run: importDocument },
+  { id: "file.importDxf", label: fixed("dxf.importMenu"), enabled: () => wsp.activeKind() === "part", run: importDxfCommand },
   // Desktop: details of the last conversion by cadmpeg (command, exit code, output, report, assembly components).
   { id: "file.lastConversion", label: fixed("conv.menu"), enabled: () => !!lastConversion(), run: openLastConversion },
   // Web: project folder where parts, assemblies and drawings live (the desktop app uses real paths).
@@ -121,6 +129,7 @@ const builtin: AppCommand[] = [
   { id: "file.exportFreecad", label: fixed("cmd.exportFreecad"), menuLabel: () => "FreeCAD (.FCStd)", enabled: exportEnabled, run: () => exportCommand("fcstd") },
   { id: "file.exportSolidcraft", label: fixed("cmd.exportSolidcraft"), menuLabel: () => "SolidCraft (.sc)", enabled: exportEnabled, run: () => exportCommand("sc") },
   { id: "file.exportBatch", label: fixed("cmd.exportBatch"), enabled: exportEnabled, run: () => openBatchExport(wsp.ws.activeId) },
+  { id: "file.publish", label: fixed("cmd.publishModel"), enabled: () => wsp.activeKind() === "assembly" || wsp.activeKind() === "part", run: openPublishModel },
   { id: "file.pack", label: fixed("cmd.pack"), enabled: () => wsp.activeKind() === "assembly" || wsp.activeKind() === "drawing", run: () => void packActive() },
   { id: "edit.undo", label: fixed("cmd.undo"), enabled: () => state.canUndo || !!state.editing, run: undo },
   { id: "edit.redo", label: fixed("cmd.redo"), enabled: () => state.canRedo, run: redo },
@@ -142,6 +151,7 @@ const builtin: AppCommand[] = [
   { id: "settings.theme", label: () => t(theme() === "dark" ? "theme.toLight" : "theme.toDark"), run: toggleTheme },
   { id: "settings.units", label: fixed("units.cmd"), run: toggleLengthUnit },
   { id: "settings.fluidMotion", label: () => t(fluidMotion() ? "fluid.disable" : "fluid.enable"), run: toggleFluidMotion },
+  { id: "settings.lightweight", label: () => t(lightweightOpen() ? "light.disable" : "light.enable"), run: () => setLightweightOpen(!lightweightOpen()) },
   { id: "settings.shortcuts", label: fixed("cmd.shortcutsSettings"), run: () => openShortcutsDialog() },
   { id: "settings.user", label: fixed("cmd.userSettings"), run: () => openUserSettings() },
   { id: "settings.gestures", label: fixed("cmd.gesturesSettings"), run: () => openGesturesDialog() },
@@ -187,10 +197,10 @@ export function runCommand(id: string): void {
 export type MenuEntry = string | { label: TKey; items: string[] };
 
 export const menus: { label: TKey; items: MenuEntry[] }[] = [
-  { label: "menu.file", items: ["file.home", "-", "file.newPart", "file.newAssembly", "file.open", "file.openRecent", "file.save", "file.saveAs", "-", ...(docFs.kind === "desktop" ? [] : ["file.projectFolder"]), "file.import", ...(isDesktop ? ["file.lastConversion"] : []), "-", "file.checkpoint", "file.versions", "-", { label: "cmd.exportMenu", items: ["file.exportStep", "file.exportIges", "file.exportStl", "file.exportObj", "file.export3mf", "-", "file.exportFreecad", "file.exportSolidcraft", "file.exportRhino", "file.exportUsd", "-", "file.exportBatch"] }, "file.pack"] },
+  { label: "menu.file", items: ["file.home", "-", "file.newPart", "file.newAssembly", "file.open", "file.openRecent", "file.openOptions", "file.save", "file.saveAs", "-", ...(docFs.kind === "desktop" ? [] : ["file.projectFolder"]), "file.import", "file.importDxf", ...(isDesktop ? ["file.lastConversion"] : []), "-", "file.checkpoint", "file.versions", "-", { label: "cmd.exportMenu", items: ["file.exportStep", "file.exportIges", "file.exportStl", "file.exportObj", "file.export3mf", "-", "file.exportFreecad", "file.exportSolidcraft", "file.exportRhino", "file.exportUsd", "-", "file.exportBatch"] }, "file.pack", "file.publish"] },
   { label: "menu.edit", items: ["edit.undo", "edit.redo"] },
   { label: "menu.view", items: ["view.fit", "-", ...views.map((v) => `view.${v}`), "-", ...modes.map((m) => `mode.${m}`), "-", "view.section", "view.grid", "view.realistic", "-", "view.newWindow"] },
-  { label: "menu.settings", items: ["settings.user", "settings.shortcuts", "settings.gestures", "-", "settings.appearance", "settings.fluidMotion"] },
+  { label: "menu.settings", items: ["settings.user", "settings.shortcuts", "settings.gestures", "-", "settings.appearance", "settings.fluidMotion", "settings.lightweight"] },
   { label: "menu.help", items: ["help.tour", "-", "help.bugReport", "help.about"] },
 ];
 
@@ -236,6 +246,8 @@ const scopeOf = (id: string): Scope =>
  * E extrude / H hole (Fusion, Onshape), Shift+F fillet / Shift+C chamfer (Onshape), F = zoom to fit.
  */
 const CAD_DEFAULTS: Record<string, string[]> = {
+  // New document: the Home tab (new part, assembly, drawing, recent files…).
+  "file.home": ["Ctrl+N"],
   "file.open": ["Ctrl+O"],
   "file.save": ["Ctrl+S"],
   "file.saveAs": ["Ctrl+Shift+S"],
@@ -279,7 +291,7 @@ const shortcutOf = (c: AppCommand): ShortcutAction => ({
   defaults: CAD_DEFAULTS[c.id] ?? [],
   run: c.run,
   enabled: c.enabled,
-  allowInInput: c.id === "file.open" || c.id === "file.save" || undefined,
+  allowInInput: c.id === "file.open" || c.id === "file.save" || c.id === "file.home" || undefined,
 });
 
 commandRegistry.subscribe((added, removed) => {

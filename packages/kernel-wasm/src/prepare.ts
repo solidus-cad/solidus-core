@@ -3,8 +3,10 @@ import {
   effectiveParameters,
   evalDatum,
   evaluate,
+  evaluateTable,
   frameStepsOf,
   holeThread,
+  threadSpec,
   ISO_HOLES,
   layoutFrame,
   namedPlaneFrame,
@@ -104,7 +106,7 @@ export interface PreparedFeature {
   refs?: GeomRef[];
   /** Computed data for the constructor (`FeatureInput::prepared`). */
   prepared?: Prepared;
-  /** Imported file (importStep). */
+  /** Imported file (importStep) or mesh (importMesh). */
   imported?: ImportedBody;
   /** Deferred preparation: completed by the client at construction time (`edges`: projected edges to resolve). */
   /**
@@ -128,7 +130,9 @@ export type Prepared =
   | { error: string }
   | { members: MemberLayout[] } // welded frame
   | { plugin: string; recipe?: GeometryRecipe; error?: string } // plugin feature
-  | { curves3d: SpaceCurves }; // 3D sketch: wires of its chains (core/part/sketch.cpp)
+  | { curves3d: SpaceCurves } // 3D sketch: wires of its chains (core/part/sketch.cpp)
+  | { tables: Record<string, number[][]> } // table parameters (variable fillet radii, positions of a table pattern)
+  | { major: number; pitch: number }; // thread: major diameter and pitch (core/part/thread.cpp)
 
 /** Thin extrusion: thickened outline of each open chain (key = smallest curve id of the chain). */
 export type PreparedThin = { outlines: { key: string; prims: ThinPrim[] }[] } | { error: string };
@@ -142,6 +146,8 @@ export interface PreparedDocument {
   meshBefore?: string;
   /** Bodies as they are before this feature (RecomputeOptions.bodiesBefore). */
   bodiesBefore?: string;
+  /** Lower bound of the display mesh deflection (RecomputeOptions.minDeflection). */
+  minDeflection?: number;
   features: PreparedFeature[];
 }
 
@@ -608,6 +614,7 @@ function prepareFrame(doc: PartDocument, f: Feature, scope: Scope): { prepared?:
 export interface PrepareOptions {
   meshBefore?: string;
   bodiesBefore?: string;
+  minDeflection?: number;
 }
 
 /** Prepares the document: only the active features are evaluated; the others are passed suspended. */
@@ -717,6 +724,23 @@ export function prepareDocument(doc: PartDocument, sketches: SketchPreparer, opt
         if (iso) out.prepared = { iso };
         break;
       }
+      case "thread": {
+        // Thread feature: major diameter and pitch of the chosen standard and size (core/part/thread.cpp).
+        const th = threadSpec(f.params, (k) => values[k] ?? Number.NaN);
+        if (th) out.prepared = { major: th.major, pitch: th.pitch };
+        else out.error = "Filetage inconnu ou invalide";
+        break;
+      }
+      case "tablePattern":
+      case "fillet": {
+        // Table parameters: cells evaluated here, read by the kernel as numbers (core/part/dressup.cpp, pattern.cpp).
+        const key = f.type === "fillet" ? "points" : "positions";
+        if (f.type === "fillet" && f.params.mode !== "variable") break;
+        const t = evaluateTable(f.params[key], (e) => evaluate(e, scope));
+        if (t.error) out.error = t.error;
+        else out.prepared = { tables: { [key]: t.rows } };
+        break;
+      }
       case "slot": {
         const iso = f.params.widthMode === "clearance" ? ISO_HOLES[f.params.size ?? ""] : undefined;
         if (iso) out.prepared = { iso };
@@ -735,6 +759,7 @@ export function prepareDocument(doc: PartDocument, sketches: SketchPreparer, opt
       }
       case "mirror":
       case "splitBody":
+      case "meshPlaneCut":
       case "trimSurface":
       case "draft": {
         // Invalid offset: the kernel reports the error of the expression (ctx.num("offset")).
@@ -754,6 +779,7 @@ export function prepareDocument(doc: PartDocument, sketches: SketchPreparer, opt
         if (f.sketch3d) out.prepared = { curves3d: sketch3DCurves(f.sketch3d, scope) };
         break;
       case "importStep":
+      case "importMesh":
         if (f.imported) out.imported = f.imported;
         break;
     }
@@ -764,5 +790,6 @@ export function prepareDocument(doc: PartDocument, sketches: SketchPreparer, opt
   const input: PreparedDocument = { docId: doc.id ?? "", scope: scopeEntries, rollback: doc.rollback, features };
   if (opts.meshBefore) input.meshBefore = opts.meshBefore;
   if (opts.bodiesBefore) input.bodiesBefore = opts.bodiesBefore;
+  if (opts.minDeflection && opts.minDeflection > 0) input.minDeflection = opts.minDeflection;
   return { input, deferred, sketches: infos, parameterErrors: Object.fromEntries(errors) };
 }

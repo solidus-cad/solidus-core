@@ -44,6 +44,11 @@ export const MACHINING_MATERIALS: MachiningMaterial[] = [
   { id: "ti6al4v", name: "Titane Ti-6Al-4V", group: "S", density: 4.43, hardness: 330, kc11: 1450, mc: 0.23 },
   { id: "pom", name: "POM", group: "O", density: 1.41, kc11: 200, mc: 0.2 },
   { id: "pa6", name: "PA6", group: "O", density: 1.14, kc11: 220, mc: 0.2 },
+  // Wood and wood panels (group O, router work): kc1.1 across the grain, typical values.
+  { id: "softwood", name: "Bois résineux (pin, sapin)", group: "O", density: 0.5, kc11: 35, mc: 0.3 },
+  { id: "hardwood", name: "Bois dur (chêne, hêtre)", group: "O", density: 0.72, kc11: 60, mc: 0.3 },
+  { id: "plywood", name: "Contreplaqué (bouleau)", group: "O", density: 0.68, kc11: 50, mc: 0.3 },
+  { id: "mdf", name: "MDF", group: "O", density: 0.75, kc11: 45, mc: 0.3 },
 ];
 
 // --- Stock ----------------------------------------------------------------------------------
@@ -174,6 +179,12 @@ export interface TurningInsert {
   edge: number;
   /** Blade width (grooving, parting). */
   width?: number;
+  /**
+   * Clearance angle under the cutting edge as mounted, in degrees: the insert's own clearance plus the tilt of the
+   * holder (6° for a negative N insert in a −6° holder). Absent: from the ISO designation of the name or reference
+   * (second letter), otherwise 6°.
+   */
+  clearance?: number;
 }
 
 /**
@@ -241,6 +252,23 @@ export interface Tool {
   /** Manufacturer and commercial reference. */
   vendor?: string;
   reference?: string;
+  /** Tool life entered by the user (optional; absent = no tracking). See `ToolLife`. */
+  life?: ToolLife;
+}
+
+/**
+ * Tool life entered by the user, counted as raw cutting time: sum of the feed moves of the toolpaths, rapids
+ * excluded, with no weighting by cutting speed, feed or material and no wear model. When a tool has reached
+ * `limit` before an operation, that operation (and the following ones) is given to `sibling`, designated by the
+ * user; the switch only happens between two operations, never inside a toolpath.
+ */
+export interface ToolLife {
+  /** Life of a cutting edge (s of cutting time). */
+  limit: number;
+  /** Warning threshold, fraction of `limit` (0..1, default 0.8). */
+  warnAt?: number;
+  /** Sibling tool (`Tool.id` in the same program or library) that takes over once `limit` is reached. */
+  sibling?: string;
 }
 
 /** Tool library (.vtools): catalog shared between programs. */
@@ -282,6 +310,15 @@ export interface MachineAxis {
   /** Rapid feed (mm/min or °/min) and acceleration (mm/s² or °/s²), for time estimation. */
   rapid: number;
   accel?: number;
+  /**
+   * Mass moved by the axis (kg), its own components and the axes it carries; absent: computed from the parts of the
+   * machine (volume × density). For the forces of the axes (CAM).
+   */
+  mass?: number;
+  /** Rotary: inertia of what the axis turns, about its line (kg·m²); absent: computed. For the torques (CAM). */
+  inertia?: number;
+  /** Largest force (N, linear) or torque (N·m, rotary) the axis may deliver: beyond, the CAM warns. */
+  maxForce?: number;
 }
 
 /** Frame attached to an occurrence: matrix in the local coordinate system of the occurrence. */
@@ -319,8 +356,24 @@ export interface MachineDefinition {
   magazine: ToolMagazine;
   /** Default post-processor (plugin identifier) and its options. */
   post: { id: string; options?: Record<string, string> };
+  /**
+   * Default send destination of the desktop app (identifier of a DNC destination of `dnc.json`, local to the computer):
+   * preselected by the send dialog when it exists there. Not published to the catalog.
+   */
+  dncDestination?: string;
   /** Lathe: main spindle (turning). `spindle` is then the live tool spindle and the tool reference point. */
   mainSpindle?: { maxRpm: number; power?: number };
+  /**
+   * Lathe: sub-spindle (counter-spindle) facing the main spindle. `axis` = name of the linear axis carrying it
+   * (e.g. "W" or "B", along Z); `rotaryAxis` = its C2 axis when indexable; `component` = occurrence of its chuck.
+   */
+  subSpindle?: { maxRpm: number; power?: number; axis: string; rotaryAxis?: string; component?: string };
+  /**
+   * Lathe: tailstock (tail center). `axis` = name of the linear axis carrying it along Z (quill or body); `component` =
+   * occurrence of its center (the tip, for collisions). A machine with a sub-spindle may also have one: a phase
+   * on the sub-spindle side (`LatheSetup.spindle: "sub"`) refuses a tailstock.
+   */
+  tailstock?: { axis: string; component?: string };
 }
 
 // --- Fixturing ------------------------------------------------------------------------------
@@ -402,6 +455,48 @@ export interface Operation {
   finish?: PassCutting;
   /** Faces, edges or contours selected on the part. */
   refs?: GeomRef[];
+  /** 2D milling operation wrapped on a cylinder (4th axis): the 2D path is computed in the developed plane, then wrapped. */
+  wrap?: OperationWrap;
+  /** Lathe transfer (main spindle to sub-spindle): entered parameters, no machine path of the tool (type "transfer"). */
+  transfer?: TransferParams;
+}
+
+/**
+ * Entered parameters of a transfer of the part from the main spindle to the sub-spindle. Nothing is deduced from the
+ * model: the grip position, the approach and the synchronisation are given by the user.
+ */
+export interface TransferParams {
+  /** Grip position on the part, turning frame of the setup (mm). */
+  gripZ: number;
+  /** Approach position of the sub-spindle face, turning frame, before the grip (mm, farther from the part than `gripZ`). */
+  approachZ: number;
+  /** Approach feed of the sub-spindle (mm/min). */
+  approachFeed: number;
+  /** Spindles synchronised during the transfer. */
+  syncSpindles: boolean;
+  /** Synchronisation speed (rpm), when `syncSpindles`. */
+  syncRpm?: number;
+  /** Dwell after the sub-spindle chuck closes (s). */
+  clampDwell: number;
+  /** Parting-off operation of the same setup (type turnPart), done after the grip. */
+  partOff?: { opId: string };
+}
+
+/**
+ * Wrapping of a 2D operation on a cylinder of the part frame. The 2D path is computed in the developed plane
+ * (x = along the axis, y = arc length on the reference cylinder, z = depth, 0 on the cylinder, < 0 toward the axis).
+ */
+export interface OperationWrap {
+  /** Cylinder axis in the part frame. */
+  axis: "x" | "z";
+  /** Reference diameter of the developed plane (mm, > 0). */
+  diameter: number;
+  /** Point on the axis (default [0, 0, 0]). */
+  origin?: [number, number, number];
+  /** Angle (degrees) of the developed line y = 0 (default 0). */
+  angle0Deg?: number;
+  /** Sense of the angle with y (default 1). */
+  direction?: 1 | -1;
 }
 
 /** Setup: one part clamping, a work coordinate system, an ordered list of operations. */
@@ -443,6 +538,13 @@ export interface LatheSetup {
   grip: number;
   /** Outer diameter of the jaws (tool collision). */
   jawDiameter: number;
+  /** Spindle holding the part during this setup (default main). */
+  spindle?: "main" | "sub";
+  /**
+   * Tail center supporting the part during this phase (main spindle only): `z` = bearing position of the tip in the
+   * turning frame (entered), `retractZ` = position of the tip when retracted (default: the travel limit of the axis).
+   */
+  tailstock?: { z: number; retractZ?: number };
 }
 
 export interface CamDocument {
@@ -461,6 +563,11 @@ export interface CamDocument {
   setups: Setup[];
   /** Override of the machine post-processor options. */
   post?: { id?: string; options?: Record<string, string> };
+  /**
+   * Cutting time already consumed by each tool edge (s, by `Tool.id`), entered or kept by the user; absent = 0.
+   * Used with `Tool.life` only.
+   */
+  toolUsage?: Record<string, number>;
 }
 
 // --- CAM kernel results ---------------------------------------------------------------------
@@ -473,6 +580,29 @@ export const MOVE_LEAD = 3;
 /** Arc (helical if z changes) to the point, center in (i, j); `flags` & MOVE_CW = clockwise. */
 export const MOVE_ARC = 4;
 export const MOVE_CW = 0x100;
+/** Programmed move (`ToolpathCompensation.programmed`) that activates the radius compensation (G41/G42). */
+export const MOVE_COMP_ON = 0x200;
+/** Programmed move that cancels the radius compensation (G40). */
+export const MOVE_COMP_OFF = 0x400;
+
+/**
+ * Cutter radius compensation by the control (G41/G42) of a pass. `Toolpath.moves` stays the tool centre path
+ * (simulated, timed); `programmed` is what the post writes: same layout and same number of points as `moves`,
+ * point n being the programmed end of move n. Outside the compensated spans it equals `moves`. A compensated
+ * span starts with a linear move flagged `MOVE_COMP_ON` (length >= tool radius) and ends with a linear move
+ * flagged `MOVE_COMP_OFF`. Inside a span, a programmed move of zero length (round corner inserted by the
+ * control around a convex vertex) is skipped by the post.
+ *  - mode "control": `programmed` is the finished contour, the D register holds the tool radius;
+ *  - mode "wear": `programmed` is the tool centre path (equal to `moves`), D holds the wear only.
+ */
+export interface ToolpathCompensation {
+  /** Tool left (G41) or right (G42) of the programmed path, in the feed direction. */
+  side: "left" | "right";
+  mode: "control" | "wear";
+  /** Offset between `programmed` and `moves` on the contour (mm): the tool radius ("control"), 0 ("wear"). */
+  radius: number;
+  programmed: Float32Array;
+}
 
 /**
  * Toolpath of an operation, as CL data (driven point = tool tip, setup work coordinate system).
@@ -498,6 +628,8 @@ export interface Toolpath {
   cycle?: DrillCycle;
   /** Turning: moves in the (x radius, z) plane of the turning frame, y = 0. */
   turning?: TurningPass;
+  /** Radius compensation by the control (2D contour finishing): see `ToolpathCompensation`. */
+  compensation?: ToolpathCompensation;
 }
 
 /** Conditions of a turning pass, for the post-processor (constant surface speed, feed per revolution). */

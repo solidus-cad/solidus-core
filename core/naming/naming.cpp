@@ -119,6 +119,13 @@ static std::vector<std::string> namesByAdjacentFaces(const TopoNames& names, con
         faces.push_back(n ? *n : "?");
       }
     }
+    // Edge outside any face (mesh bodies: sharp and boundary edges drawn as polygons): its explicit name, if any.
+    if (type == TopAbs_EDGE && (!adj || adj->IsEmpty()) && explicitName)
+      if (const std::string* n = explicitName(map(i))) {
+        out.push_back(*n);
+        keys.push_back(boxKey(map(i)));  // no curve: edgeKey cannot evaluate it
+        continue;
+      }
     // Free edge: a single face, and not a seam (a cylinder seam also touches a single face).
     if (type == TopAbs_EDGE && adj && adj->Extent() == 1 && !BRep_Tool::IsClosed(TopoDS::Edge(map(i)), TopoDS::Face(adj->First()))) {
       if (const std::string* n = explicitName ? explicitName(map(i)) : nullptr) {

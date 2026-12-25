@@ -4,7 +4,7 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree, type MeshBVH } from "three-mesh-bvh";
 import type { DatumRef, DatumRole, Finish, GeomRef, MateRefKind, MeshPayload, PlaneFrame } from "@solidus-cad/sdk";
 import { pickDatumRef } from "./datum-pick.ts";
-import { acceptsRef, cylinderOfFace, edgeRef, faceOfTriangle, faceRef, matchRef, pickEdge, planarFace, vertexRef, type RefFilter } from "./refpick.ts";
+import { acceptsRef, cylinderOfFace, edgeRef, faceBodyKind, faceOfTriangle, faceRef, matchRef, meshRegionPlane, pickEdge, planarFace, vertexRef, type RefFilter } from "./refpick.ts";
 import { disposePaint, paintMesh, tintBackFaces } from "./paint.ts";
 import { createFinishMaterial, disposeFinishTextures } from "./finish.ts";
 import { freeEdgeLines } from "./bodies.ts";
@@ -108,6 +108,8 @@ const PMI_COLOR = 0x1c4f9c;
 const PMI_LOST_COLOR = 0xe8590c;
 /** Trail lines of the exploded view: neutral, readable on the light and the dark background. */
 const TRAIL_COLOR = 0x7d8796;
+/** Cosmetic threads: thin helix drawn on the threaded faces. */
+const THREAD_COLOR = 0x5b6573;
 const SNAP_COLOR = 0x2f9e5b;
 
 /** Pixel ratio of still frames (limited to 2). */
@@ -162,6 +164,8 @@ export class Viewer {
   private mode: DisplayMode = "shadedEdges";
   private hovered: number | null = null;
   private selected: number[] = [];
+  /** Triangle under the last selection click (-1: none): plane of a mesh face (planeOfFace). */
+  private clickedTriangle = -1;
   private needsRender = true;
   /** Video capture in progress: zoom factor (video height / view height) and pixel density to restore. */
   private capture: { scale: number; ratio: number } | null = null;
@@ -172,6 +176,8 @@ export class Viewer {
    * full quality again 200 ms after the last move.
    */
   private fluidMotion = true;
+  /** Levels of detail of heavy assemblies (on by default, assembly-layer.ts `updateLod`). */
+  private levelOfDetail = true;
   private moving = false;
   private movedAt = 0;
   private readonly camLast = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), zoom: 0 };
@@ -246,6 +252,7 @@ export class Viewer {
   private pmiOverlay: THREE.Group | null = null;
   /** Trail lines of the exploded view (assembled position → exploded position of each part). */
   private trailOverlay: THREE.LineSegments | null = null;
+  private threadOverlay: THREE.LineSegments | null = null;
   private readonly dotTextures = new Map<number, THREE.Texture>();
   /** Center of gravity / center of volume (mass measurement). */
   private massMarkers: THREE.Group | null = null;
@@ -1082,6 +1089,31 @@ export class Viewer {
     this.requestRender();
   }
 
+  /**
+   * Cosmetic threads: polylines (helices) drawn on the threaded faces, hidden by the model like its edges; an empty
+   * list removes them.
+   */
+  setThreadMarks(polylines: [number, number, number][][]): void {
+    if (this.threadOverlay) {
+      this.scene.remove(this.threadOverlay);
+      this.threadOverlay.geometry.dispose();
+      (this.threadOverlay.material as THREE.Material).dispose();
+      this.threadOverlay = null;
+    }
+    const segs: number[] = [];
+    for (const pl of polylines) for (let i = 0; i + 1 < pl.length; i++) segs.push(...pl[i]!, ...pl[i + 1]!);
+    if (segs.length) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(segs, 3));
+      const line = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: THREAD_COLOR, transparent: true, opacity: 0.8 }));
+      line.renderOrder = 2;
+      line.raycast = () => {};
+      this.threadOverlay = line;
+      this.scene.add(line);
+    }
+    this.requestRender();
+  }
+
   /** Viewing direction (unit vector from the model towards the camera). */
   viewBack(): [number, number, number] {
     const b = this.cameraAxes().back;
@@ -1103,7 +1135,7 @@ export class Viewer {
   }
 
   /** Cost of the last render and split of the assembly occurrences (instanced or drawn alone). */
-  renderStats(): { calls: number; triangles: number; occurrences: number; parts: number; alone: number; pools: number } {
+  renderStats(): { calls: number; triangles: number; occurrences: number; parts: number; alone: number; pools: number; lod: [number, number, number] } {
     return { ...this.lastRender, ...this.assembly.stats() };
   }
 
@@ -1324,7 +1356,11 @@ export class Viewer {
 
   /** Plane of the selected face (index in the current mesh), or null if it is not planar. */
   planeOfFace(index: number): { p: [number, number, number]; n: [number, number, number] } | null {
-    return this.payload ? planarFace(this.payload, index) : null;
+    if (!this.payload) return null;
+    // Mesh body: a single face of triangles; its plane is that of the flat region under the last click.
+    if (faceBodyKind(this.payload, index) === "mesh")
+      return this.clickedTriangle >= 0 ? meshRegionPlane(this.payload, index, this.clickedTriangle) : null;
+    return planarFace(this.payload, index);
   }
 
   /** Elements to highlight (references of the feature being edited). */
@@ -1354,14 +1390,6 @@ export class Viewer {
   /** Reference of the vertex of the current part mesh at `p` (snapped vertex): named after its faces. */
   vertexRefAt(p: [number, number, number]): GeomRef | null {
     return this.payload ? vertexRef(this.payload, p) : null;
-  }
-
-  /** Face of the current part mesh matching a reference, with its current representative point; null: not found. */
-  matchFace(ref: GeomRef): { index: number; p: [number, number, number] } | null {
-    const m = this.payload;
-    if (!m) return null;
-    const index = matchRef(m, ref, this.refTolerance());
-    return index >= 0 ? { index, p: faceRef(m, index).p } : null;
   }
 
   /**
@@ -1485,6 +1513,14 @@ export class Viewer {
     }
     this.applyMode();
     this.requestRender();
+  }
+
+  /** Face of the current part mesh matching a reference, with its current representative point; null: not found. */
+  matchFace(ref: GeomRef): { index: number; p: [number, number, number] } | null {
+    const m = this.payload;
+    if (!m) return null;
+    const index = matchRef(m, ref, this.refTolerance());
+    return index >= 0 ? { index, p: faceRef(m, index).p } : null;
   }
 
   /** Geometric reference of a face of the current mesh (to find it again after a recompute). */
@@ -1676,6 +1712,15 @@ export class Viewer {
     if (!on && this.moving) this.setMoving(false);
   }
 
+  /**
+   * Levels of detail of heavy assemblies (on by default): the parts small on screen are drawn with a simplified mesh
+   * (lod.ts), when the assembly has more than HEAVY_TRIANGLES triangles at full resolution.
+   */
+  setLevelOfDetail(on: boolean): void {
+    this.levelOfDetail = on;
+    this.needsRender = true;
+  }
+
   /** Heavy scene: assembly whose still frames cost many triangles or draw calls. */
   private heavy(): boolean {
     return this.assembly.active && (this.lastRender.triangles > HEAVY_TRIANGLES || this.lastRender.calls > HEAVY_CALLS);
@@ -1735,7 +1780,10 @@ export class Viewer {
     this.renderer.setScissorTest(false);
     this.renderer.clear();
     this.applyClipping();
+    if (this.assembly.active) this.assembly.updateLod(this.levelOfDetail && this.assembly.fullTriangles > HEAVY_TRIANGLES ? this.camera.zoom : 0);
+    const restore = this.assembly.displayPass(this.mode);
     this.renderer.render(this.scene, this.camera);
+    restore();
     // Cost of a still frame (status bar, heavy scene threshold): not that of the reduced quality.
     if (!this.moving) this.lastRender = { calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles };
     if (withViewCube) this.viewCube.render(this.renderer, this.camera, width, height);
@@ -1819,14 +1867,15 @@ export class Viewer {
         return;
       }
       const sphere = this.assembly.boundingSphere() ?? this.mesh?.geometry.boundingSphere ?? new THREE.Sphere(new THREE.Vector3(), 100);
-      // Hatching pitch: about 1/15 of the scene radius.
-      this.hatchPitch = Math.max(sphere.radius / 15, 0.5);
       const targets: { mesh: THREE.Mesh; color: THREE.Color }[] = [];
       if (this.assembly.active) {
         for (const t of this.assembly.solids()) if (!isExcluded(this.section, t.key)) targets.push(t);
       } else if (this.mesh?.visible) {
         targets.push({ mesh: this.mesh, color: this.bodyMaterial().color });
       }
+      // Hatching pitch: about 1/15 of the radius of the solids actually cut (not of the whole scene: a far away
+      // occurrence would give bands wider than the small parts in the section).
+      this.hatchPitch = Math.max(hatchRadius(targets, lamp ? null : this.clipPlane, sphere.radius) / 15, 0.2);
       this.caps.build(lamp ? this.lampOn : this.clipOn, targets, this.section.cap !== false, !!lamp);
       if (!lamp) this.caps.placePlane(this.clipPlane, sphere.center, Math.max(sphere.radius, 1) * 2.4, this.hatchPitch);
     }
@@ -2326,7 +2375,7 @@ export class Viewer {
     return { index: idx, id: this.payload.faceGroups[idx * 3 + 2]!, point: [hit.point.x, hit.point.y, hit.point.z] };
   }
 
-  private pick(ev: PointerEvent): FacePick | null {
+  private pick(ev: PointerEvent): (FacePick & { triangle: number }) | null {
     if (!this.pickingEnabled || !this.mesh?.visible || !this.payload) return null;
     const rect = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(((ev.clientX - rect.left) / rect.width) * 2 - 1, -((ev.clientY - rect.top) / rect.height) * 2 + 1);
@@ -2335,7 +2384,7 @@ export class Viewer {
     const hit = this.raycaster.intersectObject(this.mesh).find((h) => this.keeps(null, h.point));
     if (hit?.faceIndex == null) return null;
     const idx = this.groupOf(hit.faceIndex * 3);
-    return { index: idx, id: this.payload.faceGroups[idx * 3 + 2]! };
+    return { index: idx, id: this.payload.faceGroups[idx * 3 + 2]!, triangle: hit.faceIndex };
   }
 
   /** Binary search for the face containing the given triangle index. */
@@ -2559,6 +2608,7 @@ export class Viewer {
     }
     if (!this.pickingEnabled) return;
     const face = this.pick(ev);
+    this.clickedTriangle = face?.triangle ?? -1;
     // In-place edit: face of another part (linked sketch plane).
     if (!face && this.ghosts.active) {
       this.raycaster.setFromCamera(this.ndc(ev), this.camera);
@@ -2635,4 +2685,20 @@ function freeRotation(controls: OrbitControls, camera: THREE.Camera): (angle: nu
   c._rotateLeft = (a) => turn(a, "up");
   c._rotateUp = (a) => turn(a, "right");
   return turn;
+}
+
+/** Radius of the box of the solids cut by `plane` (all of them for the lamp, `plane` null); `fallback` if none. */
+function hatchRadius(targets: { mesh: THREE.Mesh }[], plane: THREE.Plane | null, fallback: number): number {
+  const all = new THREE.Box3();
+  const box = new THREE.Box3();
+  for (const t of targets) {
+    t.mesh.updateWorldMatrix(true, false);
+    const g = t.mesh.geometry;
+    if (!g.boundingBox) g.computeBoundingBox();
+    if (!g.boundingBox) continue;
+    box.copy(g.boundingBox).applyMatrix4(t.mesh.matrixWorld);
+    if (box.isEmpty() || (plane && !plane.intersectsBox(box))) continue;
+    all.union(box);
+  }
+  return all.isEmpty() ? fallback : all.getBoundingSphere(new THREE.Sphere()).radius;
 }

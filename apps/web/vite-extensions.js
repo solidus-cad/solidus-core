@@ -14,7 +14,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const ID = "virtual:cad-extensions";
 
 /** Open modules of this repository, part of every build. */
-const BUILTIN = ["../../modules/gears/src/extension.tsx", "../../modules/motion/src/extension.tsx"];
+const BUILTIN = ["../../modules/gears/src/extension.tsx", "../../modules/motion/src/extension.tsx", "../../modules/print3d/src/extension.tsx", "../../modules/bolts/src/extension.tsx", "../../modules/studio/src/extension.tsx"];
 
 /** Names of the open modules (folder of `modules/`). */
 const builtinNames = BUILTIN.map((s) => s.split("/")[3]);

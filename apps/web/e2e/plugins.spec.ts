@@ -36,10 +36,10 @@ test("plugins: development loading, tab, commands, form, removal", async ({ page
   await dialog.getByRole("button", { name: "Fermer" }).click();
 
   // Plugin tab, after the built-in workbenches; its body replaces that of the Part workbench.
-  const tab = page.locator(".ribbon-tabs").getByRole("tab", { name: "Bonjour" });
+  const tab = page.locator(".ribbon").getByRole("tab", { name: "Bonjour" });
   await tab.click();
   await expect(tab).toHaveClass(/active/);
-  await expect(page.locator(".ribbon-tabs").getByRole("tab", { name: "Pièce", exact: true })).not.toHaveClass(/active/);
+  await expect(page.locator(".ribbon").getByRole("tab", { name: "Pièce", exact: true })).not.toHaveClass(/active/);
   await page.locator(".ribbon-body").getByRole("button", { name: "Compter les fonctions" }).click();
   await expect(status).toContainText("fonction(s)");
 
@@ -51,7 +51,7 @@ test("plugins: development loading, tab, commands, form, removal", async ({ page
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("cad.plugin.com.exemple.hello") ?? "{}").lastSize)).toBe(35);
 
   // Back to the Part workbench, then removal of the plugin: tab and commands disappear.
-  await page.locator(".ribbon-tabs").getByRole("tab", { name: "Pièce", exact: true }).click();
+  await page.locator(".ribbon").getByRole("tab", { name: "Pièce", exact: true }).click();
   await expect(page.getByRole("button", { name: "Boîte", exact: true })).toBeVisible();
   await tab.click();
   await page.locator(".ribbon-settings").click();
@@ -158,7 +158,7 @@ test("plugins: parametric feature in the sandbox, recomputation, shape frozen wi
   await expect(dialog).toContainText("Exemple de plugin (engrenage)");
   await dialog.getByRole("button", { name: "Fermer" }).click();
 
-  await page.locator(".ribbon-tabs").getByRole("tab", { name: "Exemple de plugin" }).click();
+  await page.locator(".ribbon").getByRole("tab", { name: "Exemple de plugin" }).click();
   await page.locator(".ribbon-body").getByRole("button", { name: "Roue dentée" }).click();
   const panel = page.locator(".property-panel");
   await expect(panel.getByLabel("Nombre de dents")).toHaveValue("20");

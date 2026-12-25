@@ -7,7 +7,12 @@ import { Stepper } from "../components/Stepper.tsx";
 import { LengthInput } from "../components/LengthInput.tsx";
 import { fromUnit, isInch, lenStep, unitLabel } from "../units.ts";
 import { createSignal } from "solid-js";
+import { BlockPanel } from "./BlockPanel.tsx";
+import { DxfImportPanel } from "./DxfImportPanel.tsx";
+import { PatternPanel } from "./PatternPanel.tsx";
 import { applyMirror, closeContours, importSkeleton, insertText, offsetSelection, session, setMirrorAxis, setSession, setTool, sketch, solveNow, startSession } from "./session.ts";
+import { DiagnosisPanel } from "./DiagnosisPanel.tsx";
+import { diag, toggleFreePoints } from "./diagnosis.ts";
 
 const PLANES: { value: BasePlane; key: "sk.planeXY" | "sk.planeXZ" | "sk.planeYZ" }[] = [
   { value: "XY", key: "sk.planeXY" },
@@ -58,9 +63,16 @@ export function SketchPanel() {
           ✕ {t("prop.cancel")}
         </button>
       </div>
-      <div class={`sk-status ${status().cls}`} role="status">
+      <div
+        // One class string: a dynamic class next to classList would erase the classList classes on change.
+        class={`sk-status ${status().cls}${status().cls === "free" ? " clickable" : ""}${diag.showFree ? " showing" : ""}`}
+        role="status"
+        title={status().cls === "free" ? (diag.showFree ? t("sk.dg.freeHide") : t("sk.dg.freeShow")) : undefined}
+        onClick={() => status().cls === "free" && toggleFreePoints()}
+      >
         {status().text}
       </div>
+      <DiagnosisPanel />
       <Show when={session.offsetOpen}>
         {(() => {
           const [dist, setDist] = createSignal(isInch() ? "0.2" : "5");
@@ -121,6 +133,7 @@ export function SketchPanel() {
           );
         })()}
       </Show>
+      <PatternPanel />
       <Show when={session.textAt}>
         {(() => {
           const [txt, setTxt] = createSignal("");
@@ -158,6 +171,7 @@ export function SketchPanel() {
           );
         })()}
       </Show>
+      <DxfImportPanel />
       <Show when={session.message}>
         <div class="sk-message">{session.message}</div>
       </Show>
@@ -219,6 +233,7 @@ export function SketchPanel() {
           </div>
         </div>
       </Show>
+      <BlockPanel />
       <div class="sk-profiles">
         <Show when={profiles()}>
           {(p) => (

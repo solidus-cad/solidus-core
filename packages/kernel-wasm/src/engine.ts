@@ -121,7 +121,7 @@ export class WasmKernelEngine {
 
   recompute(doc: PartDocument, opts: RecomputeOptions = {}): WasmRecomputeResult {
     const t0 = performance.now();
-    const prep = prepareDocument(doc, this.sketches, { meshBefore: opts.meshBefore, bodiesBefore: opts.bodiesBefore });
+    const prep = prepareDocument(doc, this.sketches, { meshBefore: opts.meshBefore, bodiesBefore: opts.bodiesBefore, minDeflection: opts.minDeflection });
     const t1 = performance.now();
     // Deferred preparation: the kernel calls back the client with the data of the current body (projected edges).
     const resolve = (id: string, payload: string): string => JSON.stringify(completeDeferred(prep, id, JSON.parse(payload)));
@@ -223,10 +223,16 @@ export class WasmKernelEngine {
     return this.kernel.continuity(doc.id ?? "", edge);
   }
 
-  /** Analysis request on the document (recomputed first, from the cache): see core/document/query.cpp. */
+  /**
+   * Analysis request on the document (recomputed first, from the cache): see core/document/query.cpp. `docs`: other
+   * documents to recompute first (placed parts).
+   */
   query(doc: PartDocument, request: KernelQuery): unknown {
     this.recompute(doc);
-    return JSON.parse(this.kernel.query(doc.id ?? "", JSON.stringify(request)));
+    // Request on placed parts (stepPmi): their documents are recomputed too, and not sent to the kernel.
+    const { docs, ...rest } = request as KernelQuery & { docs?: PartDocument[] };
+    if (docs) this.recomputeAll(docs);
+    return JSON.parse(this.kernel.query(doc.id ?? "", JSON.stringify(rest)));
   }
 
   /** Frees the cache of a closed document. */

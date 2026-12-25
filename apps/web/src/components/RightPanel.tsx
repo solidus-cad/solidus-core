@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js";
+import { createEffect, createSignal, For, Match, on, onCleanup, Show, Switch } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { t, tx, type TKey } from "../i18n.ts";
 import { FINISHES, type CustomProperty, type Finish, type TextProperty } from "@solidus-cad/sdk";
@@ -105,6 +105,11 @@ export function RightPanel() {
     if (k === "right.tips") setPresented(draw());
     setTab(k);
   };
+  // A drawing is laid out from the other documents (parts, assemblies to drop on the sheet): Documents comes up when one
+  // becomes the displayed document; the user may then pick another tab.
+  createEffect(on(activeKind, (kind, prev) => {
+    if (kind === "drawing" && prev !== "drawing") openTab("right.documents");
+  }));
   // The chat and the screenshots need room: panel widened while those tabs are open.
   createEffect(() => document.documentElement.style.setProperty("--right-w", moduleTab(tab())?.width ?? (tab() === "right.tips" ? "300px" : "250px")));
   onCleanup(() => document.documentElement.style.removeProperty("--right-w"));

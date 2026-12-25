@@ -7,6 +7,7 @@ import { openContextMenu } from "./ContextMenu.tsx";
 import { requireFeature } from "../license.ts";
 import { openCheckpointCreate, openCheckpointList } from "./CheckpointDialog.tsx";
 import { HOME_ICON, hideHome, homeActive, showHome } from "../home/home.ts";
+import { templateFromDoc } from "../docfiles/templates.ts";
 
 const KIND_ICON: Record<string, string> = { part: "◇", assembly: "⧉" };
 const KIND_LABEL = { part: "ws.part", assembly: "ws.assembly" } as const;
@@ -19,6 +20,20 @@ export function DocTabs() {
   const [menu, setMenu] = createSignal(false);
   let root!: HTMLElement;
   let strip!: HTMLDivElement;
+  let addBtn!: HTMLButtonElement;
+  /** Menu of the + button: fixed position kept inside the window (many tabs push the + to the edge). */
+  const placeMenu = (ul: HTMLUListElement) => {
+    requestAnimationFrame(() => {
+      const b = addBtn.getBoundingClientRect();
+      const w = ul.offsetWidth;
+      const h = ul.offsetHeight;
+      const left = Math.max(4, Math.min(b.right - w, window.innerWidth - w - 4));
+      const below = b.bottom + 2;
+      ul.style.left = `${left}px`;
+      ul.style.top = `${below + h > window.innerHeight - 4 ? Math.max(4, b.top - h - 2) : below}px`;
+      ul.style.visibility = "visible";
+    });
+  };
 
   onMount(() => {
     const close = (e: PointerEvent) => !root.contains(e.target as Node) && setMenu(false);
@@ -96,6 +111,7 @@ export function DocTabs() {
                         { label: t("ckpt.createMenu"), run: () => openCheckpointCreate(e.id) },
                         { label: t("ckpt.versionsMenu"), run: () => openCheckpointList(e.id) },
                       ]),
+                  { label: t("tpl.add"), run: () => void templateFromDoc(e.id) },
                   { label: t("ws.close"), run: () => void closeDocument(e.id) },
                 ])
               }
@@ -123,11 +139,11 @@ export function DocTabs() {
         </For>
       </div>
       <div class="doc-tabs-new">
-        <button class="doc-tab-add" title={t("ws.new")} aria-label={t("ws.new")} aria-expanded={menu()} onClick={() => setMenu(!menu())}>
+        <button ref={addBtn} class="doc-tab-add" title={t("ws.new")} aria-label={t("ws.new")} aria-expanded={menu()} onClick={() => setMenu(!menu())}>
           +
         </button>
         <Show when={menu()}>
-          <ul class="menu-popup doc-tabs-menu">
+          <ul class="menu-popup doc-tabs-menu" ref={placeMenu}>
             <li>
               <button onClick={() => create(newPart)}>
                 <span>{KIND_ICON.part} {t("ws.newPart")}</span>

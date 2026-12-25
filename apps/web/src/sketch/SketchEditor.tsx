@@ -16,13 +16,18 @@ import {
 import { linkedRef } from "../assembly/external.ts";
 import { interpolateBSpline, pointMap, sampleBSpline, sampleCurve, type Pt } from "@solidus-cad/sketch";
 import { dimensionGraphic } from "./dimGraphics.ts";
+import { dxf, setDxf } from "./dxfImport.ts";
 import { Stepper } from "../components/Stepper.tsx";
 import { decodeLen, lenEvaluator, lenStep } from "../units.ts";
 import type { Viewer } from "@solidus-cad/viewer";
 import { consumedSketches, datumFrame, parameterScope, state } from "../store.ts";
 import { frameOf } from "./segments.ts";
+import { diag, diagnosisHighlight } from "./diagnosis.ts";
+import { blockPick, blockPicking } from "./blocks.ts";
 import {
   addArc,
+  addSlot,
+  slotShape,
   addCircle,
   addLine,
   addPoint,
@@ -48,6 +53,8 @@ import {
   type PickPoint,
   type Tool,
   mirrorable,
+  editPattern,
+  patternPick,
   mirrorAxisLine,
   reflectAbout,
   setMirrorAxis,
@@ -70,6 +77,7 @@ const GLYPHS: Record<SkConstraint["type"], string> = {
   quadrant: "⊕",
   symmetric: "⇋",
   fix: "⚓",
+  coincident: "⊙",
 };
 
 type S = { x: number; y: number };
@@ -150,7 +158,7 @@ function segmentCrossesRect(a: S, b: S, r: { minX: number; maxX: number; minY: n
 }
 
 /** Tools that place points (they snap onto the elements of the other features). */
-const DRAWING_TOOLS = new Set<Tool>(["line", "rect", "rectCenter", "circle", "arc", "spline", "point", "text"]);
+const DRAWING_TOOLS = new Set<Tool>(["line", "rect", "rectCenter", "slot", "circle", "arc", "spline", "point", "text"]);
 
 /** Point of the polyline `pts` closest to `p`. */
 function closestOnPolyline(p: S, pts: S[]): S {
@@ -658,6 +666,7 @@ export function SketchEditor(props: { viewer: Viewer }) {
     if (!p) return undefined;
     if (p.tool === "line") return p.start;
     if (p.tool === "arc") return p.start ?? p.center;
+    if (p.tool === "slot") return p.end ?? p.start;
     if (p.tool === "spline") return p.through[p.through.length - 1];
     if (p.tool === "dimension") return undefined;
     return p.start;
@@ -666,6 +675,8 @@ export function SketchEditor(props: { viewer: Viewer }) {
   function onDown(ev: PointerEvent) {
     if (ev.button !== 0 || onOverlayUi(ev)) return;
     const p = local(ev);
+    // Insertion point of a block being picked: the click goes to the block, not to the selection.
+    if (blockPicking()) return void (down = { x: p.x, y: p.y, hit: null, dragging: false, pan: false, box: false });
     const own = session.tool === "select" ? hitTest(p.x, p.y) : null;
     // Click outside the sketch: edge, vertex or element of another sketch (external reference, not movable).
     const ext = session.tool === "select" ? externalOver(own, p.x, p.y) : null;
@@ -737,6 +748,17 @@ export function SketchEditor(props: { viewer: Viewer }) {
 
   function toolClick(sx: number, sy: number) {
     const pend = session.pending;
+    // DXF import panel open: the click picks the insertion point.
+    if (dxf.open) {
+      const p = pick(sx, sy, undefined, false);
+      if (p) setDxf("at", { x: p.x, y: p.y });
+      return;
+    }
+    if (blockPicking()) {
+      const p = pick(sx, sy, undefined, true);
+      if (p) blockPick(p);
+      return;
+    }
     // Drawing tool with nothing being drawn: a click on a curve of the sketch switches back to the selection tool and
     // selects it. A point stays a starting point of the drawing; axes and external references are not concerned.
     if (DRAWING_TOOLS.has(session.tool) && !pend && !session.textAt && !hitTest(sx, sy, true) && !onOwnMidpoint(sx, sy)) {
@@ -769,6 +791,18 @@ export function SketchEditor(props: { viewer: Viewer }) {
         if (!pend) return setSession("pending", { tool: session.tool, start: p });
         if (pend.tool === "circle") addCircle(pend.start, Math.hypot(p.x - pend.start.x, p.y - pend.start.y), session.construction);
         else if (pend.tool === "rect" || pend.tool === "rectCenter") addRect(pend.start, p, pend.tool === "rectCenter", session.construction);
+        setSession("pending", null);
+        return;
+      }
+      case "slot": {
+        const p = pick(sx, sy, pend?.tool === "slot" ? (pend.end ?? pend.start) : undefined, true);
+        if (!p) return;
+        if (pend?.tool !== "slot") return setSession("pending", { tool: "slot", start: p });
+        if (!pend.end) {
+          if (Math.hypot(p.x - pend.start.x, p.y - pend.start.y) < 1e-6) return;
+          return setSession("pending", { tool: "slot", start: pend.start, end: p });
+        }
+        addSlot(pend.start, pend.end, p, session.construction);
         setSession("pending", null);
         return;
       }
@@ -850,6 +884,11 @@ export function SketchEditor(props: { viewer: Viewer }) {
         addProjected(pts, linkedRef(hit));
         return;
       }
+      case "pattern": {
+        const ref = session.pattern?.step === "ref";
+        patternPick(ref && session.pattern?.kind === "linear" ? hitOrExternal(sx, sy) : hitTest(sx, sy));
+        return;
+      }
       case "mirror": {
         if (session.mirrorStep === "axis") {
           const hit = hitOrExternal(sx, sy);
@@ -883,6 +922,15 @@ export function SketchEditor(props: { viewer: Viewer }) {
     el.addEventListener("pointermove", onMove);
     el.addEventListener("pointerup", onUp);
     el.addEventListener("contextmenu", ctx);
+    // Double-click on a pattern copy: edits its pattern.
+    const dbl = (ev: MouseEvent) => {
+      if (onOverlayUi(ev)) return;
+      const p = local(ev);
+      const hit = hitTest(p.x, p.y);
+      const pat = hit ? geometry().find((g) => g.id === hit)?.pattern : undefined;
+      if (pat) editPattern(pat);
+    };
+    el.addEventListener("dblclick", dbl);
     v.setRotateEnabled(false);
     // Left drag moves points; the view pans with Shift / Ctrl + left drag (or right drag without gesture menu).
     v.setLeftDragPan(false);
@@ -893,6 +941,7 @@ export function SketchEditor(props: { viewer: Viewer }) {
       el.removeEventListener("pointermove", onMove);
       el.removeEventListener("pointerup", onUp);
       el.removeEventListener("contextmenu", ctx);
+      el.removeEventListener("dblclick", dbl);
       v.setRotateEnabled(true);
       v.setLeftDragPan(true);
       v.setPickingEnabled(true);
@@ -930,7 +979,27 @@ export function SketchEditor(props: { viewer: Viewer }) {
   });
 
   const curveClass = (g: SkGeometry) =>
-    ["sk-curve", g.construction ? "construction" : "", g.projected ? "projected" : "", g.external ? "external" : "", fullyConstrained() ? "full" : "", selected(g.id) ? "selected" : "", session.hover === g.id ? "hover" : "", session.tool === "mirror" && session.mirrorAxis === g.id ? "mirror-axis" : ""].join(" ");
+    ["sk-curve", g.construction ? "construction" : "", g.projected ? "projected" : "", g.external ? "external" : "", g.pattern ? "pattern-copy" : "", fullyConstrained() ? "full" : "", selected(g.id) ? "selected" : "", session.hover === g.id ? "hover" : "", session.tool === "mirror" && session.mirrorAxis === g.id ? "mirror-axis" : ""].join(" ");
+
+  /** Constraints, dimensions and elements of the constraint diagnosis (over-constrained sketch). */
+  const hl = createMemo(() => diagnosisHighlight(unwrap(sk())));
+  /** Free points of the diagnosis (on demand): arrows along their remaining directions. */
+  const freeDof = createMemo(() => {
+    viewVersion();
+    const r = diag.showFree ? diag.result : null;
+    if (!r) return [];
+    const p = pts();
+    return r.freePoints.filter((f) => p.has(f.id)).map((f) => {
+      const s = toScreen(p.get(f.id)!);
+      if (f.dof === 2 || !f.dir) return { s, d: `M${s.x - 9},${s.y}h18M${s.x},${s.y - 9}v18`, two: true };
+      // Screen direction: the sketch y axis points up.
+      const q = toScreen({ x: p.get(f.id)!.x + f.dir.x * v.pixelSize(), y: p.get(f.id)!.y + f.dir.y * v.pixelSize() });
+      const L = Math.hypot(q.x - s.x, q.y - s.y) || 1;
+      const dx = ((q.x - s.x) / L) * 14;
+      const dy = ((q.y - s.y) / L) * 14;
+      return { s, d: `M${s.x - dx},${s.y - dy}L${s.x + dx},${s.y + dy}`, two: false };
+    });
+  });
 
   /** Constraint badges, grouped by element. */
   const badges = createMemo(() => {
@@ -985,6 +1054,15 @@ export function SketchEditor(props: { viewer: Viewer }) {
     if (pend.tool === "circle") {
       const r = Math.hypot(c.x - pend.start.x, c.y - pend.start.y);
       return pathOf(Array.from({ length: 65 }, (_, i) => ({ x: pend.start.x + r * Math.cos((i / 64) * 2 * Math.PI), y: pend.start.y + r * Math.sin((i / 64) * 2 * Math.PI) })).map(P));
+    }
+    if (pend.tool === "slot") {
+      if (!pend.end) return pathOf([P(pend.start), P(c)]);
+      const g = slotShape(pend.start, pend.end, c);
+      if (!g) return pathOf([P(pend.start), P(pend.end)]);
+      // Contour: side a2 → b2, half circle around the end, side b1 → a1, half circle around the start.
+      const half = (o: Pt, from: number) => Array.from({ length: 25 }, (_, i) => from + (Math.PI * i) / 24).map((t) => ({ x: o.x + g.r * Math.cos(t), y: o.y + g.r * Math.sin(t) }));
+      const ang = Math.atan2(g.u.y, g.u.x);
+      return pathOf([...half(pend.end, ang - Math.PI / 2), ...half(pend.start, ang + Math.PI / 2), g.a2, g.b2].map(P));
     }
     if (pend.tool === "arc") {
       if (!pend.start) return pathOf([P(pend.center), P(c)]);
@@ -1073,12 +1151,12 @@ export function SketchEditor(props: { viewer: Viewer }) {
         })()}
         <Index each={regions()}>{(d) => <path d={d()} class="sk-region" classList={{ full: fullyConstrained() }} fill-rule="evenodd" />}</Index>
         <Index each={controlPolygons()}>{(c) => <path d={pathOf(c())} class="sk-control" />}</Index>
-        <Index each={screenCurves()}>{(c) => <path d={pathOf(c().s)} class={curveClass(c().g)} />}</Index>
+        <Index each={screenCurves()}>{(c) => <path d={pathOf(c().s)} class={`${curveClass(c().g)}${hl().elements.has(c().g.id) ? " diag" : ""}`} />}</Index>
         <For each={dims()}>
           {(x) => (
             <Show when={x}>
               {(dm) => (
-                <g class="sk-dim" classList={{ selected: selected(dm().d.id), reference: !dm().d.driving }}>
+                <g class="sk-dim" classList={{ selected: selected(dm().d.id), reference: !dm().d.driving, diag: hl().items.has(dm().d.id) }}>
                   <For each={dm().segs}>
                     {([a, b], i) => (
                       <line
@@ -1117,12 +1195,23 @@ export function SketchEditor(props: { viewer: Viewer }) {
               cy={p().s.y}
               r={p().id === SKETCH_ORIGIN ? 4 : 3}
               class="sk-point"
+              data-id={p().id}
               classList={{ origin: p().id === SKETCH_ORIGIN, external: !!(geometry().find((g) => g.id === p().id)?.external), full: fullyConstrained(), selected: selected(p().id), hover: session.hover === p().id }}
             />
           )}
         </Index>
         {/* Open contour ends, and nearby ends that do not touch */}
         <Index each={freeEnds()}>{(p) => <circle cx={p().x} cy={p().y} r={5} class="sk-free-end" />}</Index>
+        <Index each={freeDof()}>
+          {(f) => (
+            <g class="sk-free-dof" classList={{ two: f().two }}>
+              <Show when={f().two}>
+                <circle cx={f().s.x} cy={f().s.y} r={11} />
+              </Show>
+              <path d={f().d} marker-start="url(#sk-arrow)" marker-end="url(#sk-arrow)" />
+            </g>
+          )}
+        </Index>
         <Index each={gaps()}>
           {(g) => (
             <g class="sk-gap">
@@ -1135,7 +1224,7 @@ export function SketchEditor(props: { viewer: Viewer }) {
           {(b) => (
             <g
               class="sk-ui sk-badge"
-              classList={{ conflict: session.conflicting.includes(b().c.id) || session.redundant.includes(b().c.id), selected: selected(b().c.id) }}
+              classList={{ conflict: session.conflicting.includes(b().c.id) || session.redundant.includes(b().c.id), selected: selected(b().c.id), diag: hl().items.has(b().c.id) }}
               transform={`translate(${b().x},${b().y})`}
               onPointerDown={(e) => {
                 e.stopPropagation();

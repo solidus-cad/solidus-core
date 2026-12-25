@@ -25,7 +25,7 @@ test("fonctions à venir : bulle, vote, compteur, e-mail", async ({ page }) => {
   await expect(page.locator(".statusbar")).toContainText("Prêt", { timeout: 30_000 });
 
   // Open source build: no server, the bubble points to GitHub.
-  await page.locator('.ribbon-tabs [data-tab="soon:mesh"]').click();
+  await page.locator('.ribbon [data-tab="soon:mesh"]').click();
   await expect(page.locator(".soon-bubble")).toContainText("Le demander sur GitHub");
   await page.keyboard.press("Escape");
   await expect(page.locator(".soon-bubble")).toHaveCount(0);
@@ -35,7 +35,7 @@ test("fonctions à venir : bulle, vote, compteur, e-mail", async ({ page }) => {
     const host = (await import(/* @vite-ignore */ "/src/host.ts")) as typeof import("../src/host.ts");
     host.setLibraryAccess({ url: "https://api.test", accessToken: () => null });
   });
-  await page.locator('.ribbon-tabs [data-tab="soon:mesh"]').click();
+  await page.locator('.ribbon [data-tab="soon:mesh"]').click();
   const bubble = page.locator(".soon-bubble");
   await expect(bubble).toContainText("Maillage");
   await expect(bubble).toContainText("Intéressés : 12");

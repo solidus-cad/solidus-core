@@ -1,9 +1,11 @@
 import { unwrap } from "solid-js/store";
-import { createAssemblyDocument, createImportedBodiesPart, createImportedPart, newId, type AssemblyComponent, type AssemblyDocument, type PartDocument } from "@solidus-cad/sdk";
-import { exportPlaced, exportShape, setMessage, state, type FileExportFormat } from "./store.ts";
+import { createAssemblyDocument, createImportedBodiesPart, createImportedPart, newId, type AssemblyComponent, type AssemblyDocument, type Feature, type PartDocument } from "@solidus-cad/sdk";
+import { exportPlaced, exportShape, kernelQuery, lastPartResult, setMessage, state, type FileExportFormat } from "./store.ts";
 import { isFreecadFile, readFreecad } from "./exchange/freecad.ts";
 import { isSolidcraftFile, readSolidcraft } from "./exchange/solidcraft.ts";
-import { closedFormat } from "./exchange/proprietary.ts";
+import { closedFormat, unreadableFormat } from "./exchange/proprietary.ts";
+import { igesPartColors, stepPmiDims, type IgesColors, type MeasuredNote, type StepPmiResult } from "./exchange/stepPmi.ts";
+import { assemblyContext, meshContext, pmiDrawing, pmiGeometry, type PmiGeometry } from "./pmi.ts";
 import {
   CONVERTER_ASSEMBLIES,
   CONVERTER_INPUTS,
@@ -25,9 +27,10 @@ import { leafCount, partStep, stepPartColors, stepStructure, type StepColors, ty
 import { nextFrame, setImportProgress, watchImportProgress } from "./components/ImportProgress.tsx";
 import { ASSEMBLY_FILTER, importNative, isFileDoc, isNativeFile, nameOf, nativeFilters, openFile, PART_FILTER, saveDoc } from "./docfiles/documents.ts";
 import { docFs } from "./docfiles/fs.ts";
-import { buildPack, openPack } from "./docfiles/pack.ts";
-import { docKind, docKinds } from "./host.ts";
-import { t } from "./i18n.ts";
+import { buildPack, openPack, preparePackShapes } from "./docfiles/pack.ts";
+import { docKind, docKinds, importedExtensions, importerOf, stepRecognizer } from "./host.ts";
+import { t, tx } from "./i18n.ts";
+import { definitionOf } from "./plugins/benches.ts";
 import { extname, safeFileName } from "./docfiles/path.ts";
 import { editBlocked, readOnly } from "./edition.ts";
 import { askStepImport } from "./components/StepImportDialog.tsx";
@@ -95,7 +98,7 @@ export async function openDocument(): Promise<void> {
 export async function insertFromFile(): Promise<void> {
   const asmId = activeKind() === "assembly" && ws.asm && !readOnly() ? ws.activeId : null;
   if (!asmId) return;
-  const path = await docFs.pickOpen([{ name: "Solidus, STEP", exts: [...PART_FILTER.exts, ...ASSEMBLY_FILTER.exts, ...STEP_FILTER.exts] }, PART_FILTER, ASSEMBLY_FILTER, STEP_FILTER]);
+  const path = await docFs.pickOpen([{ name: "cadycam, STEP", exts: [...PART_FILTER.exts, ...ASSEMBLY_FILTER.exts, ...STEP_FILTER.exts] }, PART_FILTER, ASSEMBLY_FILTER, STEP_FILTER]);
   if (!path) return;
   if (isStep(path)) return stepFromDisk(path, asmId);
   const id = await openFile(path, { activate: false });
@@ -118,14 +121,15 @@ async function stepFromDisk(path: string, intoAsm: string | null): Promise<void>
  * A STEP file: an assembly when it holds one (one part per product), otherwise one part with the colors of the
  * file; opened in its own tab, and also inserted into the assembly `intoAsm` when given.
  */
-async function importStep(name: string, data: Uint8Array, intoAsm: string | null): Promise<void> {
-  if (await importStepAssembly(name, data, intoAsm)) return;
+async function importStep(name: string, data: Uint8Array, intoAsm: string | null, recognize = false): Promise<void> {
+  if (await importStepAssembly(name, data, intoAsm, recognize)) return;
   const doc = createImportedPart(name, data);
   try {
     paintStepPart(doc, stepPartColors(new TextDecoder("latin1").decode(data)));
   } catch (e) {
     console.warn(`STEP ${name}: colors not read`, e);
   }
+  if (recognize) await recognizeStepParts(name, [doc]);
   if (intoAsm && ws.entries.some((e) => e.id === intoAsm)) {
     const id = addPartDocument(doc);
     if (ws.activeId !== intoAsm) activate(intoAsm);
@@ -150,7 +154,11 @@ const EXPORT_FILES: Record<FileExportFormat, { ext: string; mime: string }> = {
 async function importForeign(name: string, data: Uint8Array, companions?: Companions): Promise<boolean> {
   const base = name.replace(/\.[^.]+$/, "");
   if (/\.(igs|iges)$/i.test(name)) {
-    openPartDocument(createImportedBodiesPart(base, [{ name, format: "iges", bytes: data }]));
+    const doc = createImportedBodiesPart(base, [{ name, format: "iges", bytes: data }]);
+    // Colors of the entities of the file (read by the kernel, as the faces are named): optional.
+    const colors = await kernelQuery<IgesColors>(doc, { kind: "igesColors", data: doc.features[0]!.imported!.data }).catch(() => null);
+    paintStepPart(doc, igesPartColors(colors));
+    openPartDocument(doc);
     return true;
   }
   if (isFreecadFile(name)) {
@@ -167,6 +175,11 @@ async function importForeign(name: string, data: Uint8Array, companions?: Compan
     }
     openPartDocument(createImportedBodiesPart(sc.name, sc.sources));
     if (sc.parametric) setMessage(t("import.solidcraftPartial").replace("{n}", String(sc.parametric)));
+    return true;
+  }
+  const unreadable = unreadableFormat(name);
+  if (unreadable) {
+    setMessage(t(unreadable));
     return true;
   }
   const found = await converterInfo();
@@ -301,9 +314,10 @@ const OPEN_EXTENSIONS = [".step", ".stp", ".zip", ".igs", ".iges", ".fcstd", ".s
 function importExtensions(openOnly = false): string[] {
   return [
     ...OPEN_EXTENSIONS,
-    ...(openOnly ? [] : [".par", ".psm", ".asm", ".pwd", ...Object.keys({ ...CONVERTER_INPUTS, ...importableThroughConverter() }).map((e) => `.${e}`)]),
+    ...(openOnly ? [] : [".par", ".psm", ".asm", ".pwd", ".jt", ...Object.keys({ ...CONVERTER_INPUTS, ...importableThroughConverter() }).map((e) => `.${e}`)]),
     ...nativeFilters()[0]!.exts.map((e) => `.${e}`),
     ...docKinds().flatMap((k) => k.files?.map((f) => f.ext) ?? []),
+    ...importedExtensions(),
   ];
 }
 
@@ -340,7 +354,7 @@ export async function importFiles(files: File[]): Promise<void> {
   if (known.length < files.length) setMessage(t("status.importUnknown").replace("{name}", files.find((f) => !known.includes(f))!.name));
   const steps = known.filter((f) => isStep(f.name));
   const asmId = activeKind() === "assembly" && ws.asm && !readOnly() ? ws.activeId : null;
-  const choice = steps.length ? await askStepImport(steps.length, asmId !== null) : null;
+  const answer = steps.length ? await askStepImport(steps.length, asmId !== null) : null;
   // Assemblies read through the converter take the other files given with them as their components: those they
   // name are not imported on their own.
   const isConvAsm = (f: File) => CONVERTER_ASSEMBLIES.has(f.name.toLowerCase().split(".").pop() ?? "");
@@ -352,7 +366,7 @@ export async function importFiles(files: File[]): Promise<void> {
     try {
       const data = new Uint8Array(await file.arrayBuffer());
       if (isStep(file.name)) {
-        if (choice) await importStep(file.name, data, choice === "insert" ? asmId : null);
+        if (answer) await importStep(file.name, data, answer.choice === "insert" ? asmId : null, answer.recognize);
         continue;
       }
       await importOther(file.name, data, isConvAsm(file) ? { files: companions, used } : undefined);
@@ -377,12 +391,62 @@ function paintStepPart(doc: PartDocument, colors: StepColors | null): void {
 }
 
 /**
+ * Rebuilds STEP parts as native features (module of host.ts `registerStepRecognizer`), one after the other, with a
+ * progress bar: the recognized features follow the import, which stays in the tree, suppressed, for comparison. A part
+ * whose shape is not recognized keeps its plain import. A message sums up the result.
+ */
+async function recognizeStepParts(file: string, docs: PartDocument[]): Promise<void> {
+  const recognizer = stepRecognizer();
+  if (!recognizer || !docs.length) return;
+  let rebuilt = 0,
+    unrecognized = 0;
+  for (const [i, doc] of docs.entries()) {
+    setImportProgress({ file, step: "stepRec.recognizing", done: i, total: docs.length });
+    await nextFrame();
+    try {
+      const r = await recognizer(doc);
+      if (!r?.features.length) continue;
+      applyRecognition(doc, r.features);
+      rebuilt++;
+      unrecognized += r.unrecognized;
+    } catch (e) {
+      console.warn(`STEP ${doc.name}: recognition failed`, e);
+    }
+  }
+  setImportProgress(null);
+  const key = !rebuilt ? "stepRec.none" : docs.length > 1 ? "stepRec.doneN" : unrecognized ? "stepRec.partial" : "stepRec.done";
+  setMessage(
+    t(key)
+      .replace("{name}", docs[0]!.name)
+      .replace("{n}", String(docs.length > 1 ? rebuilt : docs[0]!.features.filter((f) => !f.suppressed).length))
+      .replace("{total}", String(docs.length))
+      .replace("{k}", String(unrecognized)),
+  );
+}
+
+/** Appends the recognized features after the import (suppressed), named as the core names new features. */
+function applyRecognition(doc: PartDocument, features: Feature[]): void {
+  const counts = new Map<string, number>();
+  const label = (type: string): string => {
+    const def = definitionOf(type);
+    const base = def ? tx(def.label) : type;
+    let n = (counts.get(type) ?? 0) + 1;
+    while (doc.features.some((f) => f.name === `${base}${n}`)) n++;
+    counts.set(type, n);
+    return `${base}${n}`;
+  };
+  for (const f of doc.features) f.suppressed = true;
+  for (const f of features) doc.features.push({ ...f, name: label(f.type) });
+  doc.rollback = doc.features.length;
+}
+
+/**
  * A STEP file holding an assembly: one part per product (its own STEP, cut out of the file), subassemblies kept,
  * occurrences placed as in the file. False when the file holds no assembly (imported as one part, as before).
  * A progress bar follows the reading, the splitting and then the computation of the parts by the kernel.
  * `intoAsm`: the new assembly is also inserted into that open assembly.
  */
-async function importStepAssembly(name: string, data: Uint8Array, intoAsm: string | null): Promise<boolean> {
+async function importStepAssembly(name: string, data: Uint8Array, intoAsm: string | null, recognize = false): Promise<boolean> {
   const base = name.replace(/\.(step|stp)$/i, "");
   setImportProgress({ file: name, step: "stepAsm.reading", done: 0, total: 0 });
   await nextFrame();
@@ -460,6 +524,7 @@ async function importStepAssembly(name: string, data: Uint8Array, intoAsm: strin
   }
   // The file name rather than the product name of the top (often "Assembly1" or the name of the exporter).
   top.name = base;
+  if (recognize) await recognizeStepParts(name, [...parts.values()]);
   const into = intoAsm && ws.entries.some((e) => e.id === intoAsm) ? intoAsm : null;
   const id = openAssemblyBundle({ assembly: top, parts: [...parts.values()], assemblies: [...asms.values()] }, { activate: !into });
   if (into) {
@@ -484,12 +549,16 @@ async function importOther(name: string, data: Uint8Array, companions?: Companio
   if (isNativeFile(name)) return void (await importNative(name.toLowerCase(), data));
   const byModule = docKinds().flatMap((k) => k.files ?? []).find((f) => name.toLowerCase().endsWith(f.ext));
   if (byModule) return byModule.load(data);
+  // Formats read by a module (meshes: STL, OBJ, 3MF…).
+  const importer = importerOf(name);
+  if (importer) return void (await importer.load(name, data));
   await importForeign(name, data, companions);
 }
 
 /** Pack & Export: zip of the active document and of everything it references (see docfiles/pack.ts). */
 export async function packActive(): Promise<void> {
   try {
+    await preparePackShapes(ws.activeId);
     const pack = buildPack(ws.activeId);
     if (!pack) return;
     const name = `${safeFileName(nameOf(ws.activeId))}.zip`;
@@ -509,14 +578,28 @@ export async function packActive(): Promise<void> {
  * to the open documents without being activated. Null if the user cancels or if the file is unreadable.
  */
 export async function pickDocumentFile(): Promise<{ kind: "part" | "assembly"; id: string } | null> {
-  const path = await docFs.pickOpen([{ name: "Solidus", exts: ["vpart", "vasm"] }, PART_FILTER, ASSEMBLY_FILTER]);
+  const path = await docFs.pickOpen([{ name: "cadycam", exts: ["vpart", "vasm"] }, PART_FILTER, ASSEMBLY_FILTER]);
   const id = path ? await openFile(path, { activate: false }) : null;
   const kind = id ? ws.entries.find((e) => e.id === id)?.kind : undefined;
   return id && (kind === "part" || kind === "assembly") ? { kind, id } : null;
 }
 
 /** Exports the active assembly; `visibleOnly` excludes hidden parts. Skeletons are never exported. */
-export async function exportAssemblyAs(format: FileExportFormat, visibleOnly: boolean): Promise<void> {
+/**
+ * STEP AP242 with the 3D dimensions (PMI), written by the kernel (query "stepPmi", core/io/pmi.hpp): each dimension
+ * measured again where the model is now, on the faces it designates. A message says how many were written.
+ */
+async function stepWithPmi(doc: PartDocument, notes: NonNullable<PartDocument["pmi"]>, geometries: (PmiGeometry | null)[], placed?: { docId: string; matrix: number[] }[], docs?: PartDocument[]): Promise<Uint8Array> {
+  // Graphic presentation: the lines and label of the 3D view, with a decimal point.
+  const drawings = geometries.map((g, i) => (g ? pmiDrawing(notes[i]!, g, false) : null));
+  const { dims, left } = stepPmiDims(notes, geometries as (MeasuredNote | null)[], drawings);
+  const r = await kernelQuery<StepPmiResult>(doc, { kind: "stepPmi", dims, ...(placed ? { parts: placed, docs } : {}) });
+  const missing = left + r.skipped.length;
+  setMessage((missing ? t("exp.pmiPartial").replace("{m}", String(missing)) : t("exp.pmiDone")).replace("{n}", String(r.written)));
+  return new TextEncoder().encode(r.step);
+}
+
+export async function exportAssemblyAs(format: FileExportFormat, visibleOnly: boolean, opts: { pmi?: boolean } = {}): Promise<void> {
   try {
     const placed = asmLeaves()
       .filter((l) => !l.skeleton && !(visibleOnly && l.hidden))
@@ -525,7 +608,15 @@ export async function exportAssemblyAs(format: FileExportFormat, visibleOnly: bo
         return d ? [{ key: l.key, doc: JSON.parse(JSON.stringify(unwrap(d))) as PartDocument, matrix: [...l.matrix] }] : [];
       });
     const name = ws.entries.find((e) => e.id === ws.activeId)?.name ?? "assemblage";
-    const data = await exportPlaced(format, placed, name);
+    const notes = ws.asm?.pmi ?? [];
+    let data: Uint8Array;
+    if (format === "step" && opts.pmi && notes.length && placed.length) {
+      // Anchors of the occurrences exported only: the others are left out (counted in the message).
+      const matrices = new Map(placed.map((p) => [p.key, p.matrix]));
+      const ctx = assemblyContext((occ) => matrices.get(occ) ?? null);
+      const parts = placed.map((p) => ({ docId: p.doc.id ?? "", matrix: p.matrix }));
+      data = await stepWithPmi(placed[0]!.doc, notes, notes.map((n) => pmiGeometry(n, ctx)), parts, placed.map((p) => p.doc));
+    } else data = await exportPlaced(format, placed, name);
     const { ext, mime } = EXPORT_FILES[format];
     await saveBlob(data, name + ext, mime, ext);
   } catch (e) {
@@ -533,9 +624,14 @@ export async function exportAssemblyAs(format: FileExportFormat, visibleOnly: bo
   }
 }
 
-export async function exportAs(format: FileExportFormat): Promise<void> {
+export async function exportAs(format: FileExportFormat, opts: { pmi?: boolean } = {}): Promise<void> {
   try {
-    const data = await exportShape(format);
+    const notes = state.doc.pmi ?? [];
+    const mesh = lastPartResult()?.mesh;
+    const data =
+      format === "step" && opts.pmi && notes.length && mesh
+        ? await stepWithPmi(JSON.parse(JSON.stringify(unwrap(state.doc))) as PartDocument, notes, notes.map((n) => pmiGeometry(n, meshContext(mesh))))
+        : await exportShape(format);
     const { ext, mime } = EXPORT_FILES[format];
     await saveBlob(data, state.doc.name + ext, mime, ext);
   } catch (e) {

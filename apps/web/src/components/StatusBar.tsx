@@ -1,4 +1,4 @@
-import { createSignal, For, onCleanup, Show } from "solid-js";
+import { createSignal, For, Match, onCleanup, Show, Switch } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { t } from "../i18n.ts";
 import { contributions } from "../host.ts";
@@ -8,11 +8,41 @@ import { cycleMassUnit, fmtLen, fmtVol, massDigits, massUnit, massValue, toggleL
 import { UnitButton } from "./UnitButton.tsx";
 import { openExternal } from "../desktop.ts";
 import { canRecord, elapsed, fmtElapsed, recording, toggleRecording } from "../screenRecord.ts";
+import { openRecalcReport, RecalcReportPanel } from "./RecalcReport.tsx";
+import { autosaveStatus, retryAutosave } from "../docfiles/autosaveSession.ts";
+import { hhmm } from "../docfiles/autosave.ts";
 
 const YOUTUBE_URL = "https://www.youtube.com/channel/UCU76iQZTtpqBDozF7wIf_Hw";
 const DISCORD_URL = "https://discord.com/invite/GQGWv9vSWd";
 
 const n = (v: number, digits = 2) => v.toLocaleString(undefined, { maximumFractionDigits: digits });
+
+/** Automatic save of the active document: modified, saving, saved at, or a failure (click: why, and try again). */
+function AutosaveState() {
+  const st = () => autosaveStatus(ws.activeId);
+  return (
+    <Switch>
+      <Match when={st().kind === "modified"}>
+        <span class="autosave-state muted">{t("ws.modified")}</span>
+      </Match>
+      <Match when={st().kind === "saving"}>
+        <span class="autosave-state muted">{t("autosave.saving")}</span>
+      </Match>
+      <Match when={st().kind === "saved" && st()}>
+        {(s) => (
+          <span class="autosave-state muted" title={t("autosave.tip")}>
+            {t("autosave.savedAt").replace("{time}", hhmm((s() as { at: number }).at))}
+          </span>
+        )}
+      </Match>
+      <Match when={st().kind === "error"}>
+        <button type="button" class="autosave-state status-flag" style={{ color: "var(--danger, #c0392b)" }} title={t("autosave.errorTip")} onClick={() => retryAutosave(ws.activeId)}>
+          ⚠ {t("autosave.error")}
+        </button>
+      </Match>
+    </Switch>
+  );
+}
 
 export function StatusBar() {
   const errors = () => Object.values(state.statuses).filter(Boolean).length;
@@ -33,11 +63,13 @@ export function StatusBar() {
         </Show>
       </span>
       <Show when={errors() > 0}>
-        <span class="error-count">
+        <button class="error-count" title={t("rr.open")} onClick={() => openRecalcReport()}>
           {errors()} {t("status.errors")}
-        </span>
+        </button>
       </Show>
+      <RecalcReportPanel />
       <span class="message">{state.message}</span>
+      <AutosaveState />
       <span class="spacer" />
       <Show when={state.selection.length > 0} fallback={<Show when={state.hover}>{(h) => <span>{t("status.face")} {h().index + 1}</span>}</Show>}>
         <span>

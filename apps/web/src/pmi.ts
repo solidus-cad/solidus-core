@@ -24,6 +24,18 @@ export function togglePmiShown(): void {
   localStorage.setItem(KEY, on ? "1" : "0");
 }
 
+/** Distance dimensions horizontal / vertical (placed with the cursor) rather than point to point. */
+const HV_KEY = "cad.pmiHV";
+const [pmiHV, setHV] = createSignal(localStorage.getItem(HV_KEY) !== "0");
+export { pmiHV };
+export function setPmiHV(on: boolean): void {
+  setHV(on);
+  localStorage.setItem(HV_KEY, on ? "1" : "0");
+}
+
+/** Horizontal / vertical distance being placed: follows the cursor until a click adds it. */
+export const [pmiPending, setPmiPending] = createSignal<PmiNote | null>(null);
+
 /** PMI annotation highlighted (hovered in the list). */
 export const [pmiHover, setPmiHover] = createSignal<string | null>(null);
 
@@ -107,6 +119,84 @@ export function pmiFromAngle(v: Viewer, a: DirectionPick, b: DirectionPick): Pmi
     return { kind: d.kind, dir: dirOf(d.dir, d.key), ...(d.ends && d.kind === "edge" ? { ends: [local(d.ends[0]), local(d.ends[1])] as [V3, V3] } : {}) };
   };
   return { id: newId(), kind: "angle", at: [anchorOf(v, a.origin, a.key), anchorOf(v, b.origin, b.key)], elements: [el(a), el(b)] };
+}
+
+/** Axes of the document a horizontal / vertical dimension measures along. */
+const AXES: V3[] = [
+  [1, 0, 0],
+  [0, 1, 0],
+  [0, 0, 1],
+];
+
+/**
+ * Horizontal / vertical dimension between `a` and `b` (world) placed at the cursor (CSS px of the view). Of the axes
+ * along which the points differ, the one seen the most horizontally gives the horizontal dimension, another seen the
+ * most vertically the vertical one. As for a sketch dimension, the cursor above or below the two points chooses the
+ * horizontal one, left or right of them the vertical one; elsewhere `prev` is kept. The dimension line passes
+ * through the cursor.
+ */
+export function hvPlacement(v: Viewer, a: V3, b: V3, x: number, y: number, prev: V3 | null): { dir: V3; offset: V3 } | null {
+  const ab = sub(b, a);
+  const L = len(ab);
+  if (L < 1e-9) return null;
+  const S = (p: V3): [number, number] => {
+    const q = v.worldToScreen({ x: p[0], y: p[1], z: p[2] });
+    return [q.x, q.y];
+  };
+  const A = S(a);
+  const cands = AXES.flatMap((ax) => {
+    const k = dot(ab, ax);
+    if (Math.abs(k) < 1e-6 * L) return [];
+    const d = Math.sign(k);
+    const q = S(add(a, ax, d * L));
+    const sx = q[0] - A[0];
+    const sy = q[1] - A[1];
+    const l = Math.hypot(sx, sy);
+    // Seen end-on: this dimension would not be readable.
+    return l > 1e-3 ? [{ dir: [ax[0] * d, ax[1] * d, ax[2] * d] as V3, s: [sx / l, sy / l] as [number, number] }] : [];
+  });
+  let choice: V3;
+  if (!cands.length) choice = unit(ab);
+  else if (cands.length === 1) choice = cands[0]!.dir;
+  else {
+    const h = cands.reduce((m, c) => (Math.abs(c.s[0]) > Math.abs(m.s[0]) ? c : m));
+    const rest = cands.filter((c) => c !== h);
+    const vt = rest.reduce((m, c) => (Math.abs(c.s[1]) > Math.abs(m.s[1]) ? c : m));
+    const B = S(b);
+    const det = h.s[0] * vt.s[1] - h.s[1] * vt.s[0];
+    const same = (d: V3) => !!prev && dot(prev, d) > 0.999;
+    let pick = same(vt.dir) ? vt : h;
+    if (Math.abs(det) > 0.15) {
+      // Coordinates in the screen basis (h, v) from A: is the cursor along the points in each direction?
+      const coords = (p: [number, number]): [number, number] => {
+        const dx = p[0] - A[0];
+        const dy = p[1] - A[1];
+        return [(dx * vt.s[1] - dy * vt.s[0]) / det, (h.s[0] * dy - h.s[1] * dx) / det];
+      };
+      const [bh, bv] = coords(B);
+      const [ch, cv] = coords([x, y]);
+      const within = (c: number, e: number) => c >= Math.min(0, e) && c <= Math.max(0, e);
+      const inH = within(ch, bh);
+      const inV = within(cv, bv);
+      if (inH && !inV) pick = h;
+      else if (inV && !inH) pick = vt;
+    } else {
+      // Directions almost parallel on the screen: the one most across the cursor offset.
+      const mx = x - (A[0] + B[0]) / 2;
+      const my = y - (A[1] + B[1]) / 2;
+      const across = (c: (typeof cands)[number]) => Math.abs(c.s[0] * my - c.s[1] * mx);
+      pick = across(h) >= across(vt) ? h : vt;
+    }
+    choice = pick.dir;
+  }
+  // Cursor on the plane of the screen through `a`, then the offset across the measured direction.
+  const r = v.rayAt(x, y);
+  const n = v.viewBack();
+  const den = dot(r.dir, n);
+  const t = Math.abs(den) > 1e-9 ? dot(sub(a, r.origin), n) / den : 0;
+  const q = add(r.origin, r.dir, t);
+  const aq = sub(q, a);
+  return { dir: choice, offset: add(aq, choice, -dot(aq, choice)) };
 }
 
 // --- Geometry -------------------------------------------------------------------------------------------------
@@ -196,7 +286,7 @@ export function assemblyContext(matrixOf: (occ: string) => readonly number[] | n
 
 /** Annotation measured again in world coordinates (`value` in mm or degrees). */
 export type PmiGeometry = { lost: boolean; value: number } & (
-  | { kind: "distance"; a: V3; b: V3; offset: V3 }
+  | { kind: "distance"; a: V3; b: V3; offset: V3; dir?: V3 | null }
   | { kind: "diameter" | "radius"; c: V3; n: V3; e: V3; r: number }
   | { kind: "angle"; a: V3; b: V3; elements: [AngleInput, AngleInput]; result: AngleResult }
 );
@@ -224,7 +314,8 @@ export function pmiGeometry(n: PmiNote, ctx: PmiContext): PmiGeometry | null {
   if (n.kind === "distance") {
     const [a, b] = pts as [V3, V3];
     if (!b) return null;
-    return { kind: "distance", a, b, offset: n.offset ?? [0, 0, 0], value: len(sub(b, a)), lost };
+    const dir = n.dir ? unit(n.dir) : null;
+    return { kind: "distance", a, b, offset: n.offset ?? [0, 0, 0], dir, value: dir ? Math.abs(dot(sub(b, a), dir)) : len(sub(b, a)), lost };
   }
   if (n.kind === "diameter" || n.kind === "radius") {
     const s0 = pts[0]!;
@@ -270,7 +361,6 @@ export interface PmiView {
 
 /** Value text with the tolerance. */
 const withTol = (s: string, tol?: string) => (tol?.trim() ? `${s} ${tol.trim()}` : s);
-const num = (x: number) => x.toLocaleString(undefined, { maximumFractionDigits: 2 });
 
 /** Arrow head at `tip`, pointing along `dir`, in the plane containing `side`. */
 function arrow(tip: V3, dir: V3, side: V3, size: number): [V3, V3][] {
@@ -284,24 +374,37 @@ function arrow(tip: V3, dir: V3, side: V3, size: number): [V3, V3][] {
 /** Current geometry of an annotation in the 3D view; null when it does not belong to the displayed document. */
 export function pmiView(v: Viewer, n: PmiNote): PmiView | null {
   const g = pmiGeometry(n, viewerContext(v));
-  if (!g) return null;
+  return g ? pmiDrawing(n, g) : null;
+}
+
+/**
+ * Lines and label of an annotation from its geometry (the 3D view, and the graphic presentation of the STEP AP242
+ * export, where `locale` is false: a decimal point whatever the language).
+ */
+export function pmiDrawing(n: PmiNote, g: PmiGeometry, locale = true): PmiView {
   const { lost } = g;
+  const num = (x: number) => (locale ? x.toLocaleString(undefined, { maximumFractionDigits: 2 }) : String(Math.round(x * 100) / 100));
   if (g.kind === "distance") {
-    const { a, b, offset: o } = g;
+    const { a, b, offset: o, dir } = g;
     const L = g.value;
+    // Horizontal / vertical: the dimension line runs along `dir`, its ends are the points projected on it.
     const a2 = add(a, o);
-    const b2 = add(b, o);
-    const od = unit(o);
+    const b2 = dir ? add(a2, dir, dot(sub(b, a), dir)) : add(b, o);
     const u = unit(sub(b2, a2));
+    let od = unit(o);
+    if (len(od) < 0.5) od = perp(len(u) > 0.5 ? u : [0, 0, 1]);
     const s = Math.min(Math.max(L * 0.08, 0.8), 6);
-    const over = add([0, 0, 0], od, s * 0.5);
+    const ext = (p: V3, p2: V3): [V3, V3] => {
+      const e = unit(sub(p2, p));
+      return [p, add(p2, len(e) > 0.5 ? e : od, s * 0.5)];
+    };
     return {
       id: n.id,
       label: add(a2, sub(b2, a2), 0.5),
-      text: withTol(fmtLen(L, { locale: true }), n.tol),
+      text: withTol(fmtLen(L, { locale }), n.tol),
       value: L,
       lost,
-      segments: [[a, add(a2, over)], [b, add(b2, over)], [a2, b2], ...arrow(a2, [-u[0], -u[1], -u[2]], od, s), ...arrow(b2, u, od, s)],
+      segments: [ext(a, a2), ext(b, b2), [a2, b2], ...arrow(a2, [-u[0], -u[1], -u[2]], od, s), ...arrow(b2, u, od, s)],
       polylines: [],
     };
   }
@@ -311,12 +414,12 @@ export function pmiView(v: Viewer, n: PmiNote): PmiView | null {
     const s = Math.min(Math.max(r * 0.25, 0.8), 6);
     const p1 = add(c, e, r);
     if (g.kind === "radius")
-      return { id: n.id, label: add(c, e, r * 0.5), text: withTol(`R ${fmtLen(r, { locale: true })}`, n.tol), value: r, lost, segments: [[c, p1], ...arrow(p1, e, side, s)], polylines: [] };
+      return { id: n.id, label: add(c, e, r * 0.5), text: withTol(`R ${fmtLen(r, { locale })}`, n.tol), value: r, lost, segments: [[c, p1], ...arrow(p1, e, side, s)], polylines: [] };
     const p0 = add(c, e, -r);
     return {
       id: n.id,
       label: c,
-      text: withTol(`⌀ ${fmtLen(2 * r, { locale: true })}`, n.tol),
+      text: withTol(`⌀ ${fmtLen(2 * r, { locale })}`, n.tol),
       value: 2 * r,
       lost,
       segments: [[p0, p1], ...arrow(p1, e, side, s), ...arrow(p0, [-e[0], -e[1], -e[2]], side, s)],

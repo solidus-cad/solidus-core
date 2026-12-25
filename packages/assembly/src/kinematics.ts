@@ -144,6 +144,20 @@ export function validateMachine(asm: AssemblyDocument, m = asm.machine): string[
     if (!f.component) errors.push(`${label} : face non désignée`);
     else if (!ids.has(f.component)) errors.push(`${label} : occurrence inconnue (${f.component})`);
   }
+  if (m.subSpindle) {
+    const ax = m.axes.find((x) => x.id === m.subSpindle!.axis);
+    if (!ax) errors.push(`Contre-broche : axe ${m.subSpindle.axis} inconnu`);
+    else if (ax.kind !== "linear") errors.push(`Contre-broche : l'axe ${ax.id} doit être linéaire`);
+    const rot = m.subSpindle.rotaryAxis;
+    if (rot && m.axes.find((x) => x.id === rot)?.kind !== "rotary") errors.push(`Contre-broche : axe rotatif ${rot} inconnu ou non rotatif`);
+    if (m.subSpindle.component && !ids.has(m.subSpindle.component)) errors.push(`Contre-broche : occurrence inconnue (${m.subSpindle.component})`);
+  }
+  if (m.tailstock) {
+    const ax = m.axes.find((x) => x.id === m.tailstock!.axis);
+    if (!ax) errors.push(`Contre-pointe : axe ${m.tailstock.axis} inconnu`);
+    else if (ax.kind !== "linear") errors.push(`Contre-pointe : l'axe ${ax.id} doit être linéaire`);
+    if (m.tailstock.component && !ids.has(m.tailstock.component)) errors.push(`Contre-pointe : occurrence inconnue (${m.tailstock.component})`);
+  }
   if (m.magazine.display && !ids.has(m.magazine.display.component)) errors.push("Magasin : occurrence inconnue");
   return errors;
 }

@@ -7,6 +7,7 @@ export { planarFace, faceRef, edgeRef, vertexRef, faceOfTriangle, mateRefOf, mat
 export { isExcluded, sectionPlane, type SectionSettings } from "./section.ts";
 export type { CirclePick, DirectionPick, SnapKind, SnapPoint } from "./snap.ts";
 export { circlePoints } from "./snap.ts";
+export { threadHelix } from "./threads.ts";
 export { edgeGeom, faceGeom, type MateGeom, type MatePick, type MatePickOptions } from "./mate-pick.ts";
 export { locateMateRef, remapMateRef, resolveNamed, type RemapRef } from "./remap.ts";
 export type { GhostFace, GhostItem } from "./ghost-layer.ts";

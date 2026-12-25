@@ -2,6 +2,7 @@ import { createSignal, type JSX } from "solid-js";
 import type { Feature } from "../license.ts";
 import { moduleEnabled } from "./modules.ts";
 import { createRegistry } from "./registry.ts";
+import { tabPlace } from "./tabLayout.ts";
 
 /**
  * Ribbon tab. Built-in workbenches (Part, Assembly, Drawing, CAM…) and plugins all go through this registry:
@@ -45,12 +46,14 @@ export interface RibbonTab {
 
 export const tabRegistry = createRegistry<RibbonTab>();
 
-/** Tabs displayed in the header, in order; the announced ("Coming soon") tabs always come last. */
+/** Tabs displayed in the header, by group of the design chain then in order (tabLayout.ts); announced tabs keep their place. */
 export const visibleTabs = (): RibbonTab[] =>
   tabRegistry
     .list()
     .filter((t) => (t.module === undefined || moduleEnabled(t.module)) && (t.visible?.() ?? true))
-    .sort((a, b) => Number(!!a.soon) - Number(!!b.soon) || a.order - b.order);
+    .map((t) => ({ t, p: tabPlace(t) }))
+    .sort((a, b) => a.p.group - b.p.group || a.p.order - b.p.order)
+    .map(({ t }) => t);
 
 const byPriority = (a: RibbonTab, b: RibbonTab) => (b.priority ?? 0) - (a.priority ?? 0);
 

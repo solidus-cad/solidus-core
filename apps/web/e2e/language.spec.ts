@@ -10,8 +10,12 @@ test("UI language: translations loaded on demand, selector in Settings › User"
   await page.goto("/");
   await expect(page.locator(".statusbar")).toContainText("Bereit", { timeout: 30_000 });
   await expect(page.locator("html")).toHaveAttribute("lang", "de");
-  // Translations provided by a plugin (the Quoting dictionary), if the build includes it (CAD_EXTENSIONS).
-  if (process.env.CAD_EXTENSIONS) await expect(page.getByRole("tab", { name: "Kalkulation" })).toBeVisible();
+  // Translations provided by a plugin (the Quoting dictionary), if the build includes it (CAD_EXTENSIONS): Quoting is a
+  // workbench of the Manufacturing step, named in the title of the step.
+  if (process.env.CAD_EXTENSIONS) {
+    await expect(page.locator('.ribbon-tabs [data-step="4"]')).toContainText("Fertigung");
+    await expect(page.locator('.ribbon-tabs [data-step="4"]')).toHaveAttribute("title", /Kalkulation/);
+  }
 
   await page.getByRole("button", { name: "Einstellungen" }).click();
   await page.locator(".menu-popup").getByText("Sprache…").click();

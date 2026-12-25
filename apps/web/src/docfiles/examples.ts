@@ -91,20 +91,37 @@ export async function openExample(ex: Example): Promise<string | null> {
   try {
     const res = await fetch(exampleUrl(ex.pack));
     if (!res.ok) throw new Error(String(res.status));
-    const zip = unzipSync(new Uint8Array(await res.arrayBuffer()));
-    const manifest = JSON.parse(strFromU8(zip["pack.json"]!)) as { format: string; root: string };
-    if (manifest.format !== "cad.pack" || !zip[manifest.root]) throw new Error("pack");
-    for (const [p, data] of Object.entries(zip)) if (p !== "pack.json" && isSafeEntry(p)) putMemoryFile(join(base, p), data);
-    const id = await openFile(join(base, manifest.root));
-    // Detached from the example's files: a save asks where to write, nothing points into memory any more.
-    for (const e of ws.entries) if (docFile(e.id)?.startsWith(base)) forgetDocFile(e.id);
+    const { id } = await openPackInMemory(base, new Uint8Array(await res.arrayBuffer()));
     if (!id) setMessage(t("ex.error"));
     return id;
   } catch {
     setMessage(t("ex.error"));
     return null;
   } finally {
-    dropMemoryFiles(base);
     setBusy(null);
+  }
+}
+
+/**
+ * Opens a pack (zip of File › Pack & Export) read in memory under `base`, a path no project folder can contain.
+ * The documents are then detached from these files (a save asks where to write). Returns the head document and the
+ * ids of every document the pack opened. Throws on a zip that is not a pack.
+ */
+export async function openPackInMemory(base: string, bytes: Uint8Array): Promise<{ id: string | null; ids: string[] }> {
+  try {
+    const zip = unzipSync(bytes);
+    const manifest = JSON.parse(strFromU8(zip["pack.json"]!)) as { format: string; root: string };
+    if (manifest.format !== "cad.pack" || !zip[manifest.root]) throw new Error("pack");
+    for (const [p, data] of Object.entries(zip)) if (p !== "pack.json" && isSafeEntry(p)) putMemoryFile(join(base, p), data);
+    const id = await openFile(join(base, manifest.root));
+    const ids: string[] = [];
+    for (const e of ws.entries)
+      if (docFile(e.id)?.startsWith(base)) {
+        ids.push(e.id);
+        forgetDocFile(e.id);
+      }
+    return { id, ids };
+  } finally {
+    dropMemoryFiles(base);
   }
 }

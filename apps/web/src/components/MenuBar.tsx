@@ -86,6 +86,7 @@ export function MenuBar(props: { searchRef: (el: HTMLInputElement) => void }) {
       data-tauri-drag-region={titleBar ? "deep" : undefined}
     >
       <span class="brand">
+        <img class="brand-logo" src="/cadycam-icon.svg" alt="" width="18" height="18" draggable={false} />
         {productName()}
         <small class="brand-beta">beta</small>
       </span>

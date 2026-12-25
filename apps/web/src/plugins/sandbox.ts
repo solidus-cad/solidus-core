@@ -18,7 +18,8 @@ import { workerMain } from "./sandbox-runtime.ts";
 
 const IFRAME_CSP = "default-src 'none'; script-src 'unsafe-inline' blob:; worker-src blob:";
 
-const BOOTSTRAP = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${IFRAME_CSP}"><script>
+/** Isolated iframe: receives a Worker text and a port, starts the Worker (shared with isolated.ts). */
+export const BOOTSTRAP = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${IFRAME_CSP}"><script>
 addEventListener("message", (e) => {
   if (e.source !== parent || !e.data || typeof e.data.source !== "string" || !e.ports[0]) return;
   const w = new Worker(URL.createObjectURL(new Blob([e.data.source], { type: "text/javascript" })));

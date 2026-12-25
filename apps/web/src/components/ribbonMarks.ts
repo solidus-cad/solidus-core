@@ -82,7 +82,7 @@ function hash(s: string): string {
   return (h >>> 0).toString(36);
 }
 
-const TARGETS = ".ribbon-tabs [role=tab], .ribbon-btn";
+const TARGETS = ".ribbon-tabs [role=tab], .ribbon-rail [role=tab], .ribbon-btn";
 
 /** Language-independent identifier of a tab or a button: tab id, command, sketch action, otherwise its icon. */
 export function markKey(el: Element): string | null {

@@ -6,6 +6,26 @@ import { tx } from "./i18n.ts";
  * text (locales/tx/<lang>.json), like the workbench labels. A message not listed stays as it is.
  */
 const EXACT: Record<string, string> = {
+  // rib.cpp
+  "La nervure s'appuie sur un corps solide : créez-le d'abord": "The rib rests on a solid body: create it first",
+  "La nervure demande une esquisse plane": "The rib needs a planar sketch",
+  "L'esquisse ne contient aucune ligne ouverte : tracez la ligne de la nervure": "The sketch contains no open line: draw the rib line",
+  "La nervure ne rencontre pas le corps : rapprochez la ligne du corps ou changez de direction": "The rib does not meet the body: move the line closer to the body or change the direction",
+  "La nervure a échoué": "The rib failed",
+  "Ligne de nervure vide": "Empty rib line",
+  "Ligne de nervure dégénérée": "Degenerate rib line",
+  "Impossible de prolonger la ligne de nervure": "The rib line cannot be extended",
+  // dressup.cpp: variable fillet, face fillet, asymmetric chamfer
+  "Tableau des rayons : chaque ligne demande une position et un rayon": "Radius table: each row needs a position and a radius",
+  "Tableau des rayons : les positions doivent être comprises entre 0 et 100 %": "Radius table: positions must be between 0 and 100 %",
+  "Tableau des rayons : les rayons doivent être strictement positifs": "Radius table: radii must be strictly positive",
+  "Tableau des rayons : deux lignes ont la même position": "Radius table: two rows have the same position",
+  "Choisissez les faces des deux côtés du congé": "Pick the faces on both sides of the fillet",
+  "Les deux jeux de faces ne se touchent pas : le congé de faces demande des faces voisines": "The two sets of faces do not touch: a face fillet needs adjacent faces",
+  "L'angle du chanfrein doit être compris entre 0 et 90°": "The chamfer angle must be between 0 and 90°",
+  // pattern.cpp: table-driven pattern
+  "Saisissez au moins une position dans le tableau": "Enter at least one position in the table",
+  "Aucune ligne du tableau ne diffère de la position d'origine": "No row of the table differs from the original position",
   // advanced.cpp
   "Chemin de balayage invalide": "Invalid sweep path",
   "Profondeur trop faible pour ce type de trou": "Depth too small for this hole type",
@@ -88,6 +108,17 @@ const EXACT: Record<string, string> = {
   "Le lissage guidé ne ferme pas de volume": "The guided loft does not close a volume",
   "L'esquisse de profil ne contient aucune courbe": "The profile sketch contains no curve",
   "Le balayage surfacique a échoué (rayon de courbure du chemin trop petit ?)": "The surface sweep failed (path curvature radius too small?)",
+  // meshsolid.cpp
+  "Aucun maillage cible : choisissez un corps maillé": "No target mesh: choose a mesh body",
+  "Le maillage n'est pas fermé ou n'est pas manifold : réparez-le d'abord (Maillages › Réparer)":
+    "The mesh is not closed or not manifold: repair it first (Meshes › Repair)",
+  "La conversion en solide a échoué": "The conversion to a solid failed",
+  "La conversion en solide a échoué : région plane non conforme, réparez ou simplifiez le maillage":
+    "The conversion to a solid failed: non-conforming planar region, repair or simplify the mesh",
+  "La fusion des faces coplanaires a échoué : essayez sans fusion": "Merging the coplanar faces failed: try without merging",
+  "Trop de faces planes pour un solide (plus de 20 000) : simplifiez d'abord le maillage":
+    "Too many planar faces for a solid (more than 20,000): simplify the mesh first",
+  "Le solide obtenu n'est pas valide : réparez ou simplifiez le maillage": "The resulting solid is not valid: repair or simplify the mesh",
   // pattern.cpp
   "Aucun corps à répéter": "No body to pattern",
   "Le nombre d'occurrences doit être compris entre 1 et 500": "The number of instances must be between 1 and 500",
@@ -166,6 +197,38 @@ const EXACT: Record<string, string> = {
   "Plaque vide": "Empty plate",
   "Pli sur ligne : la ligne doit traverser la partie plane, loin de ses bords": "Sketched bend: the line must cross the flat part, away from its edges",
   "La pièce n'est pas une tôle (aucune tôle de base valide)": "The part is not sheet metal (no valid base flange)",
+  "Décrochement : l'angle doit être compris entre 0 et 90°": "Jog: the angle must be between 0 and 90°",
+  "Décrochement : l'esquisse doit contenir une ligne": "Jog: the sketch must contain a line",
+  "Décrochement : la hauteur est trop faible pour ce rayon et cette épaisseur": "Jog: the offset is too small for this radius and thickness",
+  "Décrochement : tracez la ligne sur un plan parallèle à une partie plane de la tôle, au-dessus d'elle": "Jog: draw the line on a plane parallel to a flat part of the sheet, above it",
+  "Décrochement : la ligne doit traverser la partie plane, loin de ses bords": "Jog: the line must cross the flat part, away from its edges",
+  "La tôle est mise à plat : placez l'ourlet avant la mise à plat": "The sheet is flattened: place the hem before Flatten",
+  "La tôle est mise à plat : placez la persienne avant la mise à plat": "The sheet is flattened: place the louvre before Flatten",
+  "La tôle est mise à plat : placez le décrochement avant la mise à plat": "The sheet is flattened: place the jog before Flatten",
+  "La taille du dégagement d'angle ne peut pas être négative": "The corner relief size cannot be negative",
+  "Ourlet : choisissez une arête droite": "Hem: choose a straight edge",
+  "Ourlet : choisissez une arête du dessus ou du dessous d'une partie plane de la tôle": "Hem: choose an edge on the top or bottom of a flat part of the sheet",
+  "Ourlet en goutte : le jeu est trop grand pour ce rayon": "Teardrop hem: the gap is too large for this radius",
+  "Ourlet ouvert : le jeu doit être positif": "Open hem: the gap must be positive",
+  "Type d'ourlet inconnu": "Unknown hem type",
+  "Persienne : l'esquisse doit contenir au moins une ligne": "Louvre: the sketch must contain at least one line",
+  "Persienne : la hauteur doit dépasser l'épaisseur de la tôle": "Louvre: the height must exceed the sheet thickness",
+  "Persienne : la longueur doit dépasser quatre fois l'épaisseur": "Louvre: the length must exceed four times the thickness",
+  "Persienne : la persienne dépasse de la partie plane de la tôle": "Louvre: the louvre extends beyond the flat part of the sheet",
+  "Persienne : tracez la ligne sur un plan parallèle à une partie plane de la tôle, au-dessus d'elle": "Louvre: draw the line on a plane parallel to a flat part of the sheet, above it",
+  "La pièce est déjà une tôle": "The part is already sheet metal",
+  "Tôle depuis un solide : angle de pli hors limites": "Convert to sheet metal: bend angle out of range",
+  "Tôle depuis un solide : aucune paroi d'épaisseur constante (faites d'abord une coque)": "Convert to sheet metal: no wall of constant thickness (shell the solid first)",
+  "Tôle depuis un solide : aucune paroi voisine de la base": "Convert to sheet metal: no wall next to the base",
+  "Tôle depuis un solide : chaque paroi doit être reliée à la base par un pli désigné": "Convert to sheet metal: every wall must be attached to the base by a selected bend",
+  "Tôle depuis un solide : créez d'abord un solide (coque d'épaisseur constante)": "Convert to sheet metal: create a solid first (shell of constant thickness)",
+  "Tôle depuis un solide : désignez des arêtes entre deux parois": "Convert to sheet metal: select edges between two walls",
+  "Tôle depuis un solide : il faut au moins deux parois d'épaisseur constante": "Convert to sheet metal: at least two walls of constant thickness are needed",
+  "Tôle depuis un solide : les parois doivent être du côté intérieur de la base": "Convert to sheet metal: the walls must be on the inner side of the base",
+  "Tôle depuis un solide : les plis doivent relier la base à ses parois (un seul niveau de plis)": "Convert to sheet metal: the bends must join the base to its walls (one level of bends)",
+  "Tôle depuis un solide : paroi parallèle à la base": "Convert to sheet metal: wall parallel to the base",
+  "Tôle depuis un solide : paroi trop courte pour ce rayon de pliage": "Convert to sheet metal: wall too short for this bend radius",
+  "Tôle depuis un solide : pli impossible entre la base et une paroi": "Convert to sheet metal: bend impossible between the base and a wall",
   // sketch.cpp
   "Impossible de créer la face du profil": "The profile face cannot be created",
   "Point d'esquisse introuvable": "Sketch point not found",
@@ -247,10 +310,44 @@ const EXACT: Record<string, string> = {
   "Étape de bâti incomplète": "Incomplete frame step",
   "Aucune ligne du squelette sélectionnée": "No skeleton line selected",
   "Ligne du squelette introuvable": "Skeleton line not found",
+  "Filetage inconnu ou invalide": "Unknown or invalid thread",
+  // thread.cpp
+  "Aucun corps à fileter": "No body to thread",
+  "Choisissez la face cylindrique à fileter": "Choose the cylindrical face to thread",
+  "Le filetage se pose sur une face cylindrique": "A thread goes on a cylindrical face",
+  "Face cylindrique sans longueur": "Cylindrical face without length",
+  "Le diamètre du perçage ne correspond pas à ce filetage (avant-trou attendu)": "The bore diameter does not match this thread (tap drill expected)",
+  "Le diamètre de la face ne correspond pas au diamètre nominal de ce filetage": "The face diameter does not match the nominal diameter of this thread",
+  "Profil de filetage invalide": "Invalid thread profile",
+  "Le balayage hélicoïdal du filetage a échoué": "The helical sweep of the thread failed",
+  // wrap.cpp
+  "Aucun corps sur lequel enrouler": "No body to wrap onto",
+  "L'enroulement demande une esquisse plane": "Wrapping needs a planar sketch",
+  "Choisissez la face cylindrique ou conique sur laquelle enrouler": "Choose the cylindrical or conical face to wrap onto",
+  "L'enroulement se fait sur une face cylindrique ou conique": "Wrapping goes on a cylindrical or conical face",
+  "Le plan de l'esquisse doit être parallèle à l'axe du cylindre": "The sketch plane must be parallel to the cylinder axis",
+  "Gravure plus profonde que le rayon du cylindre": "Engraving deeper than the cylinder radius",
+  "Le contour fait plus d'un tour du cylindre": "The contour goes more than once around the cylinder",
+  "Un contour de l'esquisse n'a pas pu être enroulé": "A contour of the sketch could not be wrapped",
+  // directedit.cpp
+  "Aucun corps à modifier": "No body to modify",
+  "Choisissez les faces à modifier": "Choose the faces to modify",
+  "Les faces voisines ne se prolongent pas pour refermer le solide : choisissez toutes les faces de la forme": "The neighbouring faces do not extend to close the solid: pick all the faces of the form",
+  "La suppression des faces donne un solide invalide": "Deleting the faces gives an invalid solid",
+  "Le déplacement est nul": "The move is zero",
+  "Les faces choisies n'entourent aucun volume : choisissez les faces d'un trou ou d'un bossage": "The picked faces enclose no volume: pick the faces of a hole or a boss",
+  "Le déplacement a échoué": "The move failed",
+  "Le déplacement donne un solide invalide (forme sortie du corps ?)": "The move gives an invalid solid (form out of the body?)",
+  "La distance est nulle": "The distance is zero",
+  "Le décalage des faces a échoué (distance trop grande pour les faces voisines ?)": "Offsetting the faces failed (distance too large for the neighbouring faces?)",
+  "Le décalage des faces donne un solide invalide": "Offsetting the faces gives an invalid solid",
 };
 
 /** Messages with values: French pattern → English (the captured values are kept). */
 const PATTERNS: [RegExp, (...m: string[]) => string][] = [
+  [/^Tableau des positions, ligne (\d+) : X, Y et Z sont nécessaires$/, (n) => `Position table, row ${n}: X, Y and Z are required`],
+  [/^Tableau des positions, ligne (\d+) : valeur invalide$/, (n) => `Position table, row ${n}: invalid value`],
+  [/^Tableau, ligne (\d+) : (.*)$/, (n, a) => `Table, row ${n}: ${a}`],
   [/^Fonction inconnue « (.*) »$/, (a) => `Unknown feature “${a}”`],
   [/^Continuité inconnue « (.*) »$/, (a) => `Unknown continuity “${a}”`],
   [/^Courbe d'esquisse inconnue « (.*) »$/, (a) => `Unknown sketch curve “${a}”`],
@@ -281,6 +378,10 @@ const PATTERNS: [RegExp, (...m: string[]) => string][] = [
   [/^Recette : mode « (.*) » inconnu$/, (a) => `Recipe: unknown mode “${a}”`],
   [/^Recette : échec OCCT \((.*)\)$/, (a) => `Recipe: OCCT failure (${a})`],
   [/^Recette invalide : (.*)$/, (a) => `Invalid recipe: ${a}`],
+  [
+    /^Trop de triangles pour un solide \((\d+), au plus (.*)\) : simplifiez d'abord le maillage$/,
+    (n, max) => `Too many triangles for a solid (${n}, at most ${max.replace(/ /g, ",")}): simplify the mesh first`,
+  ],
   [/^Plugin « (.*) » absent et aucune forme enregistrée$/, (a) => `Plugin “${a}” missing and no saved shape`],
 ];
 

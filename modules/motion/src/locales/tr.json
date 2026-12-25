@@ -87,5 +87,9 @@
  "mot.noEncoder": "Bu tarayıcı video kodlayamıyor (WebCodecs kullanılamıyor).",
  "mot.webmFallback": "H.264 kullanılamıyor: video WebM olarak kaydedilecek.",
  "mot.videoCancelled": "Video dışa aktarma iptal edildi.",
- "mot.videoSaved": "Video kaydedildi."
+ "mot.videoSaved": "Video kaydedildi.",
+ "mot.g.explode": "Patlatma",
+ "mot.explodeView": "Patlatılmış görünüş",
+ "mot.explodePlay": "Patlatmayı oynat",
+ "mot.explodeAssemble": "Yeniden birleştir"
 }

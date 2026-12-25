@@ -6,6 +6,8 @@ import { docFs } from "./fs.ts";
 import { basename, dirname } from "./path.ts";
 import { forgetRecent, RECENT_KINDS, recentFiles, recentKind, togglePinned, type RecentFile } from "./recent.ts";
 import type { TKey } from "../i18n.ts";
+import { openContextMenu } from "../components/ContextMenu.tsx";
+import { templateFromPath } from "./templates.ts";
 
 /** Recent files as cards with their thumbnail (File › Open recent, Home tab): pinned first, then by kind or all together. */
 
@@ -76,12 +78,33 @@ export function RecentList(props: { onOpen?: () => void; empty?: string }) {
     props.onOpen?.();
     await openFile(e.path);
   };
+  /** Template from a recent file: same checks as an opening, the file itself is not opened in a tab. */
+  const addTemplate = async (e: RecentFile) => {
+    if (!(await docFs.ensureRoot())) return;
+    if (docFs.kind !== "desktop" && e.root !== docFs.rootName()) return setMessage(t("recent.otherFolder").replace("{name}", e.root ?? ""));
+    if (!(await docFs.exists(e.path))) {
+      forgetRecent(e);
+      return setMessage(t("recent.missing").replace("{name}", basename(e.path)));
+    }
+    await templateFromPath(e.path);
+  };
   const pinned = () => recentFiles().filter((e) => e.pinned);
   const others = () => recentFiles().filter((e) => !e.pinned);
   const Card = (p: { e: RecentFile }) => {
     const e = p.e;
     return (
-      <li class="recent-card" classList={{ disabled: elsewhere(e), pinned: !!e.pinned }}>
+      <li
+        class="recent-card"
+        classList={{ disabled: elsewhere(e), pinned: !!e.pinned }}
+        onContextMenu={(ev) =>
+          openContextMenu(ev, [
+            { label: t("recent.open"), run: () => void pick(e) },
+            ...(elsewhere(e) ? [] : [{ label: t("tpl.add"), run: () => void addTemplate(e) }]),
+            { label: t(e.pinned ? "recent.unpin" : "recent.pin"), run: () => togglePinned(e) },
+            { label: t("recent.remove"), run: () => forgetRecent(e) },
+          ])
+        }
+      >
         <button class="recent-open" disabled={elsewhere(e)} title={e.path} onClick={() => void pick(e)}>
           <span class="recent-thumb">
             <Show when={e.thumb} fallback={<span class="recent-ext">{e.path.slice(e.path.lastIndexOf(".") + 1)}</span>}>

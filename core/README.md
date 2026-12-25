@@ -50,12 +50,13 @@ Durations measured on an i7-6820HQ (4 cores), Turbo disabled, `JOBS=2`:
 
 | | raw | gzip -9 | brotli -q 11 |
 |---|---|---|---|
-| `kernel.wasm` | 22.5 MiB (23.5 MB) | 6.8 MiB | 4.7 MiB |
+| `kernel.wasm` | 22.9 MiB (24.0 MB) | 6.9 MiB | — |
 
 History: 18.9 MiB (5.9 MiB gzip) before the Surfaces workshop; multi-body, surfaces, sweep and loft, fill, surface
-editing and analyses (2026-11) added 1.1 MiB raw, 0.3 MiB gzip; FreeCAD / SolidCraft exchange, STEP feature
-recognition, patterns on points and along a curve and extrusion up to a face (2026.2) added 2.5 MiB raw, 0.6 MiB gzip.
-`packages/kernel-wasm/test/size.test.ts` enforces a budget (24 MiB raw, 7.5 MiB gzip): raise it on purpose, and update this table.
+editing and analyses (2026-11) added 1.1 MiB raw, 0.3 MiB gzip (20.0 MiB, 6.2 MiB gzip, 4.3 MiB brotli). Release
+2026.3.0 reached 22.5 MiB (6.8 MiB gzip); mesh bodies with Manifold (2026-12) added 0.44 MiB raw, 0.16 MiB gzip.
+`packages/kernel-wasm/test/size.test.ts` enforces a budget (24 MiB raw, 7.5 MiB gzip): raise it on purpose, and update
+this table.
 
 The module contains STEP reading and writing, STL writing, HLR (drawings) and topological naming. Its size comes from the pruning of OCCT: no Visualization, no Application Framework, no XCAF (see [CONCEPTION.md](CONCEPTION.md), "Pruned OCCT"). The JS bootstrap code weighs 105 KiB.
 

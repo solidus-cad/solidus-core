@@ -85,7 +85,7 @@ export function syncExternalRefs(partId: string): number {
     const sk = f.sketch;
     if (!sk) continue;
     const plane = sk.plane.external;
-    if (plane && !plane.frozen) {
+    if (plane && !plane.frozen && !plane.suspended) {
       const r = resolve(plane, retry);
       if (r === null) setBroken(plane, true);
       else if (r) {
@@ -104,7 +104,7 @@ export function syncExternalRefs(partId: string): number {
     }
     for (const g of sk.geometry) {
       const ref = g.projected;
-      if (ref?.kind !== "external" || ref.frozen) continue;
+      if (ref?.kind !== "external" || ref.frozen || ref.suspended) continue;
       const r = resolve(ref, retry);
       if (r === null) {
         setBroken(ref, true);
@@ -158,7 +158,7 @@ export function linkTitle(f: Feature): string {
   for (const l of sketchLinks(f)) {
     const a = assemblyDoc(l.asm);
     const leaf = a ? asmLeaves(a).find((x) => x.key === l.path) : undefined;
-    names.add(`${leaf?.name ?? "?"}${l.broken ? ` (${t("link.broken")})` : ""}`);
+    names.add(`${leaf?.name ?? "?"}${l.broken ? ` (${t("link.broken")})` : l.suspended ? ` (${t("link.suspended")})` : ""}`);
   }
   return `${t("link.title")} : ${[...names].join(", ")}`;
 }
@@ -171,4 +171,91 @@ export function freezeLinks(doc: PartDocument, featureId?: string): void {
     delete f.sketch.plane.external;
     for (const g of f.sketch.geometry) if (g.projected?.kind === "external") g.projected.frozen = true;
   }
+}
+
+// --- List of the external references (in-context design) -----------------------------------
+
+/** One external reference of a part: sketch plane or projected edge of a sketch, linked to another occurrence. */
+export interface LinkEntry {
+  featureId: string;
+  featureName: string;
+  /** Sketch plane on a face of another part, or projected edge. */
+  kind: "plane" | "edge";
+  /** Projected geometry (edges). */
+  geoId?: string;
+  /** Context assembly and source occurrence (path). */
+  asm: string;
+  path: string;
+  sourceName: string;
+  state: "ok" | "broken" | "suspended";
+}
+
+/** Name of the source occurrence of a link ("?" if the assembly is closed or the occurrence gone). */
+function sourceName(l: ExternalLink): string {
+  const a = assemblyDoc(l.asm);
+  return (a ? asmLeaves(a).find((x) => x.key === l.path)?.name : undefined) ?? "?";
+}
+
+const stateOf = (l: ExternalLink): LinkEntry["state"] => (l.suspended ? "suspended" : l.broken ? "broken" : "ok");
+
+/** External references (not broken by the user) of a part, in the order of its features. */
+export function partLinks(doc: PartDocument): LinkEntry[] {
+  const out: LinkEntry[] = [];
+  for (const f of doc.features) {
+    const sk = f.sketch;
+    if (!sk) continue;
+    const pl = sk.plane.external;
+    if (pl) out.push({ featureId: f.id, featureName: f.name, kind: "plane", asm: pl.asm, path: pl.path, sourceName: sourceName(pl), state: stateOf(pl) });
+    for (const g of sk.geometry) {
+      const r = g.projected;
+      if (r?.kind !== "external" || r.frozen) continue;
+      out.push({ featureId: f.id, featureName: f.name, kind: "edge", geoId: g.id, asm: r.asm, path: r.path, sourceName: sourceName(r), state: stateOf(r) });
+    }
+  }
+  return out;
+}
+
+/** Links of a part selected by feature (all if absent) and projected geometry (all of the feature if absent). */
+function eachLink(doc: PartDocument, run: (l: ExternalLink, f: Feature, geoId?: string) => void, featureId?: string, geoId?: string): void {
+  for (const f of doc.features) {
+    const sk = f.sketch;
+    if (!sk || (featureId && f.id !== featureId)) continue;
+    if (sk.plane.external && (!geoId || geoId === "plane")) run(sk.plane.external, f);
+    for (const g of sk.geometry) {
+      if (g.projected?.kind !== "external" || g.projected.frozen || (geoId && g.id !== geoId)) continue;
+      run(g.projected, f, g.id);
+    }
+  }
+}
+
+/** « Figer »: the links stay, but are no longer updated (or are updated again, `on` false). */
+export function suspendLinks(doc: PartDocument, on: boolean, featureId?: string, geoId?: string): void {
+  eachLink(
+    doc,
+    (l) => {
+      if (on) l.suspended = true;
+      else delete l.suspended;
+    },
+    featureId,
+    geoId,
+  );
+}
+
+/** « Rompre le lien » of one reference (plane: the face stays where it is; edge: the geometry stays frozen). */
+export function breakLink(doc: PartDocument, featureId: string, geoId?: string): void {
+  const f = doc.features.find((x) => x.id === featureId);
+  if (!f?.sketch) return;
+  if (!geoId || geoId === "plane") delete f.sketch.plane.external;
+  if (!geoId) return freezeLinks(doc, featureId);
+  const g = f.sketch.geometry.find((x) => x.id === geoId);
+  if (g?.projected?.kind === "external") g.projected.frozen = true;
+}
+
+/** Occurrence state for the assembly tree: links of its part ("broken" wins, then "ok", then "suspended"). */
+export function partLinkState(partId: string): LinkEntry["state"] | null {
+  const doc = partDoc(partId);
+  if (!doc || !hasLinks(doc)) return null;
+  const states = partLinks(doc).map((e) => e.state);
+  if (!states.length) return null;
+  return states.includes("broken") ? "broken" : states.includes("ok") ? "ok" : "suspended";
 }

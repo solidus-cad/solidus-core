@@ -13,6 +13,8 @@ import {
   type SkGeometry,
 } from "@solidus-cad/sdk";
 import { flatten, project } from "./bspline.ts";
+import { rigidPrimitives } from "./blocks.ts";
+import { expandPatterns, withoutPatternCopies } from "./pattern.ts";
 
 export interface SolveOptions {
   /** Global parameters used to evaluate the dimensions. */
@@ -64,6 +66,10 @@ export const AXIS_LINES: SkGeometry[] = [
 
 /** Sketch solver (PlaneGCS, the FreeCAD solver, compiled to WASM). */
 export class SketchSolver {
+  /** Primitives and free parameters of the last solve: read by the constraint diagnosis (diagnose.ts). */
+  lastPrimitives: readonly Prim[] = [];
+  lastParams: ReadonlyMap<string, number> = new Map();
+
   private constructor(private readonly gcs: GcsWrapper) {}
 
   static async create(wasmUrl?: string): Promise<SketchSolver> {
@@ -71,11 +77,22 @@ export class SketchSolver {
     return new SketchSolver(new GcsWrapper(new mod.GcsSystem(), mod));
   }
 
-  solve(sketch: SketchData, opts: SolveOptions = {}): SolveResult {
+  solve(input: SketchData, opts: SolveOptions = {}): SolveResult {
+    // Live patterns: the solver sees the source elements only, the copies are regenerated from the solved geometry.
+    if (!input.patterns?.length && !input.geometry.some((g) => g.pattern)) return this.solveBase(input, opts, new Set());
+    const { sketch, held } = withoutPatternCopies(input);
+    const r = this.solveBase(sketch, opts, held);
+    const expanded = expandPatterns(r.geometry, input.patterns, opts.scope ?? new Map());
+    return { ...r, geometry: expanded.geometry, dimensionErrors: { ...r.dimensionErrors, ...expanded.errors } };
+  }
+
+  /** `held`: points fixed where they are (pattern copies still used by the sketch's own geometry). */
+  private solveBase(sketch: SketchData, opts: SolveOptions, held: Set<string>): SolveResult {
     const gcs = this.gcs;
     gcs.clear_data();
     const byId = new Map<string, SkGeometry>([...AXIS_LINES, ...sketch.geometry].map((g) => [g.id, g]));
     const fixed = new Set(sketch.constraints.flatMap((c) => (c.type === "fix" ? [c.point] : [])));
+    for (const id of held) fixed.add(id);
     // Geometry projected from the model: fixed.
     for (const g of sketch.geometry) {
       if (!g.projected) continue;
@@ -149,6 +166,10 @@ export class SketchSolver {
         }
       }
     }
+    // Block instances: rigid bodies (insertion point + one free angle each).
+    const rigid = rigidPrimitives(sketch);
+    for (const q of rigid.params) gcs.push_sketch_param(q.name, q.value, false);
+    prims.push(...(rigid.prims as unknown as Prim[]));
     // Splines: their poles are points of the sketch. The spline itself is only needed by "point on curve".
     const splines = new Set(
       sketch.constraints.flatMap((c) => (c.type === "pointOnCurve" && byId.get(c.curve)?.type === "bspline" ? [c.curve] : [])),
@@ -265,6 +286,9 @@ export class SketchSolver {
         case "symmetric":
           prims.push({ ...p, type: "p2p_symmetric_ppl", p1_id: c.a, p2_id: c.b, l_id: c.axis } as Prim);
           break;
+        case "coincident":
+          prims.push({ ...p, type: "p2p_coincident", p1_id: c.a, p2_id: c.b } as Prim);
+          break;
         case "fix":
           break; // handled by `fixed` on the point
       }
@@ -295,6 +319,8 @@ export class SketchSolver {
     const status = gcs.solve();
     const ok = status === SolveStatus.Success || status === SolveStatus.Converged;
     if (ok) gcs.apply_solution();
+    this.lastPrimitives = prims;
+    this.lastParams = gcs.get_sketch_param_values();
 
     const solved = new Map(gcs.sketch_index.get_primitives().map((p) => [p.id, p as unknown as Dict]));
     const geometry = sketch.geometry.map((g): SkGeometry => {

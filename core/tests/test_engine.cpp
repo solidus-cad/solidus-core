@@ -115,6 +115,72 @@ TEST_CASE("reports an edge that no longer exists", "[engine][refs]") {
   CHECK(r.statuses[1].error == "Arête introuvable : le modèle a changé en amont, sélectionnez-la à nouveau");
 }
 
+TEST_CASE("recompute report: lost reference with its kind, index, name and point", "[engine][refs][report]") {
+  Engine e;
+  Json f = feature("f1", "chamfer", {{"distance", 2.0}});
+  f["refs"] = Json::array({Json{{"kind", "edge"}, {"p", {50, 0, 40}}, {"size", 100}},
+                           Json{{"kind", "edge"}, {"p", {500, 0, 40}}, {"size", 100}, {"name", "e(f9/front|f9/top)"}}});
+  const RecomputeOutput r = e.recompute(document({block(), f}));
+  REQUIRE_FALSE(r.statuses[1].ok);
+  CHECK(r.statuses[1].code == "referenceLost");
+  const Json& d = r.statuses[1].details;
+  CHECK(d.at("kind") == "edge");
+  CHECK(d.at("index") == 1);
+  CHECK(d.at("name") == "e(f9/front|f9/top)");
+  CHECK(d.at("p").at(0).get<double>() == 500);
+  CHECK_FALSE(d.contains("group"));
+  // Added to the protocol: error unchanged, code and details next to it; nothing on a feature that succeeds.
+  const Json j = r.toJson();
+  CHECK(j["statuses"][1]["error"] == "Arête introuvable : le modèle a changé en amont, sélectionnez-la à nouveau");
+  CHECK(j["statuses"][1]["code"] == "referenceLost");
+  CHECK(j["statuses"][1]["details"]["index"] == 1);
+  CHECK_FALSE(j["statuses"][0].contains("code"));
+  CHECK_FALSE(j["statuses"][0].contains("details"));
+}
+
+TEST_CASE("recompute report: codes of the usual failures", "[engine][report]") {
+  Engine e;
+  // Fillet too large for the block.
+  RecomputeOutput r = e.recompute(document({block(), fillet(500)}));
+  CHECK(r.statuses[1].code == "filletFailed");
+  // Parameter in error: the parameter is named.
+  Json f = feature("f0", "box", {{"depth", 60.0}, {"height", 40.0}, {"x", 0.0}, {"y", 0.0}, {"z", 0.0}, {"op", "add"}});
+  f["params"]["width"] = "L";
+  f["errors"]["width"] = "Paramètre inconnu « L »";
+  r = e.recompute(document({f}));
+  CHECK(r.statuses[0].code == "parameterInvalid");
+  CHECK(r.statuses[0].details.at("param") == "width");
+  // Unknown feature, missing body.
+  CHECK(e.recompute(document({feature("f0", "teapot", {})})).statuses[0].code == "unknownFeature");
+  Json lost = hole(15, 100, "f1");
+  lost["body"] = "gone";
+  CHECK(e.recompute(document({block(), lost})).statuses[1].code == "bodyMissing");
+  // Shell of zero thickness.
+  r = e.recompute(document({block(), feature("f1", "shell", {{"thickness", 0.0}, {"direction", "inside"}})}));
+  CHECK(r.statuses[1].code == "zeroThickness");
+  CHECK(r.statuses[1].details.at("param") == "thickness");
+  // Extrusion of a sketch that does not exist (or failed).
+  r = e.recompute(document({feature("f1", "extrude", {{"sketch", "nope"}, {"mode", "blind"}, {"depth", 10.0}, {"reverse", "no"}, {"op", "add"}})}));
+  CHECK(r.statuses[0].code == "sketchMissing");
+  CHECK(r.statuses[0].details.at("sketch") == "nope");
+  // Error prepared by the client (sketch solver…): classified from its message.
+  Json pre = block();
+  pre["error"] = "L'esquisse ne contient aucun contour fermé";
+  CHECK(e.recompute(document({pre})).statuses[0].code == "sketchNotClosed");
+}
+
+TEST_CASE("recompute report: classification of messages without code", "[engine][report]") {
+  CHECK(classifyError("Arête introuvable : désignez-la à nouveau").first == "referenceLost");
+  CHECK(classifyError("Face introuvable : le modèle a changé").second.at("kind") == "face");
+  CHECK(classifyError("L'esquisse de section ne contient aucun contour fermé").first == "sketchNotClosed");
+  CHECK(classifyError("L'opération booléenne a échoué").first == "booleanFailed");
+  CHECK(classifyError("Choisissez la face d'arrivée").first == "upToFaceNotFound");
+  CHECK(classifyError("Face d'arrivée invalide").first == "upToFaceNotFound");
+  CHECK(classifyError("Le chanfrein a échoué").first == "chamferFailed");
+  CHECK(classifyError("BRep_API: command not done (StdFail_NotDone)", "fillet").first == "filletFailed");
+  CHECK(classifyError("Quelque chose d'autre").first == "failed");
+}
+
 TEST_CASE("resolves a reference by its topological name", "[engine][refs]") {
   Engine e;
   // Wrong point, correct name: the name wins.
@@ -171,6 +237,21 @@ TEST_CASE("fine mesh for CAM, independent of the display", "[engine][mesh]") {
   CHECK(e.mesh().indices.size() == shown);
   e.recompute(document({block(), hole()}));
   CHECK(e.mesh().indices.size() == shown);
+}
+
+TEST_CASE("coarser display mesh with a minimum deflection, same faces", "[engine][mesh]") {
+  Engine fine;
+  REQUIRE(allOk(fine.recompute(document({block(), hole()}))));
+  Engine coarse;
+  Json input = document({block(), hole()});
+  input["minDeflection"] = 2.0;
+  const RecomputeOutput r = coarse.recompute(input);
+  REQUIRE(allOk(r));
+  CHECK(coarse.mesh().indices.size() < fine.mesh().indices.size());
+  // Same faces and edges, in the same order: the names (constraints, colors) stay valid.
+  CHECK(coarse.mesh().faceGroups.size() == fine.mesh().faceGroups.size());
+  CHECK(coarse.mesh().edgeGroups.size() == fine.mesh().edgeGroups.size());
+  CHECK(r.faceNames.size() == 7);
 }
 
 TEST_CASE("accepts new features in the registry", "[engine]") {

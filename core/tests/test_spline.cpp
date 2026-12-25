@@ -131,3 +131,43 @@ TEST_CASE("invalid spline: explicit error", "[spline]") {
   Json sk = sketchOf(archPoints(), {{"s", bad}, {"l", {{"type", "line"}, {"p1", "a"}, {"p2", "b"}}}}, Json::array({region({ref("l"), ref("s", true)})}));
   CHECK(errorOf(e.recompute(document({sk, extrude(10)})), "sk") == "Spline d'esquisse invalide");
 }
+
+TEST_CASE("periodic spline revolved far from the axis: a full solid, not an empty body", "[spline]") {
+  Engine e;
+  // Same rounded closed curve as above, moved to x ∈ [70, 130]; area A measured by an extrusion of 1, then the
+  // revolution about the vertical axis of the sketch must give 2π · 100 · A (Pappus, the curve is symmetric about x = 100).
+  Json closed = {{"type", "bspline"}, {"poles", {"p0", "p1", "p2", "p3"}}, {"degree", 3}, {"knots", {0, 1, 2, 3, 4}}, {"mults", {1, 1, 1, 1, 1}}, {"periodic", true}};
+  Json sk = sketchOf({{"p0", {70, -30}}, {"p1", {130, -30}}, {"p2", {130, 30}}, {"p3", {70, 30}}}, {{"c", closed}}, Json::array({region({ref("c")})}));
+  const RecomputeOutput flat = e.recompute(document({sk, extrude(1)}));
+  REQUIRE(allOk(flat));
+  const double area = flat.mass->volume;
+  REQUIRE(area > 0);
+  const RecomputeOutput r = e.recompute(document({sk, feature("rv", "revolve", {{"sketch", "sk"}, {"axis", "axis:V"}, {"angle", 360.0}, {"op", "add"}})}));
+  INFO(errorOf(r, "rv"));
+  REQUIRE(allOk(r));
+  CHECK(BRepCheck_Analyzer(*e.partShape("")).IsValid());
+  CHECK_THAT(r.mass->volume, WithinRel(2 * std::numbers::pi * 100 * area, 1e-3));
+  // Half a turn: half the volume.
+  const RecomputeOutput half = e.recompute(document({sk, feature("rv", "revolve", {{"sketch", "sk"}, {"axis", "axis:V"}, {"angle", 180.0}, {"op", "add"}})}));
+  REQUIRE(allOk(half));
+  CHECK_THAT(half.mass->volume, WithinRel(std::numbers::pi * 100 * area, 1e-3));
+}
+
+TEST_CASE("periodic spline revolved: clockwise poles and a sketch on XZ give the same solid", "[spline]") {
+  Engine e;
+  Json closed = {{"type", "bspline"}, {"poles", {"p0", "p1", "p2", "p3"}}, {"degree", 3}, {"knots", {0, 1, 2, 3, 4}}, {"mults", {1, 1, 1, 1, 1}}, {"periodic", true}};
+  // Clockwise order of the poles.
+  Json pts = {{"p0", {70, -30}}, {"p1", {70, 30}}, {"p2", {130, 30}}, {"p3", {130, -30}}};
+  Json revolve = feature("rv", "revolve", {{"sketch", "sk"}, {"axis", "axis:V"}, {"angle", 360.0}, {"op", "add"}});
+  const RecomputeOutput flat = e.recompute(document({sketchOf(pts, {{"c", closed}}, Json::array({region({ref("c")})})), extrude(1)}));
+  REQUIRE(allOk(flat));
+  const double area = std::abs(flat.mass->volume);
+  for (bool xz : {false, true}) {
+    Json sk = sketchOf(pts, {{"c", closed}}, Json::array({region({ref("c")})}));
+    if (xz) sk["sketch"]["frame"] = {{"origin", {0, 0, 0}}, {"xDir", {1, 0, 0}}, {"yDir", {0, 0, 1}}, {"normal", {0, -1, 0}}};
+    const RecomputeOutput r = e.recompute(document({sk, revolve}));
+    INFO((xz ? "XZ " : "XY ") << errorOf(r, "rv"));
+    REQUIRE(allOk(r));
+    CHECK_THAT(r.mass->volume, WithinRel(2 * std::numbers::pi * 100 * area, 1e-3));
+  }
+}

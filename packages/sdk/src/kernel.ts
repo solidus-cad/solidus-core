@@ -34,15 +34,50 @@ export interface MeshBody {
   id: string;
   faces: [number, number];
   edges: [number, number];
-  /** Body kind: closed volume, or surface (open shell, shown double-sided). Absent: solid. */
-  kind?: "solid" | "surface";
+  /**
+   * Body kind: closed volume, surface (open shell, shown double-sided) or mesh (triangles imported from STL, OBJ or
+   * 3MF: not a target of the solid features). Absent: solid.
+   */
+  kind?: "solid" | "surface" | "mesh";
   /** Body used by a feature (thickened surface, cutting tool...): hidden by default in the view. */
   consumed?: boolean;
 }
 
 export type FeatureStatus =
   | { id: string; ok: true }
-  | { id: string; ok: false; error: string };
+  | {
+      id: string;
+      ok: false;
+      error: string;
+      /**
+       * Stable code of the cause (absent from an older kernel): referenceLost, sketchNotClosed, sketchMissing,
+       * planeMissing, featureMissing, booleanFailed, filletFailed, chamferFailed, shellFailed, upToFaceNotFound,
+       * upToVertexNotFound, zeroThickness, zeroLength, nonPositiveValue, parameterInvalid, parameterMissing, bodyMissing,
+       * wrongBodyKind, unknownFeature, kernelFailed, failed. See core/CONCEPTION.md, "Recompute report".
+       */
+      code?: string;
+      details?: FeatureErrorDetails;
+    };
+
+/** Details of a failure (recompute report): which reference, parameter, sketch or feature is involved. */
+export interface FeatureErrorDetails {
+  /** Lost reference: its kind, its index in `Feature.refs`, its group, its topological name, point and size. */
+  kind?: "edge" | "face" | "vertex";
+  index?: number;
+  group?: string;
+  name?: string;
+  p?: [number, number, number];
+  size?: number;
+  /** Parameter involved (key of `Feature.params`) and its value. */
+  param?: string;
+  value?: number;
+  reason?: string;
+  /** Sketch or feature referenced by the failed feature and missing (or itself in error). */
+  sketch?: string;
+  feature?: string;
+  /** OCCT exception type (kernelFailed). */
+  exception?: string;
+}
 
 export interface MassProperties {
   volume: number;
@@ -124,6 +159,11 @@ export interface RecomputeOptions {
   meshBefore?: string;
   /** Also read the bodies as they are BEFORE this feature (id): those it can target while being edited. */
   bodiesBefore?: string;
+  /**
+   * Lower bound of the display mesh deflection (mm): a part shown in a large assembly gets fewer triangles. Faces
+   * and edges keep their identifiers and names; only the triangulation is coarser.
+   */
+  minDeflection?: number;
 }
 
 /** Curvature shown by the surface analysis (mm⁻¹; mm⁻² for the Gaussian curvature). */
@@ -166,8 +206,10 @@ export interface KernelClient {
   /** Continuity along an edge (topological name) between its two faces, at points spread along it (optional). */
   continuity?(doc: PartDocument, edge: string): Promise<ContinuitySample[]>;
   /**
-   * Analysis request on the last recompute of `doc` (cad-core Engine::query, core/document/query.cpp): feature
-   * recognition on a STEP body. JSON in and out (optional depending on the kernel).
+   * Analysis request on the last recompute of `doc` (cad-core Engine::query, core/document/query.cpp): mesh regions,
+   * primitive fitted on a mesh region, section of the meshes, deviation map, feature recognition, exact planar sections
+   * (`PlanarSectionsRequest`, planarSections.ts). JSON in and out
+   * (optional depending on the kernel).
    */
   query?(doc: PartDocument, request: KernelQuery): Promise<unknown>;
   /** Frees the cached results of a closed document (optional depending on the kernel). */

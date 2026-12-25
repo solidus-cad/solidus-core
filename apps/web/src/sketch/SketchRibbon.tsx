@@ -10,6 +10,8 @@ import {
   dimensionSelection,
   finishSpline,
   mirrorSelection,
+  startPattern,
+  unlinkMirror,
   setSession,
   session,
   setTool,
@@ -20,6 +22,8 @@ import {
   type DimensionTool,
   type Tool,
 } from "./session.ts";
+import { pickDxfFile } from "./dxfImport.ts";
+import { blockPicking, cancelBlockPick, startCreateBlock } from "./blocks.ts";
 
 const svg = (body: string) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round">${body}</svg>`;
@@ -64,6 +68,7 @@ export const SKETCH_GROUPS: { label?: TKey; buttons: Btn[]; stacked?: boolean }[
       tool("line", "sk.line", svg('<path d="M4 20 20 4"/><circle cx="4" cy="20" r="1.6"/><circle cx="20" cy="4" r="1.6"/>')),
       tool("rect", "sk.rect", svg('<rect x="4" y="6" width="16" height="12"/>')),
       tool("rectCenter", "sk.rectCenter", svg('<rect x="4" y="6" width="16" height="12"/><path d="M4 6l16 12" stroke-dasharray="2 2"/><circle cx="12" cy="12" r="1.4"/>')),
+      tool("slot", "sk.slot", svg('<path d="M8 7h8a5 5 0 0 1 0 10H8A5 5 0 0 1 8 7z"/><path d="M8 12h8" stroke-dasharray="2 2"/>')),
       tool("circle", "sk.circle", svg('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="1.2"/>')),
       tool("arc", "sk.arc", svg('<path d="M5 17a8 8 0 0 1 14 0"/><circle cx="12" cy="17" r="1.2"/>')),
       tool("spline", "sk.spline", svg('<path d="M3 18c4-12 8 4 12-6s5-6 6-6"/><circle cx="3" cy="18" r="1.4"/><circle cx="21" cy="6" r="1.4"/>')),
@@ -106,10 +111,15 @@ export const SKETCH_GROUPS: { label?: TKey; buttons: Btn[]; stacked?: boolean }[
     stacked: true,
     buttons: [
       tool("project", "sk.project", svg('<path d="M4 18h16"/><path d="M8 6h8l3 4H5z" stroke-dasharray="2 1.5"/><path d="M12 10v7M10 15l2 2 2-2"/>')),
+      { label: "dxf.import", icon: svg('<path d="M4 4h10l6 6v10H4z"/><path d="M14 4v6h6"/><path d="M7 17l3-4 2 2 3-4"/>'), run: pickDxfFile, action: "sketch.importDxf" },
       tool("trim", "sk.trim", svg('<path d="M4 12h16M12 4v16" /><path d="M14 6l4 4M18 6l-4 4" stroke="#c43c3c"/>')),
       tool("fillet", "sk.fillet", svg('<path d="M5 20V12a7 7 0 0 1 7-7h7"/><path d="M5 5h4M5 5v4" stroke-dasharray="1.5 2"/>')),
       { label: "sk.offset2", icon: svg('<rect x="7" y="7" width="10" height="10"/><rect x="3" y="3" width="18" height="18" stroke-dasharray="2.5 2"/>'), run: () => setSession("offsetOpen", true), action: "sketch.offset" },
       { label: "sk.mirror", icon: svg('<path d="M12 3v18" stroke-dasharray="2 2"/><path d="M9 7 4 17h5zM15 7l5 10h-5z"/>'), run: mirrorSelection, active: () => session.tool === "mirror", action: "sketch.mirror" },
+      { label: "sk.blk.make", icon: svg('<rect x="3" y="3" width="8" height="8"/><rect x="13" y="13" width="8" height="8" stroke-dasharray="2 1.5"/><path d="M11 7h4v6"/><circle cx="3" cy="11" r="1.4"/>'), run: startCreateBlock, active: () => !!blockPicking(), action: "sketch.block" },
+      { label: "sk.patternLinear", icon: svg('<rect x="3" y="9" width="5" height="6"/><rect x="10" y="9" width="5" height="6" stroke-dasharray="2 1.5"/><rect x="17" y="9" width="4" height="6" stroke-dasharray="2 1.5"/>'), run: () => startPattern("linear"), active: () => session.tool === "pattern" && session.pattern?.kind === "linear", action: "sketch.patternLinear" },
+      { label: "sk.patternCircular", icon: svg('<circle cx="12" cy="12" r="7" stroke-dasharray="2 2"/><circle cx="12" cy="5" r="2"/><circle cx="18.1" cy="15.5" r="2" stroke-dasharray="1.5 1"/><circle cx="5.9" cy="15.5" r="2" stroke-dasharray="1.5 1"/>'), run: () => startPattern("circular"), active: () => session.tool === "pattern" && session.pattern?.kind === "circular", action: "sketch.patternCircular" },
+      { label: "sk.unlinkMirror", icon: svg('<path d="M12 3v18" stroke-dasharray="2 2"/><path d="M9 7 4 17h5M15 7l5 10h-5"/><path d="M8 4l8 16" stroke="#c43c3c"/>'), run: unlinkMirror, action: "sketch.unlinkMirror" },
       { label: "tree.delete", icon: svg('<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>'), run: deleteSelection, action: "sketch.delete" },
     ],
   },
@@ -166,6 +176,7 @@ registerActions([
     locked: true,
     run: () => {
       // A spline being drawn is ended (kept), any other pending drawing is cancelled.
+      if (blockPicking()) return cancelBlockPick();
       if (finishSpline()) return;
       if (session.pending) setSession("pending", null);
       else if (session.tool !== "select") setTool("select");

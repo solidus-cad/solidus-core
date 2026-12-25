@@ -13,9 +13,9 @@ use tauri::WebviewWindow;
 /// Time left to sign in in the browser.
 const WAIT: Duration = Duration::from_secs(300);
 const CALLBACK: &str = "/auth/callback";
-const PAGE: &str = "<!doctype html><html><head><meta charset=\"utf-8\"><title>Solidus</title></head>\
+const PAGE: &str = "<!doctype html><html><head><meta charset=\"utf-8\"><title>cadycam</title></head>\
 <body style=\"font:16px system-ui,sans-serif;text-align:center;margin-top:20vh;color:#222\">\
-<h1 style=\"font-size:22px\">Solidus</h1><p>Vous pouvez fermer cet onglet et revenir à l'application.</p>\
+<h1 style=\"font-size:22px\">cadycam</h1><p>Vous pouvez fermer cet onglet et revenir à l'application.</p>\
 <p style=\"color:#666\">You can close this tab and return to the application.</p></body></html>";
 
 /// Opens `authorize_url` (https; `{redirect}` is replaced by the encoded loopback address) in the default browser

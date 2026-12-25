@@ -12,8 +12,10 @@ import { editingSketch, state } from "./store.ts";
 import { SketchPanel } from "./sketch/SketchPanel.tsx";
 import { AssemblyTree } from "./assembly/AssemblyTree.tsx";
 import { Sketch3DPanel } from "./sketch3d/Sketch3DPanel.tsx";
+import { ExternalRefsDialog } from "./assembly/ExternalRefsDialog.tsx";
 import { BomDialog } from "./assembly/BomDialog.tsx";
 import { ReplaceDialog } from "./assembly/ReplaceDialog.tsx";
+import { OpenOptionsDialog } from "./docfiles/OpenOptionsDialog.tsx";
 import { ShortcutsDialog } from "./keymap/ShortcutsDialog.tsx";
 import { GestureMenu } from "./gestures/GestureMenu.tsx";
 import { GesturesDialog } from "./gestures/GesturesDialog.tsx";
@@ -27,6 +29,7 @@ import { openFlatPattern } from "./sheetmetal/flat.ts";
 import { registerAction } from "./store.ts";
 
 registerAction("sheetmetal.exportFlatDxf", () => void openFlatPattern());
+import { clearRecovery } from "./docfiles/recoverySession.ts";
 import { activeKind, canDropInto, confirmCloseAll, draggedDoc, dropInto, isDirty, returnToAssembly, ws } from "./workspace.ts";
 import { invokeDesktop, isDesktop } from "./desktop.ts";
 import { t } from "./i18n.ts";
@@ -44,6 +47,7 @@ import { CheckpointDialog, VersionPanel } from "./components/CheckpointDialog.ts
 import { RecentDialog } from "./docfiles/RecentDialog.tsx";
 import { ExportAssemblyDialog } from "./components/ExportAssemblyDialog.tsx";
 import { BatchExportDialog } from "./components/BatchExportDialog.tsx";
+import { PublishModelDialog } from "./components/PublishModelDialog.tsx";
 import { StepImportDialog } from "./components/StepImportDialog.tsx";
 import { ImportProgress } from "./components/ImportProgress.tsx";
 import { ImportFormatsDialog } from "./components/ImportFormatsDialog.tsx";
@@ -149,7 +153,8 @@ export function App() {
       if (asking) return;
       asking = true;
       void confirmCloseAll()
-        .then((ok) => (ok ? invokeDesktop("window_close_now") : undefined))
+        // Closed properly: nothing to bring back at the next start.
+        .then((ok) => (ok ? clearRecovery().then(() => invokeDesktop("window_close_now")) : undefined))
         .finally(() => (asking = false));
     };
   }
@@ -230,15 +235,18 @@ export function App() {
       <PluginForm />
       <AppearanceDialog />
       <BomDialog />
+      <ExternalRefsDialog />
       <CheckpointDialog />
       <RecentDialog />
       <ExportAssemblyDialog />
       <BatchExportDialog />
+      <PublishModelDialog />
       <StepImportDialog />
       <ImportFormatsDialog />
       <ConversionDialog />
       <For each={contributions("dialogs")}>{(d) => <Dynamic component={d.component} />}</For>
       <ReplaceDialog />
+      <OpenOptionsDialog />
       <MaterialDialog />
       <FlatPatternDialog />
       <FirstPartTour />

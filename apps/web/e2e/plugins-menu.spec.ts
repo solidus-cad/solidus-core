@@ -16,7 +16,7 @@ const open = async (page: import("@playwright/test").Page) => {
 
 test("plugins: Plugins menu disables a module, the choice is kept", async ({ page }) => {
   await open(page);
-  const tab = page.locator(".ribbon-tabs").getByRole("tab", { name: "Tôlerie" });
+  const tab = page.locator(".ribbon").getByRole("tab", { name: "Tôlerie" });
   await expect(tab).toBeVisible();
 
   await page.locator(".ribbon-settings").click();
@@ -27,5 +27,5 @@ test("plugins: Plugins menu disables a module, the choice is kept", async ({ pag
 
   await page.reload();
   await expect(page.locator(".statusbar")).toContainText("Prêt", { timeout: 30_000 });
-  await expect(page.locator(".ribbon-tabs").getByRole("tab", { name: "Tôlerie" })).toHaveCount(0);
+  await expect(page.locator(".ribbon").getByRole("tab", { name: "Tôlerie" })).toHaveCount(0);
 });

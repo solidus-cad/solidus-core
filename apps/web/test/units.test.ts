@@ -1,8 +1,13 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { evaluate } from "@solidus-cad/sdk";
 import { decodeLen, encodeLen, fmtArea, fmtLen, fmtVol, inchFraction, lenExpr, setInchFractions, setLengthUnit } from "../src/units.ts";
 
 const empty = new Map<string, number>();
+
+// The default unit follows the system language (inches for en-US): start from mm whatever the environment.
+beforeEach(() => {
+  setLengthUnit("mm");
+});
 
 afterEach(() => {
   setLengthUnit("mm");

@@ -86,7 +86,7 @@ fn resolve(config: &Config, dirs: &[PathBuf]) -> Option<PathBuf> {
 }
 
 /// A binary just downloaded and dropped in the folder has no execute bit (Unix): it is given one.
-fn make_executable(_path: &Path) {
+pub(crate) fn make_executable(_path: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -99,7 +99,7 @@ fn make_executable(_path: &Path) {
     }
 }
 
-fn tail(bytes: &[u8]) -> String {
+pub(crate) fn tail(bytes: &[u8]) -> String {
     let text = String::from_utf8_lossy(bytes);
     let start = text.len().saturating_sub(LOG_LIMIT);
     let start = (start..text.len()).find(|&i| text.is_char_boundary(i)).unwrap_or(text.len());
@@ -125,15 +125,53 @@ fn run(exe: &Path, args: &[&std::ffi::OsStr], dir: &Path) -> Result<(bool, Strin
     Ok((ran.success, ran.log))
 }
 
+/// Runs the converter with the conversion timeout and no standard input: exit code, success, timeout, log tail, duration.
 fn run_full(exe: &Path, args: &[&std::ffi::OsStr], dir: &Path) -> Result<Ran, String> {
+    let raw = spawn_wait(exe, args, dir, TIMEOUT, None)?;
+    let mut log = raw.out;
+    log.extend(raw.err);
+    Ok(Ran {
+        code: raw.status.and_then(|s| s.code()),
+        success: raw.status.is_some_and(|s| s.success()),
+        timed_out: raw.status.is_none(),
+        log: tail(&log),
+        ms: raw.ms,
+    })
+}
+
+/// Runs a program brought by the user (converter, post-processor) and waits for it, killing it past `timeout`,
+/// with `stdin` written to its standard input. Returns the exit status, its standard output and its error output.
+pub(crate) fn run_for(exe: &Path, args: &[&std::ffi::OsStr], dir: &Path, timeout: Duration, stdin: Option<Vec<u8>>) -> Result<(bool, Vec<u8>, Vec<u8>), String> {
+    let raw = spawn_wait(exe, args, dir, timeout, stdin)?;
+    match raw.status {
+        Some(status) => Ok((status.success(), raw.out, raw.err)),
+        None => Err(format!("{} interrompu après {} s", exe.file_name().unwrap_or_default().to_string_lossy(), timeout.as_secs())),
+    }
+}
+
+/// Raw end of a run: exit status (None if killed past the timeout), both outputs and the duration.
+struct RawRun {
+    status: Option<std::process::ExitStatus>,
+    out: Vec<u8>,
+    err: Vec<u8>,
+    ms: u64,
+}
+
+fn spawn_wait(exe: &Path, args: &[&std::ffi::OsStr], dir: &Path, timeout: Duration, stdin: Option<Vec<u8>>) -> Result<RawRun, String> {
     let mut child = Command::new(exe)
         .args(args)
         .current_dir(dir)
-        .stdin(Stdio::null())
+        .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("{} : {e}", exe.display()))?;
+    if let (Some(data), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let _ = pipe.write_all(&data);
+        });
+    }
     // Read both pipes in threads: a converter that fills one of them must not block.
     let mut out = child.stdout.take().ok_or("stdout")?;
     let mut err = child.stderr.take().ok_or("stderr")?;
@@ -148,35 +186,30 @@ fn run_full(exe: &Path, args: &[&std::ffi::OsStr], dir: &Path) -> Result<Ran, St
         b
     });
     let started = Instant::now();
-    let mut timed_out = false;
     let status = loop {
         if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
             break Some(s);
         }
-        if started.elapsed() > TIMEOUT {
+        if started.elapsed() > timeout {
             let _ = child.kill();
             let _ = child.wait();
-            timed_out = true;
             break None;
         }
         std::thread::sleep(Duration::from_millis(50));
     };
-    let mut log = out_thread.join().unwrap_or_default();
-    log.extend(err_thread.join().unwrap_or_default());
-    Ok(Ran {
-        code: status.and_then(|s| s.code()),
-        success: status.is_some_and(|s| s.success()),
-        timed_out,
-        log: tail(&log),
+    Ok(RawRun {
+        status,
+        out: out_thread.join().unwrap_or_default(),
+        err: err_thread.join().unwrap_or_default(),
         ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
     })
 }
 
 /// Folder of one conversion, removed when dropped.
-struct WorkDir(PathBuf);
+pub(crate) struct WorkDir(pub(crate) PathBuf);
 
 impl WorkDir {
-    fn new() -> std::io::Result<Self> {
+    pub(crate) fn new() -> std::io::Result<Self> {
         static COUNTER: AtomicU32 = AtomicU32::new(0);
         let dir = std::env::temp_dir().join(format!("solidus-convert-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
         std::fs::create_dir_all(&dir)?;
@@ -415,7 +448,7 @@ pub async fn converter_run(app: AppHandle, request: Request<'_>, config: State<'
     let from = header("x-from");
     let name = header("x-name").map(|n| percent_decoded(&n));
     let allow_errors = header("x-allow-errors").as_deref() == Some("1");
-    let exe = resolve(&config, &drop_dirs(&app)).ok_or("aucun convertisseur : déposez cadmpeg dans le dossier de Solidus")?;
+    let exe = resolve(&config, &drop_dirs(&app)).ok_or("aucun convertisseur : déposez cadmpeg dans le dossier de cadycam")?;
     let data = data.clone();
     let (outcome, bytes) = tauri::async_runtime::spawn_blocking(move || {
         let (exts, formats) = readable_with_formats(&exe);

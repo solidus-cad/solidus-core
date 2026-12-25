@@ -2,10 +2,11 @@ import { setMessage } from "../store.ts";
 import { t } from "../i18n.ts";
 import { isDesktop } from "../desktop.ts";
 import { openFile } from "./documents.ts";
+import { openModel } from "./community.ts";
 import { basename } from "./path.ts";
 
 /**
- * Desktop: documents opened from the file manager (double-click, "Open with Solidus"). The application passes them on
+ * Desktop: documents opened from the file manager (double-click, "Open with cadycam"). The application passes them on
  * its command line (file associations of apps/desktop/src-tauri/tauri.conf.json): `window.__CAD_OPEN__` for the
  * window that starts, and `window.__cadOpenFiles([...])` when Solidus is already running (single instance,
  * windows.rs `forward`). Paths are absolute, with forward slashes, like those of the file dialogs.
@@ -14,6 +15,12 @@ type LaunchWindow = { __CAD_OPEN__?: string[]; __cadOpenFiles?: (paths: string[]
 
 async function openAll(paths: string[]): Promise<void> {
   for (const path of paths) {
+    // Community model link (website « Open in the desktop app »), checked by files.rs `model_link`.
+    const model = /^cadycam:\/\/model\/([0-9a-f-]{36})$/.exec(path);
+    if (model) {
+      await openModel(model[1]!);
+      continue;
+    }
     try {
       if (!(await openFile(path))) setMessage(`${t("status.openError")} : ${basename(path)}`);
     } catch {

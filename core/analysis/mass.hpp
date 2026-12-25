@@ -24,6 +24,8 @@ struct MassProperties {
 
 /// Volume, area, centre of gravity and inertia (exact geometry, not the mesh).
 MassProperties massProperties(const TopoDS_Shape& shape);
+/// Same, for solids (exact geometry) and mesh bodies (their triangles) together; either may be null.
+MassProperties massProperties(const TopoDS_Shape* solids, const TopoDS_Shape* meshes);
 /// Surface (open shell): area and centroid of the area, zero volume, no inertia.
 MassProperties surfaceProperties(const TopoDS_Shape& shape);
 

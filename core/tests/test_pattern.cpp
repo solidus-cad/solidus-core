@@ -6,6 +6,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <numbers>
 #include <string>
 
@@ -153,4 +154,56 @@ TEST_CASE("curve pattern: copies turned with the tangent of the curve", "[patter
   const RecomputeOutput turned = e.recompute(document({base, slot, path, curvePattern(4, "equal", 0, "tangent")}));
   REQUIRE(allOk(turned));
   CHECK_THAT(turned.mass->volume, WithinAbs(plateVolume - 3 * 80 * 10 - 56 * 10, 1e-3));
+}
+
+namespace {
+
+/// Torus groove (bug report 13): circle r 8.3 centred 30.3 from the axis, in a YZ plane at x = 4 turned by `deg` about
+/// X, revolved about the horizontal axis of that sketch (a line through (4, 0, 0)); every copy meets the X axis at the
+/// same two places, so the copies of a circular pattern about X overlap there.
+Json torusSketch(std::string id, double deg) {
+  const double a = deg * kPi / 180, c = std::cos(a), s = std::sin(a);
+  Json f = feature(std::move(id), "sketch", {});
+  Json region = {{"outer", {{"reverse", false}, {"curves", Json::array({{{"id", "k"}, {"reversed", false}}})}}}, {"holes", Json::array()}};
+  f["sketch"] = {{"frame", {{"origin", {4, 0, 0}}, {"xDir", {0, c, s}}, {"yDir", {0, -s, c}}, {"normal", {1, 0, 0}}}},
+                 {"points", {{"o", {0, 30.3}}}},
+                 {"curves", {{"k", {{"type", "circle"}, {"c", "o"}, {"r", 8.3}}}}},
+                 {"regions", Json::array({region})},
+                 {"chains", Json::array()}};
+  return f;
+}
+Json torusCut(std::string id, std::string sketch) {
+  return feature(std::move(id), "revolve", {{"sketch", std::move(sketch)}, {"axis", "axis:H"}, {"angle", 360.0}, {"op", "cut"}});
+}
+Json cube() { return feature("f0", "box", {{"width", 100.0}, {"depth", 100.0}, {"height", 100.0}, {"x", -50.0}, {"y", -50.0}, {"z", -50.0}, {"op", "add"}}); }
+
+}  // namespace
+
+TEST_CASE("circular pattern of overlapping cut tools: every copy cuts (bug report 13)", "[pattern]") {
+  Engine e;
+  // One groove: torus 2π² · 30.3 · 8.3², fully inside the cube.
+  const double torus = 2 * kPi * kPi * 30.3 * 8.3 * 8.3;
+  const RecomputeOutput one = e.recompute(document({cube(), torusSketch("s0", 0), torusCut("h", "s0")}));
+  REQUIRE(allOk(one));
+  CHECK_THAT(one.mass->volume, WithinAbs(1e6 - torus, 1));
+  auto pattern = [&](double count, double angle) {
+    return e.recompute(document({cube(), torusSketch("s0", 0), torusCut("h", "s0"),
+                                 feature("p", "circularPattern", {{"feature", "h"}, {"axis", "X"}, {"count", count}, {"angle", angle}})}));
+  };
+  // Two grooves 120° apart, the same as a second groove drawn turned by 120°: they overlap near the X axis.
+  const RecomputeOutput two = pattern(2, 120);
+  REQUIRE(allOk(two));
+  const RecomputeOutput drawn = e.recompute(document({cube(), torusSketch("s0", 0), torusCut("h", "s0"), torusSketch("s1", 120), torusCut("c1", "s1")}));
+  REQUIRE(allOk(drawn));
+  CHECK_THAT(two.mass->volume, WithinAbs(drawn.mass->volume, 2e-3 * drawn.mass->volume));
+  const double overlap = 2 * torus - (1e6 - two.mass->volume);
+  REQUIRE(overlap > 0);
+  // Three grooves: the third copy cuts too (before, the merging of the result exhausted the memory and only the
+  // original groove was left). Removed volume between 3 tori minus the 3 pair overlaps and that plus one overlap.
+  const RecomputeOutput three = pattern(3, 360);
+  INFO(errorOf(three, "p"));
+  REQUIRE(allOk(three));
+  const double removed = 1e6 - three.mass->volume;
+  CHECK(removed > 3 * torus - 3 * overlap - 0.01 * torus);
+  CHECK(removed < 3 * torus - 2 * overlap + 0.01 * torus);
 }

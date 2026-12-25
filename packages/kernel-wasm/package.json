@@ -52,6 +52,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --dir test --exclude test/memory.test.ts",
     "test:memory": "vitest run test/memory.test.ts",
+    "test:models": "vitest run test/models.test.ts",
     "build": "tsc -p tsconfig.build.json",
     "clean": "node -e \"require('fs').rmSync('lib',{recursive:true,force:true})\"",
     "prepack": "pnpm clean && pnpm build && node ../../tools/prepack.mjs lib --kernel"

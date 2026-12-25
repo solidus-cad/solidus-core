@@ -6,7 +6,7 @@ import { combineInertia, rotateTensor, tensorOf, type M3 } from "./inertia.ts";
 import { circlePoints, type CirclePick, type DirectionPick, type SnapPoint, type Viewer } from "@solidus-cad/viewer";
 import { applyMaterial, editingSketch, setMaterial, state } from "./store.ts";
 import { activeKind, asmLeaves, occurrenceLabel, partDoc, redrawAssembly, setColorOverride, updatePartDoc, ws } from "./workspace.ts";
-import { addPmi, pmiFromAngle, pmiFromCircle, pmiFromDistance, pmiHover, pmiNotes, pmiShown, pmiView } from "./pmi.ts";
+import { addPmi, hvPlacement, pmiFromAngle, pmiFromCircle, pmiFromDistance, pmiHover, pmiHV, pmiNotes, pmiPending, pmiShown, pmiView, setPmiPending } from "./pmi.ts";
 
 /**
  * Tools workbench (formerly Measure), on the active part or assembly:
@@ -379,7 +379,9 @@ export function bindMeasure(v: Viewer): void {
     // A single non-zero delta: the axis branch would coincide with the diagonal, no need to duplicate it.
     const legs = measure.tool === "pmi" ? [] : axisLegs();
     const colored = legs.length > 1 ? legs.map((l) => ({ a: l.a, b: l.b, color: AXIS_COLORS[l.axis] })) : [];
-    v.setMeasureGraphics(pts, pts.length === 2 ? [[pts[0]!, pts[1]!]] : [], [], colored);
+    // Horizontal / vertical PMI being placed: the dimension previewed replaces the diagonal.
+    const diagonal = pts.length === 2 && !(measure.tool === "pmi" && pmiPending());
+    v.setMeasureGraphics(pts, diagonal ? [[pts[0]!, pts[1]!]] : [], [], colored);
   });
 
   // PMI tool: a measurement completed becomes an annotation, and the picking starts again.
@@ -389,12 +391,51 @@ export function bindMeasure(v: Viewer): void {
     const [a, b] = measure.points;
     const c = measure.circle;
     const [la, lb] = measure.lines;
+    const hv = pmiHV();
     untrack(() => {
+      if (mode === "distance" && a && b && hv) return; // placed with the cursor (below)
       if (mode === "distance" && a && b) addPmi(pmiFromDistance(v, a, b));
       else if (mode === "circle" && c) addPmi(pmiFromCircle(v, c));
       else if (mode === "angle" && la && lb) addPmi(pmiFromAngle(v, la, lb));
       else return;
       setMeasure({ points: [], circle: null, lines: [] });
+    });
+  });
+  // Horizontal / vertical PMI distance: after the two points, the cursor chooses horizontal or vertical and places the
+  // dimension line; a click adds it. The view clicks and moves go to the placement meanwhile.
+  let placing = false;
+  createEffect(() => {
+    const [a, b] = measure.points;
+    const on = measure.on && measure.tool === "pmi" && pmiMode() === "distance" && pmiHV() && !!a && !!b && activeKind() !== "drawing";
+    untrack(() => {
+      if (!on || !a || !b) {
+        if (placing) v.setAnalysisPicking(null);
+        placing = false;
+        setPmiPending(null);
+        return;
+      }
+      const base = pmiFromDistance(v, a, b);
+      let prev: V3 | null = null;
+      const place = (x: number, y: number) => {
+        const r = hvPlacement(v, a.point, b.point, x, y, prev);
+        if (!r) return;
+        prev = r.dir;
+        setPmiPending({ ...base, dir: r.dir, offset: r.offset });
+      };
+      // Start: above the two points (horizontal), as far as the default offset.
+      const sa = v.worldToScreen({ x: a.point[0], y: a.point[1], z: a.point[2] });
+      const sb = v.worldToScreen({ x: b.point[0], y: b.point[1], z: b.point[2] });
+      place((sa.x + sb.x) / 2, Math.min(sa.y, sb.y) - 40);
+      placing = true;
+      v.setAnalysisPicking({
+        move: place,
+        click: (x, y) => {
+          place(x, y);
+          const n = pmiPending();
+          if (n) addPmi(n);
+          setMeasure({ points: [], circle: null, lines: [] });
+        },
+      });
     });
   });
   // Kind changed: the picking in progress is dropped.
@@ -405,7 +446,10 @@ export function bindMeasure(v: Viewer): void {
     const shown = pmiShown() && activeKind() !== "drawing";
     void state.mass; // the part was recomputed: its faces may have moved
     const views = shown ? pmiNotes().map((n) => pmiView(v, n)).filter((x) => !!x) : [];
-    const hover = pmiHover();
+    const pending = pmiPending();
+    const pv = pending ? pmiView(v, pending) : null;
+    if (pv) views.push(pv);
+    const hover = pv ? pv.id : pmiHover();
     v.setPmiGraphics(
       views.filter((x) => !x.lost).flatMap((x) => x.segments),
       views.flatMap((x) => x.polylines),

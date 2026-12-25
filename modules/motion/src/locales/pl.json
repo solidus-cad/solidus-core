@@ -87,5 +87,9 @@
  "mot.noEncoder": "Ta przeglądarka nie umie kodować wideo (WebCodecs niedostępne).",
  "mot.webmFallback": "H.264 niedostępne: wideo zostanie zapisane jako WebM.",
  "mot.videoCancelled": "Anulowano eksport wideo.",
- "mot.videoSaved": "Zapisano wideo."
+ "mot.videoSaved": "Zapisano wideo.",
+ "mot.g.explode": "Rozstrzelenie",
+ "mot.explodeView": "Widok rozstrzelony",
+ "mot.explodePlay": "Odtwórz rozstrzelenie",
+ "mot.explodeAssemble": "Złóż ponownie"
 }

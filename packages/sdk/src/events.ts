@@ -20,6 +20,11 @@ export type AppEvent =
   /** Click on a UI element (visible label, never the content of a field). */
   | { type: "ui.click"; label: string; button: "left" | "right" }
   | { type: "doc.activate"; kind: string; name: string }
+  /**
+   * Home tab: shown (`first`: at the first opening of the application on this computer), or one of its ways to start
+   * chosen (new part or assembly, open, import, recent file, template, example, guided tour).
+   */
+  | { type: "home"; action: HomeAction }
   /** Feature opened for editing; `feature.end` on its confirmation or cancellation. */
   | { type: "feature.edit"; featureType: string; name: string; isNew: boolean }
   | { type: "feature.end"; featureType: string; name: string; outcome: "confirm" | "cancel" }
@@ -38,6 +43,8 @@ export type AppEvent =
   | { type: "library.search"; query: string; kind?: string; category?: string; hits: number }
   /** Library component used: inserted into an assembly, opened, or picked for a replacement. */
   | { type: "library.use"; familyId: string; configurationId: string; kind: string; target: "assembly" | "open" | "pick" };
+
+export type HomeAction = "shown" | "first" | "newPart" | "newAssembly" | "open" | "import" | "recent" | "template" | "example" | "tour";
 
 export type AppEventType = AppEvent["type"];
 

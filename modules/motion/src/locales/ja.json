@@ -87,5 +87,9 @@
  "mot.noEncoder": "このブラウザはビデオをエンコードできません（WebCodecsが利用不可）。",
  "mot.webmFallback": "H.264が利用不可：ビデオはWebMで保存されます。",
  "mot.videoCancelled": "ビデオのエクスポートを中止しました。",
- "mot.videoSaved": "ビデオを保存しました。"
+ "mot.videoSaved": "ビデオを保存しました。",
+ "mot.g.explode": "分解",
+ "mot.explodeView": "分解図",
+ "mot.explodePlay": "分解を再生",
+ "mot.explodeAssemble": "組み立て直す"
 }

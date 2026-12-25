@@ -360,6 +360,14 @@ button:disabled {
   white-space: nowrap;
 }
 
+/* cadycam cube in front of the product name (same drawing as the application icon). */
+.brand-logo {
+  width: 18px;
+  height: 18px;
+  margin-right: 6px;
+  vertical-align: -4px;
+}
+
 /* "beta" next to the product name: small, lighter, same colour as the name */
 .brand-beta {
   margin-left: 4px;
@@ -788,10 +796,131 @@ kbd {
 }
 
 .ribbon-tabs button {
-  padding: 5px 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
   background: none;
   border: 0;
   border-bottom: 2px solid transparent;
+}
+
+/* Icon in front of the tab name. */
+.ribbon-tabs .tab-icon {
+  display: inline-flex;
+  width: 15px;
+  height: 15px;
+  opacity: 0.8;
+}
+
+.ribbon-tabs .tab-icon svg {
+  width: 100%;
+  height: 100%;
+}
+
+.ribbon-tabs button.active .tab-icon {
+  opacity: 1;
+  color: var(--accent);
+}
+
+/* Workbenches of the current step: rail at the left of the ribbon body (up to 4 rows, then a second column). */
+.ribbon-content.with-rail:not(.collapsed) {
+  display: flex;
+  align-items: stretch;
+}
+
+.ribbon-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.ribbon-rail {
+  display: grid;
+  grid-template-rows: repeat(2, auto);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(62px, max-content);
+  gap: 4px 6px;
+  align-content: center;
+  max-height: 92px;
+  padding: 4px 6px;
+  background: var(--panel-2);
+  border-inline-end: 1px solid var(--border);
+}
+
+/* Workbench tile: icon above the name; the current one filled with the accent colour. */
+.ribbon-rail button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 3px 6px;
+  font-size: 10.5px;
+  line-height: 13px;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  white-space: nowrap;
+  text-align: center;
+}
+
+.ribbon-rail button:hover:not(:disabled) {
+  background: var(--panel);
+  border-color: var(--border);
+}
+
+.ribbon-rail button.active,
+.ribbon-rail button.active:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.ribbon-rail button.soon {
+  opacity: 0.5;
+  cursor: pointer;
+}
+
+.ribbon-rail .tab-icon {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  color: var(--accent);
+}
+
+.ribbon-rail button.active .tab-icon {
+  color: #fff;
+}
+
+.ribbon-rail .tab-icon svg {
+  width: 100%;
+  height: 100%;
+}
+
+/* Workbench still in preview (CAM, Quoting): small tag after the name, in the corner of a rail tile. */
+.stage-tag {
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--warn);
+  color: #fff;
+  font-size: 7.5px;
+  font-weight: 700;
+  line-height: 11px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+/* In a rail tile: across the top corner, clear of the centred icon. */
+.ribbon-rail .stage-tag {
+  position: absolute;
+  top: -5px;
+  inset-inline-end: -6px;
+  padding: 0 2px;
+  font-size: 6.5px;
+  line-height: 9px;
+  box-shadow: 0 0 0 1px var(--panel-2);
 }
 
 .ribbon-tabs button.soon {
@@ -2072,6 +2201,70 @@ kbd {
   margin-top: 6px;
 }
 
+/* Switch "Rebuild the feature tree" of the STEP import (recognition by a module). */
+.step-import-recognize {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.step-import-recognize span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.step-import-recognize small {
+  color: var(--muted);
+}
+
+.step-import-recognize input[role="switch"] {
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: 32px;
+  height: 18px;
+  margin: 1px 0 0;
+  border-radius: 9px;
+  background: var(--border);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.step-import-recognize input[role="switch"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.15s;
+}
+
+.step-import-recognize input[role="switch"]:checked {
+  background: var(--accent);
+}
+
+.step-import-recognize input[role="switch"]:checked::after {
+  transform: translateX(14px);
+}
+
+.step-import-recognize input[role="switch"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.step-import-recognize.locked strong {
+  color: var(--muted);
+}
+
 .import-fmt-folder {
   display: block;
   margin-top: 4px;
@@ -2546,9 +2739,19 @@ kbd {
   flex: none;
 }
 
-.ribbon-buttons.stacked .ribbon-btn > span:last-child {
+.ribbon-buttons.stacked .ribbon-btn > span:last-child,
+.ribbon-buttons.stacked .ribbon-btn > span:not(.icon) {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Tag of a small button (Preview…) after its label, kept whole; a greyed "coming soon" tool says so in its tooltip. */
+.ribbon-buttons.stacked .ribbon-btn > small {
+  flex: none;
+}
+.ribbon-buttons.stacked .ribbon-btn.soon > .soon-tag {
+  display: none;
 }
 
 .ribbon-tabs button.contextual {
@@ -3876,7 +4079,14 @@ kbd {
 }
 
 .doc-tabs-menu {
+  /* Placed by DocTabs (right edge on the + button, kept inside the window). */
+  position: fixed;
+  top: 0;
+  left: 0;
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
   min-width: 200px;
+  visibility: hidden;
 }
 
 /* --- 3D sketch (assembly) -------------------------------------------------------- */
@@ -5344,7 +5554,7 @@ kbd {
 }
 .gcode-dialog .gcode-text {
   width: 100%;
-  height: 55vh;
+  height: 48vh;
   font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
   font-size: 12px;
   white-space: pre;
@@ -5355,8 +5565,63 @@ kbd {
   color: var(--text);
   padding: 8px;
 }
+.gcode-post,
+.posts-exe {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+.gcode-post .field {
+  flex: 1 1 260px;
+}
+.gcode-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  align-items: flex-end;
+}
+.gcode-options .field {
+  flex: 0 1 220px;
+}
+.gcode-log pre {
+  max-height: 120px;
+  overflow: auto;
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+.posts-dialog h3 {
+  margin: 14px 0 4px;
+  font-size: 13px;
+}
+.posts-dialog .dialog-actions.left {
+  justify-content: flex-start;
+}
+.posts-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.posts-list li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.posts-list li .btn {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+}
+.posts-exe .field {
+  flex: 1 1 160px;
+}
 
-/* --- Gesture menu (right-click drag) ------------------------------------------------- */
+/* --- Gesture menu (right-click drag)------------------------------------------------- */
 
 .gesture-menu {
   position: fixed;
@@ -6556,6 +6821,24 @@ kbd {
 
 .preview-highcontrast .theme-sample { background: linear-gradient(135deg, #000000 50%, #ffd400 50%); border-color: #ffffff; }
 .preview-dyslexia .theme-sample { background: linear-gradient(135deg, #fdf8ea 50%, #2a5bb5 50%); }
+.axis-work {
+  padding: 4px 6px;
+  margin-bottom: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+.axis-work-title {
+  font-size: 11px;
+  color: var(--muted, var(--text));
+  margin: 2px 0;
+}
+.axis-work-values {
+  display: flex;
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
 
 /* Details of a cadmpeg conversion (ConversionDialog.tsx). */
 .dialog.conversion-dialog {
@@ -6661,6 +6944,41 @@ kbd {
 }
 
 /* Exploded view: travel and direction beside the button of the assembly ribbon. */
+/* Assembly configuration: folded into one compact button (name of the active configuration), unfolded beside it. */
+.asm-config {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  font-size: 12px;
+}
+.asm-config-toggle .asm-config-current {
+  max-width: 88px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.asm-config-chevron {
+  opacity: 0.6;
+}
+.asm-config-panel {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  padding-right: 4px;
+}
+.asm-config-select {
+  max-width: 170px;
+}
+.asm-config-row {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.asm-config-name {
+  width: 10em;
+}
+
 .explode-controls {
   display: flex;
   flex-direction: column;
@@ -6864,6 +7182,26 @@ kbd {
   border-color: var(--accent);
   box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 18%, transparent);
 }
+/* First opening: halo on the two ways to start (New part, first example). */
+.home-halo {
+  border-color: var(--accent);
+  animation: home-halo 2.2s ease-in-out infinite;
+}
+@keyframes home-halo {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent), 0 0 12px 2px color-mix(in srgb, var(--accent) 25%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 45%, transparent), 0 0 22px 6px color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .home-halo {
+    animation: none;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 40%, transparent), 0 0 16px 4px color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+}
 .home-tile:disabled {
   opacity: 0.5;
   cursor: default;
@@ -6890,6 +7228,53 @@ kbd {
 .home-section-head h3 {
   margin: 0;
   font-size: 14px;
+}
+.template-row {
+  margin-bottom: 14px;
+}
+.template-drop-item {
+  display: flex;
+}
+.template-drop {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 116px;
+  padding: 8px;
+  border: 2px dashed var(--border);
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  text-align: center;
+  cursor: pointer;
+}
+.template-drop strong {
+  color: var(--text);
+  font-size: 12px;
+}
+.template-drop:hover:not(:disabled),
+.template-drop.over {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.template-drop.busy {
+  cursor: progress;
+}
+.template-drop-plus {
+  font-size: 22px;
+  line-height: 1;
+  color: var(--accent);
+}
+.template-rename {
+  width: 100%;
+  font: inherit;
+  font-weight: 600;
 }
 .home-main .recent-body .recent-grid {
   max-height: none;
@@ -6992,5 +7377,110 @@ kbd {
   }
   .home-tiles {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Sketch: green check under the view cube, validates the sketch (as Finish sketch). */
+.sketch-confirm {
+  position: absolute;
+  top: 148px;
+  right: 50px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid #17803d;
+  border-radius: 50%;
+  background: #22a352;
+  color: #fff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+  cursor: pointer;
+}
+.sketch-confirm:hover {
+  background: #1c8f47;
+}
+.sketch-confirm svg {
+  width: 26px;
+  height: 26px;
+}
+
+/* Home: the examples take turns (three at a time), then the community models. */
+.home-examples .example-cards.example-rotate {
+  grid-template-columns: repeat(3, 1fr);
+}
+.example-rotate .example-card {
+  animation: example-in 0.5s ease;
+}
+@keyframes example-in {
+  from {
+    opacity: 0.25;
+    transform: translateY(4px);
+  }
+}
+.home-community .community-cards {
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+}
+.community-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 8px;
+}
+.community-bar input {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.community-card small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.community-badge {
+  color: var(--accent);
+}
+.community-empty {
+  color: var(--muted);
+  font-size: 12px;
+}
+/* File › Publish to the community… */
+.publish-dialog {
+  width: min(760px, 94vw);
+}
+.publish-form {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  gap: 14px;
+}
+.publish-shot img,
+.publish-noshot {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  margin-bottom: 6px;
+}
+.publish-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 8px;
+}
+.publish-fields label.check {
+  flex-direction: row;
+  align-items: flex-start;
+}
+.publish-note {
+  margin: 8px 0;
+}
+.publish-note.warn {
+  color: var(--danger, #c0392b);
+}
+@media (max-width: 640px) {
+  .publish-form {
+    grid-template-columns: 1fr;
   }
 }

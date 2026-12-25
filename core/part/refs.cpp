@@ -30,6 +30,17 @@ const char* notFound(TopAbs_ShapeEnum kind) {
                                  : "Face introuvable : le modèle a changé en amont, sélectionnez-la à nouveau";
 }
 
+/// Lost reference: code "referenceLost", with what the recompute report needs to show it and have it picked again
+/// (kind, group, index in the feature's refs, topological name, stored point and size).
+FeatureError lost(TopAbs_ShapeEnum kind, const Json& ref, int index) {
+  Json details = {{"kind", kindName(kind)}, {"index", index}};
+  if (const std::string group = ref.value("group", ""); !group.empty()) details["group"] = group;
+  if (const auto it = ref.find("name"); it != ref.end() && it->is_string()) details["name"] = *it;
+  if (const auto it = ref.find("p"); it != ref.end()) details["p"] = *it;
+  if (const auto it = ref.find("size"); it != ref.end()) details["size"] = *it;
+  return FeatureError::coded("referenceLost", notFound(kind), std::move(details));
+}
+
 double sizeOf(const TopoDS_Shape& s, TopAbs_ShapeEnum kind) {
   if (kind == TopAbs_VERTEX) return 0;
   GProp_GProps g;
@@ -69,7 +80,9 @@ std::vector<TopoDS_Shape> resolveRefs(const Json& refs, const Body& body, TopAbs
   std::vector<bool> taken(candidates.Extent() + 1, false);
   const double tol = refTolerance(&body);
 
+  int index = -1;
   for (const Json& ref : refs) {
+    index++;
     if (ref.value("kind", "") != kindName(kind) || ref.value("group", "") != group) continue;
     int best = 0;
     if (const auto it = ref.find("name"); it != ref.end() && it->is_string()) {
@@ -97,7 +110,8 @@ std::vector<TopoDS_Shape> resolveRefs(const Json& refs, const Body& body, TopAbs
         }
       }
     }
-    if (best == 0) throw FeatureError(notFound(kind));
+    // `index` is the position in the array given (the feature's refs, or a single ref for resolveGroup).
+    if (best == 0) throw lost(kind, ref, ref.value("__index", index));
     taken[best] = true;
     picked.push_back(candidates(best));
   }
@@ -108,24 +122,27 @@ std::vector<GroupRef> resolveGroup(const BuildContext& ctx, TopAbs_ShapeEnum kin
   std::vector<GroupRef> out;
   const Json& refs = ctx.feature().refs;
   if (!refs.is_array()) return out;
+  int index = -1;
   for (const Json& ref : refs) {
+    index++;
     if (ref.value("kind", "") != kindName(kind) || ref.value("group", "") != group) continue;
     const std::string wanted = ref.value("body", "");
-    const Json one = Json::array({ref});
+    Json indexed = ref;
+    indexed["__index"] = index;
+    const Json one = Json::array({indexed});
     std::optional<GroupRef> found;
-    std::string error;
+    std::optional<FeatureError> error;
     for (const auto& [id, body] : ctx.bodies()) {
       if (!wanted.empty() && id != wanted) continue;
       try {
         const std::vector<TopoDS_Shape> s = resolveRefs(one, *body, kind, group);
         if (!s.empty()) found = GroupRef{id, s.front()};
       } catch (const FeatureError& e) {
-        error = e.what();
+        error = e;
       }
       if (found) break;
     }
-    if (!found)
-      throw FeatureError(error.empty() ? notFound(kind) : error);
+    if (!found) throw error ? *error : lost(kind, ref, index);
     out.push_back(std::move(*found));
   }
   return out;

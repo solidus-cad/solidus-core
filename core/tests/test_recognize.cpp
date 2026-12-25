@@ -2,12 +2,12 @@
 // Feature recognition on STEP bodies (analysis/recognize.cpp): parts built by the kernel, exported to STEP and imported
 // back as dumb solids, then recognized.
 #include "tests/fixtures.hpp"
+#include "tests/meshfixtures.hpp"
 
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
 #include <cmath>
-#include <cstdint>
 #include <numbers>
 #include <string>
 
@@ -16,25 +16,6 @@ using namespace cad::test;
 using Catch::Matchers::WithinAbs;
 
 namespace {
-
-/// Base64 of a binary string (STEP data embedded in an importStep feature).
-std::string base64(const std::string& in) {
-  static const char* chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  std::string out;
-  size_t i = 0;
-  for (; i + 2 < in.size(); i += 3) {
-    const uint32_t v = uint8_t(in[i]) << 16 | uint8_t(in[i + 1]) << 8 | uint8_t(in[i + 2]);
-    for (int k = 18; k >= 0; k -= 6) out.push_back(chars[(v >> k) & 63]);
-  }
-  if (i + 1 == in.size()) {
-    const uint32_t v = uint8_t(in[i]) << 16;
-    out += {chars[(v >> 18) & 63], chars[(v >> 12) & 63], '=', '='};
-  } else if (i + 2 == in.size()) {
-    const uint32_t v = uint8_t(in[i]) << 16 | uint8_t(in[i + 1]) << 8;
-    out += {chars[(v >> 18) & 63], chars[(v >> 12) & 63], chars[(v >> 6) & 63], '='};
-  }
-  return out;
-}
 
 bool allOk(const RecomputeOutput& r) {
   return std::all_of(r.statuses.begin(), r.statuses.end(), [](const FeatureStatus& s) { return s.ok; });
