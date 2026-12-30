@@ -171,3 +171,19 @@ TEST_CASE("periodic spline revolved: clockwise poles and a sketch on XZ give the
     CHECK_THAT(r.mass->volume, WithinRel(2 * std::numbers::pi * 100 * area, 1e-3));
   }
 }
+
+TEST_CASE("partial revolution: right-hand rule around the axis, reverse turns the other way", "[spline]") {
+  Engine e;
+  // Rounded closed curve around (100, 0) in the XY sketch, a quarter turn about axis:V (world +Y): +X goes to -Z by
+  // the right-hand rule, so the solid lies at z < 0; reversed, at z > 0.
+  Json closed = {{"type", "bspline"}, {"poles", {"p0", "p1", "p2", "p3"}}, {"degree", 3}, {"knots", {0, 1, 2, 3, 4}}, {"mults", {1, 1, 1, 1, 1}}, {"periodic", true}};
+  Json sk = sketchOf({{"p0", {70, -30}}, {"p1", {130, -30}}, {"p2", {130, 30}}, {"p3", {70, 30}}}, {{"c", closed}}, Json::array({region({ref("c")})}));
+  const RecomputeOutput plain = e.recompute(document({sk, feature("rv", "revolve", {{"sketch", "sk"}, {"axis", "axis:V"}, {"angle", 90.0}, {"op", "add"}})}));
+  REQUIRE(allOk(plain));
+  CHECK(plain.mass->center[2] < -10);
+  const RecomputeOutput reversed =
+      e.recompute(document({sk, feature("rv", "revolve", {{"sketch", "sk"}, {"axis", "axis:V"}, {"angle", 90.0}, {"op", "add"}, {"reverse", "yes"}})}));
+  REQUIRE(allOk(reversed));
+  CHECK(reversed.mass->center[2] > 10);
+  CHECK_THAT(reversed.mass->volume, WithinRel(plain.mass->volume, 1e-6));
+}

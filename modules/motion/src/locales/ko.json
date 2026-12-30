@@ -91,5 +91,9 @@
  "mot.g.explode": "분해",
  "mot.explodeView": "분해도",
  "mot.explodePlay": "분해 재생",
- "mot.explodeAssemble": "다시 조립"
+ "mot.explodeAssemble": "다시 조립",
+ "mot.vwTab": "Motion",
+ "mot.vwComputing": "프레임 계산 중… {n}/{total}",
+ "mot.vwNone": "이 어셈블리에는 모션 스터디가 없습니다.",
+ "mot.vwReadOnly": "읽기 전용: 스터디는 cadycam에서 편집합니다."
 }

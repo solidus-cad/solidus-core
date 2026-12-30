@@ -14,6 +14,8 @@ const ICONS = {
   pull: svg('<path d="M3 19h6v-4"/><path d="M9 15c0-5 2-9 7-9h3"/><path d="M3 19v-4h6"/><path d="m17 3 3 3-3 3"/>'),
   loft: svg('<path d="M4 19h8l3-2H7z"/><path d="M6 11h10l2-2H8z"/><path d="M9 4h6l1-1h-6z"/><path d="M4 19 6 11 9 4M15 17l3-8-2-6" stroke-dasharray="2 1.5"/>'),
   sweep: svg('<path d="M4 18c4 0 5-12 10-12h6" /><ellipse cx="4" cy="18" rx="1.5" ry="3"/><ellipse cx="20" cy="6" rx="1.5" ry="3"/>'),
+  helixSweep: svg('<path d="M12 2v20" stroke-dasharray="2 2"/><path d="M6 20c0-2.2 12-1.3 12-3.6S6 13.9 6 11.6s12-1.3 12-3.6S6 5.5 6 3.5"/><circle cx="6" cy="20" r="1.6"/>'),
+  spring: svg('<path d="M7 3h10M7 21h10"/><path d="M7 3l10 3-10 3 10 3-10 3 10 3-10 3"/>'),
   hole: svg('<path d="M3 9l9-4 9 4-9 4z"/><ellipse cx="12" cy="9" rx="3" ry="1.3"/><path d="M9 9v8a3 1.3 0 0 0 6 0V9" stroke-dasharray="2 1.5"/>'),
   slot: svg('<path d="M3 9l9-4 9 4-9 4z"/><rect x="7" y="7.6" width="10" height="2.8" rx="1.4"/><path d="M7 9v7M17 9v7" stroke-dasharray="2 1.5"/>'),
   mirror: svg('<path d="M12 3v18" stroke-dasharray="2 2"/><path d="M9 7 4 9v8l5-2zM15 7l5 2v8l-5-2z"/>'),
@@ -194,6 +196,9 @@ const sketchFeatures: FeatureDefinition[] = [
       operation,
       { key: "axis", label: { fr: "Axe", en: "Axis" }, kind: "sketchAxis", default: "axis:V" },
       { key: "angle", label: { fr: "Angle", en: "Angle" }, kind: "angle", default: "360" },
+      // Direction of the revolution: right-hand rule around the axis (axis:H = sketch x, axis:V = sketch y, a line: from its
+      // first to its second point); yes turns the other way.
+      reverse,
     ],
   },
 ];
@@ -327,6 +332,117 @@ const threadParams: ParamSpec[] = [
   { key: "threadPitch", label: { fr: "Pas", en: "Pitch" }, kind: "length", default: "1.5", when: { key: "thread", is: ["custom"], and: tapped } },
 ];
 
+/** Plane, offset and centre of a helix axis: normal of the plane through the point (cx, cy) of that plane. */
+const helixAxisParams = (when?: ParamCondition): ParamSpec[] =>
+  (
+    [
+      { key: "plane", label: { fr: "Plan de base (axe = sa normale)", en: "Base plane (axis = its normal)" }, kind: "plane", default: "XY" },
+      { key: "offset", label: { fr: "Décalage du plan", en: "Plane offset" }, kind: "length", default: "0" },
+      { key: "cx", label: { fr: "Centre X dans le plan", en: "Centre X in the plane" }, kind: "length", default: "0" },
+      { key: "cy", label: { fr: "Centre Y dans le plan", en: "Centre Y in the plane" }, kind: "length", default: "0" },
+    ] as ParamSpec[]
+  ).map((p) => (when ? { ...p, when } : p));
+const handParam: ParamSpec = {
+  key: "hand",
+  label: { fr: "Sens d'enroulement", en: "Handedness" },
+  kind: "enum",
+  default: "right",
+  options: [
+    { value: "right", label: { fr: "À droite", en: "Right-hand" } },
+    { value: "left", label: { fr: "À gauche", en: "Left-hand" } },
+  ],
+};
+const startAngleParam: ParamSpec = { key: "startAngle", label: { fr: "Angle de départ", en: "Start angle" }, kind: "angle", default: "0" };
+
+/**
+ * Helical sweep (core/part/helix.cpp): a circle (wire, tube) around the normal of a plane, or the closed regions of a sketch
+ * drawn in a plane through the axis (a line of the sketch, or its H/V axis), swept along a cylindrical or conical helix or a
+ * flat spiral. Cut: helical grooves, threads of any profile.
+ */
+const circleSection = { key: "section", is: ["circle"] };
+const helixSweepFeature: FeatureDefinition = {
+  type: "helixSweep",
+  label: { fr: "Balayage hélicoïdal", en: "Helical sweep" },
+  icon: ICONS.helixSweep,
+  params: [
+    {
+      key: "section",
+      label: { fr: "Section", en: "Section" },
+      kind: "enum",
+      default: "circle",
+      options: [
+        { value: "circle", label: { fr: "Circulaire", en: "Circular" } },
+        { value: "sketch", label: { fr: "Esquisse (contient l'axe)", en: "Sketch (contains the axis)" } },
+      ],
+    },
+    { key: "sketch", label: { fr: "Esquisse de section", en: "Profile sketch" }, kind: "sketch", default: "", when: { key: "section", is: ["sketch"] } },
+    { key: "axis", label: { fr: "Axe de l'hélice", en: "Helix axis" }, kind: "sketchAxis", default: "axis:V", when: { key: "section", is: ["sketch"] } },
+    ...helixAxisParams(circleSection),
+    { key: "diameter", label: { fr: "Diamètre de l'hélice", en: "Helix diameter" }, kind: "length", default: "20", when: circleSection },
+    { key: "wire", label: { fr: "Diamètre de section", en: "Section diameter" }, kind: "length", default: "2", when: circleSection },
+    { key: "inner", label: { fr: "Diamètre intérieur (0 = plein)", en: "Inner diameter (0 = solid)" }, kind: "length", default: "0", when: circleSection },
+    operation,
+    {
+      key: "definition",
+      label: { fr: "Définition", en: "Defined by" },
+      kind: "enum",
+      default: "pitchHeight",
+      options: [
+        { value: "pitchHeight", label: { fr: "Pas et hauteur", en: "Pitch and height" } },
+        { value: "pitchTurns", label: { fr: "Pas et nombre de tours", en: "Pitch and turns" } },
+        { value: "heightTurns", label: { fr: "Hauteur et nombre de tours", en: "Height and turns" } },
+      ],
+    },
+    { key: "pitch", label: { fr: "Pas", en: "Pitch" }, kind: "length", default: "5", when: { key: "definition", is: ["pitchHeight", "pitchTurns"] } },
+    { key: "height", label: { fr: "Hauteur", en: "Height" }, kind: "length", default: "30", when: { key: "definition", is: ["pitchHeight", "heightTurns"] } },
+    { key: "turns", label: { fr: "Nombre de tours", en: "Turns" }, kind: "number", default: "6", when: { key: "definition", is: ["pitchTurns", "heightTurns"] } },
+    {
+      key: "shape",
+      label: { fr: "Forme", en: "Shape" },
+      kind: "enum",
+      default: "cylindrical",
+      options: [
+        { value: "cylindrical", label: { fr: "Cylindrique", en: "Cylindrical" } },
+        { value: "conical", label: { fr: "Conique", en: "Conical" } },
+        { value: "spiral", label: { fr: "Spirale plane (le pas fait croître le rayon)", en: "Flat spiral (the pitch grows the radius)" } },
+      ],
+    },
+    { key: "taper", label: { fr: "Angle de conicité", en: "Taper angle" }, kind: "angle", default: "5", when: { key: "shape", is: ["conical"] } },
+    handParam,
+    { ...startAngleParam, when: circleSection },
+    reverse,
+  ],
+};
+
+/** Helical compression spring (core/part/helix.cpp): closed ends = one coil at the wire pitch, ground = cut flat. */
+const springFeature: FeatureDefinition = {
+  type: "spring",
+  label: { fr: "Ressort", en: "Spring" },
+  icon: ICONS.spring,
+  params: [
+    ...helixAxisParams(),
+    { key: "wire", label: { fr: "Diamètre du fil", en: "Wire diameter" }, kind: "length", default: "2" },
+    { key: "outerDiameter", label: { fr: "Diamètre extérieur", en: "Outside diameter" }, kind: "length", default: "20" },
+    { key: "freeLength", label: { fr: "Longueur libre", en: "Free length" }, kind: "length", default: "50" },
+    { key: "activeCoils", label: { fr: "Spires actives", en: "Active coils" }, kind: "number", default: "8" },
+    {
+      key: "ends",
+      label: { fr: "Extrémités", en: "Ends" },
+      kind: "enum",
+      default: "closedGround",
+      options: [
+        { value: "closedGround", label: { fr: "Rapprochées et meulées", en: "Closed and ground" } },
+        { value: "closed", label: { fr: "Rapprochées", en: "Closed" } },
+        { value: "open", label: { fr: "Ouvertes", en: "Open" } },
+      ],
+    },
+    handParam,
+    startAngleParam,
+    reverse,
+    operation,
+  ],
+};
+
 const holeFeatures: FeatureDefinition[] = [
   {
     type: "sweep",
@@ -350,6 +466,7 @@ const holeFeatures: FeatureDefinition[] = [
       { key: "profileSketch", label: { fr: "Esquisse de section", en: "Profile sketch" }, kind: "sketch", default: "", when: { key: "profile", is: ["sketch"] } },
     ],
   },
+  helixSweepFeature,
   {
     // Same constructor as the surface loft of the Surfaces module (core/part/loft.cpp), with closed sections.
     type: "loft",
@@ -846,6 +963,18 @@ export const planeFeature: FeatureDefinition = {
   params: [],
 };
 
+/**
+ * Derive (reference mode): published interfaces of another part (skeleton) brought in as reference planes, curves and
+ * parameters. Its source, interfaces and copy are in `Feature.derive`, edited by a dedicated panel.
+ */
+export const deriveFeature: FeatureDefinition = {
+  type: "derive",
+  label: { fr: "Dériver", en: "Derive" },
+  icon: svg('<path d="M4 5h7v7H4z" stroke-dasharray="2 1.5"/><path d="M11 8.5h3.5a2.5 2.5 0 0 1 2.5 2.5v3"/><path d="m14.5 12.5 2.5 2.5 2.5-2.5"/><path d="M12 17h9v3h-9z"/>'),
+  params: [],
+  bodyTarget: "none",
+};
+
 /** Ribbon labels shorter than the feature name, read under the title of their group (the full name stays in the panel and the tree). */
 const RIBBON_LABELS: Record<string, { fr: string; en: string }> = {
   sketchPattern: { fr: "Sur points", en: "On points" },
@@ -936,6 +1065,8 @@ export const MESH_TARGET_TYPES = [
   "thinExtrude",
   "revolve",
   "sweep",
+  "helixSweep",
+  "spring",
   "loft",
   "hole",
   "slot",
@@ -945,33 +1076,35 @@ export const MESH_TARGET_TYPES = [
   "circularPattern",
   "importStep",
 ];
-for (const f of [...sketchFeatures, ...holeFeatures, profileFeature, ...patternFeatures, ...features, importFeature])
+for (const f of [...sketchFeatures, ...holeFeatures, profileFeature, ...patternFeatures, ...features, springFeature, importFeature])
   if (MESH_TARGET_TYPES.includes(f.type) && !f.bodyTarget) f.bodyTarget = "solidOrMesh";
 
 export const partBench: Bench = {
   id: "part",
   label: { fr: "Pièce", en: "Part" },
-  features: [...sketchFeatures, pullFeature, ribFeature, ...holeFeatures, profileFeature, ...patternFeatures, ...features, ...bodyFeatures, planeFeature, importFeature],
+  features: [...sketchFeatures, pullFeature, ribFeature, ...holeFeatures, profileFeature, ...patternFeatures, ...features, springFeature, ...bodyFeatures, planeFeature, deriveFeature, importFeature],
   ribbon: [
-    { label: { fr: "Esquisse", en: "Sketch" }, commands: sketchFeatures.slice(0, 1).map(command) },
-    { label: { fr: "Référence", en: "Reference" }, commands: [planeFeature].map(command) },
-    { label: { fr: "Depuis une esquisse", en: "From sketch" }, stacked: true, commands: [...sketchFeatures.slice(1), pullFeature, ribFeature, ...holeFeatures, profileFeature].map(command) },
-    { label: { fr: "Répétition", en: "Pattern" }, stacked: true, commands: patternFeatures.map(command) },
-    { label: { fr: "Primitives", en: "Primitives" }, stacked: true, commands: features.slice(0, 2).map(command) },
-    { label: { fr: "Finition", en: "Dress-up" }, stacked: true, commands: features.slice(2).map(command) },
-    { label: { fr: "Corps", en: "Bodies" }, stacked: true, commands: bodyFeatures.map(command) },
+    { id: "sketch", label: { fr: "Esquisse", en: "Sketch" }, commands: sketchFeatures.slice(0, 1).map(command) },
+    { id: "reference", label: { fr: "Référence", en: "Reference" }, commands: [planeFeature, deriveFeature].map(command) },
+    { id: "from-sketch", label: { fr: "Depuis une esquisse", en: "From sketch" }, stacked: true, commands: [...sketchFeatures.slice(1), pullFeature, ribFeature, ...holeFeatures, profileFeature].map(command) },
+    { id: "pattern", label: { fr: "Répétition", en: "Pattern" }, stacked: true, commands: patternFeatures.map(command) },
+    { id: "primitives", label: { fr: "Primitives", en: "Primitives" }, stacked: true, commands: [...features.slice(0, 2), springFeature].map(command) },
+    { id: "dress-up", label: { fr: "Finition", en: "Dress-up" }, stacked: true, commands: features.slice(2).map(command) },
+    { id: "bodies", label: { fr: "Corps", en: "Bodies" }, stacked: true, commands: bodyFeatures.map(command) },
   ],
 };
 
 // Modeling details and direct editing (modeling.ts): a group after Dress-up.
 partBench.features.push(...detailFeatures);
-partBench.ribbon.splice(partBench.ribbon.findIndex((g) => g.label.en === "Dress-up") + 1, 0, {
+partBench.ribbon.splice(partBench.ribbon.findIndex((g) => g.id === "dress-up") + 1, 0, {
+  id: "details",
   label: { fr: "Détails", en: "Details" },
   stacked: true,
   commands: detailFeatures.map(command),
 });
 partBench.features.push(...directFeatures);
-partBench.ribbon.splice(partBench.ribbon.findIndex((g) => g.label.en === "Details") + 1, 0, {
+partBench.ribbon.splice(partBench.ribbon.findIndex((g) => g.id === "details") + 1, 0, {
+  id: "direct-editing",
   label: { fr: "Édition directe", en: "Direct editing" },
   stacked: true,
   commands: directFeatures.map(command),

@@ -1,13 +1,13 @@
 import { createEffect, createSignal, For, Match, on, onCleanup, Show, Switch } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { t, tx, type TKey } from "../i18n.ts";
-import { FINISHES, type CustomProperty, type Finish, type TextProperty } from "@solidus-cad/sdk";
-import { clearPartialColors, faceColorOf, setColor, setDocName, setFaceColor, setFeatureColor, setCustomProperties, setFinish, setProperty, state } from "../store.ts";
-import { activate, activeKind, canDropInto, closeDocument, draggedDoc, dropInto, setDraggedDoc, partDoc, setOccurrenceColor, ws, type DocEntry } from "../workspace.ts";
+import { FINISHES, MIN_OPACITY, type CustomProperty, type Finish, type TextProperty } from "@solidus-cad/sdk";
+import { clearPartialColors, faceColorOf, setColor, setDocName, setFaceColor, setFeatureColor, setCustomProperties, setFinish, setOpacity, setProperty, state } from "../store.ts";
+import { activate, activeKind, canDropInto, closeDocument, draggedDoc, dropInto, setDraggedDoc, partDoc, setOccurrenceColor, setOccurrenceOpacity, ws, type DocEntry } from "../workspace.ts";
 import { insertFromFile } from "../files.ts";
 import { readOnly } from "../edition.ts";
 import { COLOR_SWATCHES } from "./colorPick.ts";
-import { contributions, docKind } from "../host.ts";
+import { contributions, docKind, rightTabRequest } from "../host.ts";
 import { TipsPane } from "./TipsPane.tsx";
 import { panels } from "./PanelToggle.tsx";
 
@@ -34,7 +34,7 @@ const CORE_TABS: [TKey, number][] = [
   ["right.properties", 30],
   ["right.appearance", 40],
 ];
-const tabs = (): { id: string; icon: string; label: () => string }[] =>
+const tabs = (): { id: string; icon: string; label: () => string; badge?: () => number | null }[] =>
   [
     ...CORE_TABS.map(([k, order]) => ({ id: k as string, icon: TAB_ICONS[k]!, label: () => t(k), order })),
     ...contributions("rightTabs").map((c) => ({ ...c, order: c.order ?? 100 })),
@@ -65,7 +65,7 @@ const swatches = COLOR_SWATCHES;
 const colorableOccurrences = () => (ws.asm?.components ?? []).filter((c) => ws.selection.includes(c.id) && !c.skeleton);
 
 /** Features whose faces can have a colour: those producing a body (neither sketch nor plane). */
-const NOT_COLORABLE = new Set(["sketch", "sketch3d", "plane"]);
+const NOT_COLORABLE = new Set(["sketch", "sketch3d", "plane", "derive"]);
 
 /** Feature selected in the tree, if it creates faces. */
 const coloredFeature = () => {
@@ -92,6 +92,51 @@ function ColorChoice(props: { value: string; onPick: (color: string) => void; on
   );
 }
 
+/**
+ * Opacity in percent: slider by steps of 5 %, and a number field for any value; from 5 % (MIN_OPACITY: hiding is what
+ * the visibility is for) to 100 %. Applied when released (one history entry).
+ */
+function OpacityChoice(props: { value: number; onPick: (opacity: number) => void; onReset?: () => void }) {
+  const min = Math.round(MIN_OPACITY * 100);
+  const pct = () => Math.round(props.value * 100);
+  const pick = (raw: string) => {
+    const n = Number(raw);
+    if (raw.trim() === "" || !Number.isFinite(n)) return;
+    props.onPick(Math.min(100, Math.max(min, Math.round(n))) / 100);
+  };
+  return (
+    <>
+      <span class="label">{t("right.opacity")}</span>
+      <div class="opacity-choice">
+        <input type="range" min={min} max={100} step={5} value={pct()} aria-label={t("right.opacity")} data-testid="opacity-range" onChange={(e) => pick(e.currentTarget.value)} />
+        <input type="number" min={min} max={100} step={1} value={pct()} aria-label={`${t("right.opacity")} (%)`} data-testid="opacity-value" onChange={(e) => pick(e.currentTarget.value)} />
+        <span>%</span>
+      </div>
+      <Show when={props.onReset}>
+        <button class="link-btn" onClick={() => props.onReset?.()}>
+          {t("opacity.usePart")}
+        </button>
+      </Show>
+    </>
+  );
+}
+
+const WIDTHS_KEY = "cad.rightWidths";
+function loadWidths(): Record<string, number> {
+  try {
+    return JSON.parse(localStorage.getItem(WIDTHS_KEY) || "{}") as Record<string, number>;
+  } catch {
+    return {};
+  }
+}
+function saveWidths(w: Record<string, number>): void {
+  try {
+    localStorage.setItem(WIDTHS_KEY, JSON.stringify(w));
+  } catch {
+    // private mode
+  }
+}
+
 export function RightPanel() {
   const [tab, setTab] = createSignal<string>("right.tips");
   const draw = () => {
@@ -105,18 +150,54 @@ export function RightPanel() {
     if (k === "right.tips") setPresented(draw());
     setTab(k);
   };
+  // Tab asked by a module (showRightTab).
+  createEffect(on(rightTabRequest, (r) => r && moduleTab(r.id) && openTab(r.id), { defer: true }));
   // A drawing is laid out from the other documents (parts, assemblies to drop on the sheet): Documents comes up when one
   // becomes the displayed document; the user may then pick another tab.
   createEffect(on(activeKind, (kind, prev) => {
     if (kind === "drawing" && prev !== "drawing") openTab("right.documents");
   }));
-  // The chat and the screenshots need room: panel widened while those tabs are open.
-  createEffect(() => document.documentElement.style.setProperty("--right-w", moduleTab(tab())?.width ?? (tab() === "right.tips" ? "300px" : "250px")));
+  // The chat and the screenshots need room: panel widened while those tabs are open. The user may widen any tab by its
+  // left edge (kept per tab).
+  const [widths, setWidths] = createSignal<Record<string, number>>(loadWidths());
+  const defaultWidth = () => moduleTab(tab())?.width ?? (tab() === "right.tips" ? "300px" : "250px");
+  createEffect(() => {
+    const w = widths()[tab()];
+    document.documentElement.style.setProperty("--right-w", w ? `${w}px` : defaultWidth());
+  });
+  const startResize = (e: PointerEvent) => {
+    e.preventDefault();
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+    const aside = el.parentElement!;
+    const right = aside.getBoundingClientRect().right;
+    const rtl = getComputedStyle(aside).direction === "rtl";
+    const left = aside.getBoundingClientRect().left;
+    const move = (ev: PointerEvent) => {
+      const w = Math.round(Math.min(Math.max(rtl ? ev.clientX - left : right - ev.clientX, 220), Math.min(760, window.innerWidth * 0.6)));
+      setWidths((all) => ({ ...all, [tab()]: w }));
+    };
+    const up = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      saveWidths(widths());
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+  };
+  const resetWidth = () => {
+    setWidths((all) => {
+      const { [tab()]: _gone, ...rest } = all;
+      saveWidths(rest);
+      return rest;
+    });
+  };
   onCleanup(() => document.documentElement.style.removeProperty("--right-w"));
   const [dropOver, setDropOver] = createSignal<string | null>(null);
 
   return (
     <aside class="side right" {...panels.right.hover}>
+      <div class="side-resize" role="separator" aria-orientation="vertical" title={t("right.resize")} onPointerDown={startResize} onDblClick={resetWidth} />
       <div class="side-tabs" role="tablist">
         <For each={tabs()}>
           {(entry) => {
@@ -132,6 +213,7 @@ export function RightPanel() {
               onClick={() => openTab(k)}
             >
               <span class="tab-ico" innerHTML={entry.icon} />
+              <Show when={entry.badge?.()}>{(n) => <span class="tab-badge">{n()}</span>}</Show>
               <Show when={tab() === k}>
                 <span class="tab-label">{entry.label()}</span>
               </Show>
@@ -202,11 +284,17 @@ export function RightPanel() {
                     onPick={(c) => setOccurrenceColor(colorableOccurrences().map((o) => o.id), c)}
                     onReset={colorableOccurrences().some((o) => o.color) ? () => setOccurrenceColor(colorableOccurrences().map((o) => o.id), null) : undefined}
                   />
+                  <OpacityChoice
+                    value={colorableOccurrences()[0]!.opacity ?? partDoc(colorableOccurrences()[0]!.partId)?.appearance.opacity ?? 1}
+                    onPick={(o) => setOccurrenceOpacity(colorableOccurrences().map((c) => c.id), o)}
+                    onReset={colorableOccurrences().some((o) => o.opacity != null) ? () => setOccurrenceOpacity(colorableOccurrences().map((o) => o.id), null) : undefined}
+                  />
                 </Show>
               </Show>
               <Show when={activeKind() === "part"}>
                 <span class="label">{t("right.color")}</span>
                 <ColorChoice value={state.doc.appearance.color} onPick={setColor} />
+                <OpacityChoice value={state.doc.appearance.opacity ?? 1} onPick={setOpacity} />
               </Show>
               <Show when={activeKind() === "part"}>
                 <span class="label">{t("right.finish")}</span>

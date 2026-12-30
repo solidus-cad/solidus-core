@@ -63,3 +63,17 @@ describe("document paths", () => {
     for (const p of ["../x.vpart", "a/../../x.vpart", "a\\..\\x.vpart", "/etc/x.vpart", "\\x.vpart", "C:/x.vpart", "C:x.vpart"]) expect(isSafeEntry(p)).toBe(false);
   });
 });
+
+describe("insideFolder (paths given by the AI tools)", () => {
+  it("resolves a path relative to the folder", async () => {
+    const { insideFolder } = await import("../src/docfiles/path.ts");
+    expect(insideFolder("C:/Projets/4L", "P12/Moyeu.vpart")).toBe("C:/Projets/4L/P12/Moyeu.vpart");
+    expect(insideFolder("/home/x/4L", "./a\\b.vasm")).toBe("/home/x/4L/a/b.vasm");
+    expect(insideFolder("", "Bride.vpart")).toBe("Bride.vpart");
+  });
+  it("refuses whatever leaves the folder", async () => {
+    const { insideFolder } = await import("../src/docfiles/path.ts");
+    for (const bad of ["../x.vpart", "a/../../x.vpart", "a/..", "/etc/passwd.vpart", "C:/x.vpart", "c:x.vpart", "\\\\nas\\share\\x.vpart", "~/x.vpart", "file:///x.vpart", "a.vpart:stream", ".cadycam/project.json", ".git/config", "", "  ", "a\0.vpart"])
+      expect(insideFolder("C:/Projets/4L", bad), bad).toBeNull();
+  });
+});

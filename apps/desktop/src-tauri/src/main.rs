@@ -5,6 +5,8 @@ mod config;
 mod convert;
 mod dnc;
 mod files;
+mod forge;
+mod git;
 mod helpers;
 mod kernel;
 mod links;
@@ -12,6 +14,8 @@ mod migrate;
 mod oauth;
 mod post;
 mod slicers;
+mod ssh;
+mod store;
 mod thumbnail;
 mod windows;
 
@@ -32,6 +36,8 @@ fn main() {
     if let Some(code) = thumbnail::cli() {
         std::process::exit(code);
     }
+    // Microsoft Store edition without the WebView2 runtime (Windows 10): message with its download page, then quit.
+    store::check_webview2();
     // Documents given on the command line (double-click in the file manager).
     let cwd = std::env::current_dir().unwrap_or_default();
     let open = files::documents_in(std::env::args().skip(1), &cwd);
@@ -65,6 +71,15 @@ fn main() {
         files::fs_pick_open,
         files::fs_pick_save,
         files::fs_pick_dir,
+        files::fs_projects_dir,
+        git::git_run,
+        git::git_clone,
+        files::fs_remove,
+        git::git_version,
+        ssh::ssh_status,
+        ssh::ssh_create_key,
+        ssh::ssh_test,
+        ssh::ssh_use_key,
         convert::converter_info,
         convert::converter_folder,
         convert::converter_folder_open,
@@ -81,6 +96,9 @@ fn main() {
         dnc::dnc_set_password,
         dnc::dnc_has_password,
         dnc::dnc_forget_password,
+        forge::forge_token_set,
+        forge::forge_token_get,
+        forge::forge_token_forget,
         dnc::dnc_send,
         dnc::dnc_serial_ports,
         dnc::dnc_progress,
@@ -91,8 +109,11 @@ fn main() {
         links::open_external,
         oauth::oauth_loopback,
     ]);
+    // Updater of the official builds; the Microsoft Store edition is updated by the Store (store.rs, config.rs).
     #[cfg(feature = "official")]
-    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build()).invoke_handler(tauri::generate_handler![
+    let builder = if store::active() { builder } else { builder.plugin(tauri_plugin_updater::Builder::new().build()) };
+    #[cfg(feature = "official")]
+    let builder = builder.invoke_handler(tauri::generate_handler![
         kernel::kernel_exchange,
         kernel::kernel_stop,
         helpers::helper_exchange,
@@ -103,6 +124,15 @@ fn main() {
         files::fs_pick_open,
         files::fs_pick_save,
         files::fs_pick_dir,
+        files::fs_projects_dir,
+        git::git_run,
+        git::git_clone,
+        files::fs_remove,
+        git::git_version,
+        ssh::ssh_status,
+        ssh::ssh_create_key,
+        ssh::ssh_test,
+        ssh::ssh_use_key,
         convert::converter_info,
         convert::converter_folder,
         convert::converter_folder_open,
@@ -119,6 +149,9 @@ fn main() {
         dnc::dnc_set_password,
         dnc::dnc_has_password,
         dnc::dnc_forget_password,
+        forge::forge_token_set,
+        forge::forge_token_get,
+        forge::forge_token_forget,
         dnc::dnc_send,
         dnc::dnc_serial_ports,
         dnc::dnc_progress,
@@ -151,7 +184,10 @@ fn main() {
             _ => {}
         })
         .setup(move |app| {
-            migrate::former_identifier(app.handle());
+            // Folders of former identifiers: NSIS and Linux installations only (none before the Store edition).
+            if !store::active() {
+                migrate::former_identifier(app.handle());
+            }
             let loaded = config::load(app.handle());
             let version = app.package_info().version.to_string();
             // Injected before any page script: the interface reads its settings synchronously.

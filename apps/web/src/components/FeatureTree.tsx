@@ -1,7 +1,10 @@
 import { contributions } from "../host.ts";
 import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
-import { evaluate, isValidName, MATERIAL_FAMILIES, materialSheet, MATERIALS, type Feature } from "@solidus-cad/sdk";
+import { derivedParamName, derivedParameters, evaluate, isValidName, MATERIAL_FAMILIES, materialSheet, MATERIALS, type Feature } from "@solidus-cad/sdk";
 import { FamilyPanel } from "./FamilyPanel.tsx";
+import { InterfacesPanel } from "./InterfacesPanel.tsx";
+import { deriveState, derivedRows, updateDerived } from "../derive.ts";
+import { IFACE_ICONS, ifaceKindLabel } from "../interfaces.ts";
 import { MATERIAL_FIELDS, openMaterialEditor } from "./MaterialDialog.tsx";
 import { allMaterials, customMaterials, isCustomMaterial } from "../materials.ts";
 import { t, tx, type TKey } from "../i18n.ts";
@@ -318,7 +321,7 @@ function Parameters() {
           ▸
         </span>
         {t("tree.parameters")}
-        <span class="count">{state.doc.parameters.length}</span>
+        <span class="count">{state.doc.parameters.length + derivedParameters(state.doc.features, state.doc.rollback).length}</span>
       </button>
       <Show when={open()}>
         <For each={state.doc.parameters}>
@@ -352,6 +355,16 @@ function Parameters() {
               </div>
             );
           }}
+        </For>
+        <For each={derivedParameters(state.doc.features, state.doc.rollback)}>
+          {(p) => (
+            <div class="param-row derived" data-testid="derived-param" title={t("drv.paramReadonly")}>
+              <span class="param-name">{p.name}</span>
+              <span>=</span>
+              <span class="param-expr">{fmt(values().get(p.name))}</span>
+              <span class="param-value">⇣</span>
+            </div>
+          )}
         </For>
         <button class="link-btn" onClick={addParameter}>
           + {t("tree.addParameter")}
@@ -524,6 +537,38 @@ export function FeatureTree() {
           {sketchLinks(f).some((l) => l.broken) ? "⚠" : sketchLinks(f).every((l) => l.suspended) ? "❄" : "🔗"}
         </span>
       </Show>
+      <Show when={f.type === "derive" ? deriveState(f.id) : undefined}>
+        {(st) => (
+          <>
+            <Show when={st().status === "outdated"}>
+              <span class="derive-badge" data-testid="derive-badge" title={[t("drv.outdated"), ...st().missing.map((n) => t("drv.missing").replace("{name}", n))].join("\n")}>
+                ⟳
+              </span>
+              <button
+                class="link-btn derive-update"
+                data-testid="derive-update"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void updateDerived(f.id);
+                }}
+                onDblClick={(e) => e.stopPropagation()}
+              >
+                {t("drv.update")}
+              </button>
+            </Show>
+            <Show when={st().status === "frozen"}>
+              <span class="derive-badge frozen" data-testid="derive-frozen" title={t("drv.frozenOutdated")}>
+                ❄
+              </span>
+            </Show>
+            <Show when={st().status === "loop"}>
+              <span class="derive-badge error" title={t("drv.loop").replace("{source}", f.derive?.sourceName ?? "")}>
+                ⚠
+              </span>
+            </Show>
+          </>
+        )}
+      </Show>
       <Show when={state.doc.appearance.features?.[f.id]}>
         {(c) => <span class="tree-color" style={{ background: c() }} title={t("color.feature")} />}
       </Show>
@@ -601,7 +646,7 @@ export function FeatureTree() {
       ...(f.type === "plane" ? [{ label: state.doc.display?.hiddenDatums?.includes(id) ? t("asm.show") : t("asm.hide"), run: () => toggleDatumVisibility(id) }] : []),
       { label: f.suppressed ? t("tree.unsuppress") : t("tree.suppress"), run: () => toggleSuppress(id) },
       index + 1 === state.doc.rollback ? { label: t("tree.rollToEnd"), run: () => setRollback(state.doc.features.length) } : { label: t("tree.rollbackHere"), run: () => setRollback(index + 1) },
-      ...(["sketch", "sketch3d", "plane"].includes(f.type)
+      ...(["sketch", "sketch3d", "plane", "derive"].includes(f.type)
         ? []
         : [
             {
@@ -632,6 +677,7 @@ export function FeatureTree() {
       <ReferencePlanes />
       <Bodies />
       <Parameters />
+      <InterfacesPanel />
       <FamilyPanel />
       <div class="tree-section">
         <div class="tree-section-title static">{t("tree.title")}</div>
@@ -650,6 +696,27 @@ export function FeatureTree() {
                 </Show>
                 <Show when={!nestedSketches().has(f.id)}>
                   {Row(f, i)}
+                  <Show when={f.type === "derive"}>
+                    <For each={derivedRows(f)}>
+                      {(r) => (
+                        <div
+                          class="tree-row nested derive-item"
+                          classList={{ error: !!r.item.error, active: !!r.planeId && state.selectedPlane === r.planeId, after: i() >= state.doc.rollback }}
+                          data-testid="derive-item"
+                          title={r.item.error ? t("drv.missing").replace("{name}", r.item.name) : ifaceKindLabel(r.item.kind)}
+                          onClick={() => r.planeId && selectPlane(r.planeId)}
+                          onDblClick={() => editFeature(f.id)}
+                        >
+                          <span class="fold-gap" />
+                          <span class="icon iface-kind">{IFACE_ICONS[r.item.kind]}</span>
+                          <span class="name">{r.item.kind === "param" ? derivedParamName(r.item.name) : r.item.name}</span>
+                          <Show when={r.item.kind === "param" && r.item.value !== undefined}>
+                            <span class="param-value">= {fmt(r.item.value)}</span>
+                          </Show>
+                        </div>
+                      )}
+                    </For>
+                  </Show>
                   <Show when={folds().has(f.id)}>
                     <For each={foldedBy().get(f.id) ?? []}>
                       {(id) => {

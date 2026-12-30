@@ -6,6 +6,9 @@ import type { DatumPlaneDef } from "./datum.ts";
 import type { Material } from "./materials.ts";
 import type { Finish } from "./finishes.ts";
 import type { AnalysisStudies } from "./analysis.ts";
+import type { PartInterface } from "./interfaces.ts";
+import type { DeriveDef } from "./derive.ts";
+import { derivedParameters } from "./derive.ts";
 
 /** Expression: a value or a formula ("2 * H + 10"), evaluated by the kernel. */
 export type Expr = string;
@@ -30,6 +33,8 @@ export interface Feature {
   frame?: FrameStepData;
   /** Construction of a datum plane ("plane" features). */
   datum?: DatumPlaneDef;
+  /** Interfaces of another part brought in as reference geometry ("derive" features, derive.ts). */
+  derive?: DeriveDef;
   /** References to edges or faces of the model (geometric signatures). */
   refs?: GeomRef[];
   /** Imported body: the STEP file ("importStep" features) or the triangles of a mesh ("importMesh", mesh.ts), embedded in the part. */
@@ -122,6 +127,11 @@ export interface PartDocument {
   comments?: DocComment[];
   /** PMI annotations: 3D dimensions kept on the model (Tools tab). No effect on the recompute. */
   pmi?: PmiNote[];
+  /**
+   * Published interfaces (skeleton above all): faces, edges, axes, planes, sketches and parameters that the other
+   * documents may target (assembly constraints, derived features), by a stable id. No effect on the recompute.
+   */
+  interfaces?: PartInterface[];
 }
 
 /**
@@ -213,6 +223,32 @@ export interface Appearance {
   features?: Record<string, string>;
   /** Color of picked faces (geometric reference, like the edges of a fillet). */
   faces?: { ref: GeomRef; color: string }[];
+  /**
+   * Opacity of the part, display only (MIN_OPACITY to 1; absent: opaque). Inherited by its assembly occurrences unless
+   * they set their own; ignored by drawings, mass properties and interferences.
+   */
+  opacity?: number;
+}
+
+/**
+ * Lowest opacity that can be set (5 %): a part stays visible, and so selectable in the view; hiding it is what the
+ * visibility is for.
+ */
+export const MIN_OPACITY = 0.05;
+
+/**
+ * Opacity as stored in a document: bounded to [MIN_OPACITY, 1], rounded to the percent; undefined for opaque (1) or an
+ * invalid value, so that the field is left out (documents without it stay unchanged).
+ */
+export function normOpacity(v: number | null | undefined): number | undefined {
+  if (v == null || !Number.isFinite(v)) return undefined;
+  const o = Math.round(Math.min(1, Math.max(MIN_OPACITY, v)) * 100) / 100;
+  return o >= 1 ? undefined : o;
+}
+
+/** Opacity given in percent (0–100) or as a fraction (0–1): a value above 1 is read as a percentage. */
+export function opacityFromInput(v: number): number | undefined {
+  return normOpacity(v > 1 ? v / 100 : v);
 }
 
 /** Visibility of the elements of a document: datum planes, sketches, bodies. */
@@ -257,13 +293,18 @@ export interface PartFamily {
 }
 
 /** Effective parameters: those of the document, replaced or completed by the active configuration of the family. */
-export function effectiveParameters(doc: Pick<PartDocument, "parameters" | "family">): Parameter[] {
+export function effectiveParameters(doc: Pick<PartDocument, "parameters" | "family"> & { features?: readonly Feature[]; rollback?: number }): Parameter[] {
   const row = doc.family?.rows[doc.family.active];
-  if (!doc.family || !row) return doc.parameters;
-  const overrides = new Map(doc.family.columns.map((c, i) => [c, row.values[i] ?? ""] as const).filter(([, v]) => v.trim() !== ""));
-  const out = doc.parameters.map((p) => (overrides.has(p.name) ? { name: p.name, expr: overrides.get(p.name)! } : p));
-  for (const [name, expr] of overrides) if (!out.some((p) => p.name === name)) out.push({ name, expr });
-  return out;
+  let out = doc.parameters;
+  if (doc.family && row) {
+    const overrides = new Map(doc.family.columns.map((c, i) => [c, row.values[i] ?? ""] as const).filter(([, v]) => v.trim() !== ""));
+    out = doc.parameters.map((p) => (overrides.has(p.name) ? { name: p.name, expr: overrides.get(p.name)! } : p));
+    for (const [name, expr] of overrides) if (!out.some((p) => p.name === name)) out.push({ name, expr });
+  }
+  // Read-only parameters of the derive features (published parameters of another part); the part's own win.
+  const derived = doc.features?.some((f) => f.type === "derive") ? derivedParameters(doc.features, doc.rollback) : [];
+  const extra = derived.filter((d) => !out.some((p) => p.name === d.name));
+  return extra.length ? [...out, ...extra] : out;
 }
 
 export function createPartDocument(name: string): PartDocument {

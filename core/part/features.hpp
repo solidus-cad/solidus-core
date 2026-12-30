@@ -41,6 +41,9 @@ FeatureOutput buildPull(const BuildContext& ctx);
 FeatureOutput buildRib(const BuildContext& ctx);
 // Thread on a cylindrical face, cosmetic or modeled (thread.cpp)
 FeatureOutput buildThread(const BuildContext& ctx);
+// Helical sweep (circle or sketch section) and compression spring (helix.cpp)
+FeatureOutput buildHelixSweep(const BuildContext& ctx);
+FeatureOutput buildSpring(const BuildContext& ctx);
 // Sketch regions wrapped on a cylindrical face, embossed or engraved (wrap.cpp)
 FeatureOutput buildWrap(const BuildContext& ctx);
 // Direct editing: delete faces, move a hole or a boss, offset faces (directedit.cpp)
@@ -56,6 +59,9 @@ FeatureOutput buildCurvePattern(const BuildContext& ctx);
 FeatureOutput buildTablePattern(const BuildContext& ctx);
 // Import STEP (import.cpp)
 FeatureOutput buildImportStep(const BuildContext& ctx);
+/// Bodies of another part brought in by a derive feature in body mode (BRep in memory, import.cpp): new body, addition,
+/// removal or intersection per derived body.
+FeatureOutput buildDeriveBody(const BuildContext& ctx);
 /// Mesh body imported from STL, OBJ or 3MF (part/meshbody.cpp): always a new body, kind Mesh.
 FeatureOutput buildImportMesh(const BuildContext& ctx);
 /// Mesh editing (part/meshedit.cpp).
@@ -82,6 +88,10 @@ FeatureOutput buildSheetCorner(const BuildContext& ctx);
 FeatureOutput buildSheetCut(const BuildContext& ctx);
 FeatureOutput buildSketchedBend(const BuildContext& ctx);
 FeatureOutput buildSheetFlat(const BuildContext& ctx);
+FeatureOutput buildSheetHem(const BuildContext& ctx);
+FeatureOutput buildSheetJog(const BuildContext& ctx);
+FeatureOutput buildSheetLouvre(const BuildContext& ctx);
+FeatureOutput buildSheetFromSolid(const BuildContext& ctx);
 // Plugin features: geometric recipes (recipe.cpp)
 FeatureOutput buildPluginRecipe(const BuildContext& ctx);
 // Multi-body: combine, delete, move, split (bodies.cpp)

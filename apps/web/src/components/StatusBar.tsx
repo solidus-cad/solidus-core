@@ -1,5 +1,6 @@
-import { createSignal, For, Match, onCleanup, Show, Switch } from "solid-js";
+import { createMemo, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js";
 import { Dynamic } from "solid-js/web";
+import { skeletonDisplayOf } from "@solidus-cad/sdk";
 import { t } from "../i18n.ts";
 import { contributions } from "../host.ts";
 import { getViewer, state } from "../store.ts";
@@ -11,6 +12,8 @@ import { canRecord, elapsed, fmtElapsed, recording, toggleRecording } from "../s
 import { openRecalcReport, RecalcReportPanel } from "./RecalcReport.tsx";
 import { autosaveStatus, retryAutosave } from "../docfiles/autosaveSession.ts";
 import { hhmm } from "../docfiles/autosave.ts";
+import { selectionSummary } from "../selectionInfo.ts";
+import { openMeasure } from "../measure.ts";
 
 const YOUTUBE_URL = "https://www.youtube.com/channel/UCU76iQZTtpqBDozF7wIf_Hw";
 const DISCORD_URL = "https://discord.com/invite/GQGWv9vSWd";
@@ -46,10 +49,17 @@ function AutosaveState() {
 
 export function StatusBar() {
   const errors = () => Object.values(state.statuses).filter(Boolean).length;
-  // Render cost (large assemblies): sampled periodically, the view does not publish an event per frame.
+  // Render cost (large assemblies), in the tooltip of the selection summary: sampled periodically, the view does not
+  // publish an event per frame.
   const [render, setRender] = createSignal(getViewer()?.renderStats() ?? null);
   const timer = setInterval(() => activeKind() === "assembly" && setRender(getViewer()?.renderStats() ?? null), 1000);
   onCleanup(() => clearInterval(timer));
+  // Measurements of the selection (memo: recomputed when the selection, the mesh or the units change, not per frame).
+  const summary = createMemo(selectionSummary);
+  const renderTip = () => {
+    const r = activeKind() === "assembly" ? render() : null;
+    return r ? `\n${r.calls} ${t("status.drawCalls")} · ${n(r.triangles / 1000, 1)} k ${t("status.triangles")}\n${t("status.renderTip")} ${r.alone}` : "";
+  };
   const kernelLabel = () =>
     ({ loading: t("status.loading"), ready: t("status.ready"), busy: t("status.busy"), error: "⚠" })[state.kernel];
 
@@ -71,10 +81,25 @@ export function StatusBar() {
       <span class="message">{state.message}</span>
       <AutosaveState />
       <span class="spacer" />
-      <Show when={state.selection.length > 0} fallback={<Show when={state.hover}>{(h) => <span>{t("status.face")} {h().index + 1}</span>}</Show>}>
-        <span>
-          {state.selection.length} {t("status.face").toLowerCase()} {t("status.selected")}
+      {/* Picking a constraint element with a skeleton shown: Alt aims at the skeleton before the parts. */}
+      <Show when={activeKind() === "assembly" && ws.mateDraft && ws.asm?.components.some((c) => c.skeleton && skeletonDisplayOf(c) !== "hidden")}>
+        <span class="muted" data-testid="mate-alt-hint">
+          {t("mate.altHint")}
         </span>
+      </Show>
+      <Show when={state.selection.length === 0 && state.edgeSelection.length === 0 && state.hover}>{(h) => <span>{t("status.face")} {h().index + 1}</span>}</Show>
+      <Show when={summary()}>
+        {(text) => (
+          <span
+            class="sel-summary"
+            data-testid="selection-summary"
+            style={{ cursor: state.editing ? undefined : "pointer" }}
+            title={`${t("status.selTip")}${renderTip()}`}
+            onClick={() => !state.editing && openMeasure()}
+          >
+            {text()}
+          </span>
+        )}
       </Show>
       <Show when={activeKind() === "part" && state.mass}>
         {(m) => (
@@ -101,13 +126,6 @@ export function StatusBar() {
           {ws.asm!.components.length} {t("asm.occurrences")}
           {ws.selection.length > 0 ? ` · ${ws.selection.length} ${t("status.selected")}` : ""}
         </span>
-      </Show>
-      <Show when={activeKind() === "assembly" && render()}>
-        {(r) => (
-          <span class="muted" title={`${t("status.renderTip")} ${r().alone}`}>
-            {r().calls} {t("status.drawCalls")} · {n(r().triangles / 1000, 1)} k {t("status.triangles")}
-          </span>
-        )}
       </Show>
       <For each={contributions("statusFlags")}>{(f) => <Dynamic component={f.component} />}</For>
       <Show when={canRecord}>

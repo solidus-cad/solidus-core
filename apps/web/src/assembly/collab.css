@@ -1,0 +1,40 @@
+/* Part ↔ sub-assembly report (ConvertUi.tsx) and reserved envelopes (EnvelopeRows.tsx, EnvelopeDialog.tsx). */
+.convert-report .rr-count.ok {
+  color: var(--muted);
+}
+.rr-entry.ok {
+  border-left-color: var(--accent);
+}
+.rr-icon.ok {
+  background: var(--accent);
+}
+.convert-dialog label.check,
+.envelope-dialog label.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+}
+.envelope-dialog label.field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 8px 0;
+}
+.envelope-row .env-owner {
+  color: var(--muted);
+  font-size: 11.5px;
+  margin-left: 4px;
+}
+.envelope-row .env-state {
+  margin-left: auto;
+  font-size: 11px;
+  padding: 0 5px;
+  border-radius: 8px;
+  border: 1px dashed var(--border);
+  color: var(--muted);
+}
+.envelope-row .env-state.todo {
+  border-color: var(--warn);
+  color: var(--warn);
+}

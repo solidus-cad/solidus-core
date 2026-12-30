@@ -15,6 +15,11 @@ export interface GhostItem {
   mesh: MeshPayload;
   /** Matrix of the source part in the coordinate system of the edited part (column-major). */
   matrix: number[];
+  /**
+   * Body of a skeleton, drawn as in the assembly: "ghost" translucent (reference edges), "wire" edges only (its faces
+   * stay pickable). Absent: an ordinary part.
+   */
+  display?: "ghost" | "wire";
 }
 
 type V3 = [number, number, number];
@@ -42,6 +47,9 @@ interface Entry {
 
 const GHOST_COLOR = 0x9aa4b2;
 const GHOST_EDGE = 0x5d6878;
+/** Skeleton bodies: lighter faces, edges of the reference bodies of the assembly. */
+const SKELETON_OPACITY = 0.16;
+const SKELETON_EDGE = 0x5f6b7a;
 const SELECT_COLOR = 0x3b82f6;
 
 export class GhostLayer {
@@ -50,6 +58,17 @@ export class GhostLayer {
   private selection: THREE.Mesh | null = null;
   private readonly material = new THREE.MeshStandardMaterial({ color: GHOST_COLOR, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide });
   private readonly edgeMaterial = new THREE.LineBasicMaterial({ color: GHOST_EDGE, transparent: true, opacity: 0.6 });
+  private readonly skeletonMaterial = new THREE.MeshStandardMaterial({ color: GHOST_COLOR, transparent: true, opacity: SKELETON_OPACITY, depthWrite: false, side: THREE.DoubleSide });
+  /** Wireframe skeleton: faces not drawn, still hit by the ray (pickable). */
+  private readonly hiddenMaterial = new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide });
+  private readonly skeletonEdgeMaterial = new THREE.LineBasicMaterial({ color: SKELETON_EDGE, transparent: true, opacity: 0.85 });
+
+  /** Materials of a ghost according to its display. */
+  materialsOf(item: GhostItem): { face: THREE.Material; edge: THREE.Material } {
+    if (item.display === "wire") return { face: this.hiddenMaterial, edge: this.skeletonEdgeMaterial };
+    if (item.display === "ghost") return { face: this.skeletonMaterial, edge: this.skeletonEdgeMaterial };
+    return { face: this.material, edge: this.edgeMaterial };
+  }
 
   get active(): boolean {
     return this.entries.length > 0;
@@ -66,6 +85,9 @@ export class GhostLayer {
         old.delete(item.key);
         prev.item = item;
         prev.matrix = matrix;
+        const mats = this.materialsOf(item);
+        prev.mesh.material = mats.face;
+        prev.edges.material = mats.edge;
         for (const o of [prev.mesh, prev.edges]) {
           o.matrix.copy(matrix);
           o.matrixWorldNeedsUpdate = true;
@@ -78,11 +100,12 @@ export class GhostLayer {
       geo.setAttribute("normal", new THREE.BufferAttribute(item.mesh.normals, 3));
       geo.setIndex(new THREE.BufferAttribute(item.mesh.indices, 1));
       geo.computeBoundingSphere();
-      const mesh = new THREE.Mesh(geo, this.material);
+      const mats = this.materialsOf(item);
+      const mesh = new THREE.Mesh(geo, mats.face);
       mesh.renderOrder = 2;
       const eg = new THREE.BufferGeometry();
       eg.setAttribute("position", new THREE.BufferAttribute(item.mesh.edges, 3));
-      const edges = new THREE.LineSegments(eg, this.edgeMaterial);
+      const edges = new THREE.LineSegments(eg, mats.edge);
       edges.renderOrder = 2;
       for (const o of [mesh, edges]) {
         o.matrixAutoUpdate = false;

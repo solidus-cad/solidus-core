@@ -142,3 +142,46 @@ describe("occurrence color", () => {
     expect(colored.map((l) => l.color)).toEqual(["#0000ff", "#0000ff"]);
   });
 });
+
+describe("nested configurations: the configuration of the sub-assembly used by an occurrence", () => {
+  // Train: drum brake (common), disc brake option; GTL = disc, TL = drum (disc suppressed), the active state being GTL.
+  const train: AssemblyDocument = {
+    ...cylinder,
+    id: "train",
+    components: [
+      { id: "hub", name: "Moyeu", partId: "pHub", matrix: at(0), fixed: true },
+      { id: "disc", name: "Disque", partId: "pDisc", matrix: at(0) },
+      { id: "cap", name: "Cache", partId: "pCap", matrix: at(0) },
+      { id: "inner", name: "Sous", partId: "", assemblyId: "inner", matrix: at(0), configuration: "i-a" },
+    ],
+    mates: [],
+    configurations: [
+      { id: "gtl", name: "GTL", components: { inner: "i-a" } },
+      { id: "tl", name: "TL", suppressed: ["disc"], hidden: ["cap"], components: { inner: "i-b" } },
+    ],
+    activeConfiguration: "gtl",
+  };
+  const inner: AssemblyDocument = {
+    ...cylinder,
+    id: "inner",
+    components: [
+      { id: "x", name: "X", partId: "pX", matrix: at(0) },
+      { id: "y", name: "Y", partId: "pY", matrix: at(0) },
+    ],
+    mates: [],
+    configurations: [{ id: "i-a", name: "A" }, { id: "i-b", name: "B", suppressed: ["y"] }],
+    activeConfiguration: "i-a",
+  };
+  const get = (id: string) => (id === "train" ? train : id === "inner" ? inner : undefined);
+  const parts = (cfg?: string) => leavesOf({ id: "t", name: "T", partId: "", assemblyId: "train", matrix: at(0), ...(cfg ? { configuration: cfg } : {}) }, get);
+  it("without one (or the active one): the sub-assembly as it is", () => {
+    expect(parts().map((l) => l.partId)).toEqual(["pHub", "pDisc", "pCap", "pX", "pY"]);
+    expect(parts("gtl").map((l) => l.partId)).toEqual(["pHub", "pDisc", "pCap", "pX", "pY"]);
+  });
+  it("another configuration: its suppressed and hidden occurrences, and the configurations of its own sub-assemblies", () => {
+    const tl = parts("tl");
+    expect(tl.map((l) => l.partId)).toEqual(["pHub", "pCap", "pX"]);
+    expect(tl.find((l) => l.partId === "pCap")!.hidden).toBe(true);
+    expect(tl.find((l) => l.partId === "pHub")!.hidden).toBe(false);
+  });
+});

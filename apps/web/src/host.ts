@@ -3,6 +3,7 @@ import type { AssemblyDocument, Feature as PartFeature, FixtureDefinition, Machi
 import type { Feature } from "./license.ts";
 import type { Viewer } from "@solidus-cad/viewer";
 import type { RibbonGroup } from "./components/DeclarativeRibbon.tsx";
+import type { RibbonEditableProps, RibbonGroupSpec, RibbonItemSpec } from "./components/RibbonEditable.tsx";
 
 /**
  * Application extension points for the modules (CAM…) compiled with it (`CAD_EXTENSIONS`, see
@@ -34,6 +35,36 @@ export function guardEdit(type: string, run: () => void): void {
   const guard = editGuards()[type];
   if (guard) guard(run);
   else run();
+}
+
+// --- Links between documents -----------------------------------------------------------------------------------
+
+/** New dependency between two documents (application ids): `from` will use `to` (occurrence inserted, derive feature). */
+export interface DocLinkRequest {
+  kind: "component" | "derive";
+  from: string;
+  to: string;
+}
+/** Message refusing the link (it would close a cycle a module knows of, e.g. in the project graph), or null. */
+export type LinkGuard = (link: DocLinkRequest) => string | null;
+
+const [linkGuards, setLinkGuards] = createSignal<Record<string, LinkGuard>>({});
+
+export function registerLinkGuard(id: string, guard: LinkGuard): void {
+  setLinkGuards((g) => ({ ...g, [id]: guard }));
+}
+
+/** First refusal of the registered guards (null: the link may be made). A guard that throws says nothing. */
+export function linkRefusal(link: DocLinkRequest): string | null {
+  for (const g of Object.values(linkGuards())) {
+    try {
+      const m = g(link);
+      if (m) return m;
+    } catch {
+      // a broken guard never blocks the modeling
+    }
+  }
+  return null;
 }
 
 // --- File importers --------------------------------------------------------------------------
@@ -129,8 +160,11 @@ export interface Slots {
   viewportTools: { id: string; component: Component };
   /** Floating panels of the 3D view. */
   viewportOverlays: { id: string; component: Component };
-  /** Replaces the 3D view (kept mounted, hidden) while `when()` is true: drawing sheet. */
-  centerViews: { id: string; when: () => boolean; component: Component };
+  /**
+   * Replaces the 3D view (kept mounted, hidden) while `when()` is true: drawing sheet. Several true at once: the highest
+   * `priority` (default 0) wins (the Project view over the sheet of the active drawing).
+   */
+  centerViews: { id: string; when: () => boolean; component: Component; priority?: number };
   /** Footer of the central area, below the 3D view (timeline of a motion study). */
   centerFooters: { id: string; when: () => boolean; component: Component };
   /** Extra column to the right of the 3D view (quote scene). */
@@ -142,7 +176,7 @@ export interface Slots {
    * tips pane, panel width while open (CSS length, default 250px), class of the panel body and position (built-in tabs:
    * tips 0, documents 20, properties 30, appearance 40; default 100).
    */
-  rightTabs: { id: string; icon: string; label: () => string; legend?: () => string; width?: string; bodyClass?: string; order?: number; component: Component };
+  rightTabs: { id: string; icon: string; label: () => string; legend?: () => string; width?: string; bodyClass?: string; order?: number; component: Component; /** Count shown on the icon (things waiting: invitations…); 0 / null: none. */ badge?: () => number | null };
   /** CSS class added to the application (`app`), the work area (`workspace`) or the central area (`center`) while `when()` is true. */
   classes: { id: string; target: "app" | "workspace" | "center"; name: string; when: () => boolean };
   /**
@@ -150,6 +184,13 @@ export interface Slots {
    * actions: `items` receives the top-level occurrence id and returns nothing when it does not concern the module.
    */
   componentMenuItems: { id: string; items: (componentId: string) => { label: string; run: () => void }[] };
+  /**
+   * Indicator drawn in the row of a top-level occurrence of the assembly tree, before the visibility button (person
+   * taking care of the part, version followed or frozen…): `componentId` of the active assembly.
+   */
+  componentBadges: { id: string; component: Component<{ componentId: string }> };
+  /** Indicator drawn in a document tab, after its name (branch of a versioned project…). */
+  docTabBadges: { id: string; component: Component<{ docId: string }> };
   /**
    * Entries added by a module to the context menu of a body of the part (Bodies of the tree), before Delete: `items`
    * receives the body id and returns nothing when it does not concern the module.
@@ -183,6 +224,8 @@ export interface Slots {
    * one question per opening, the first pending one; "Later" asks it again at the next opening, none from the sixth.
    * `hidesCard`: id of a `homeCards` card hidden while the question is shown (same subject).
    */
+  /** Section of the Home tab's main column, after the community models (community projects…), by increasing `order`. */
+  homeSections: { id: string; order?: number; component: Component };
   homeQuestions: { id: string; from: number; order?: number; hidesCard?: string; pending: () => boolean; title: () => string; text: () => string; component: Component<{ done: () => void }> };
   /** Paragraph of the About window, after its text (licence agreement of the official builds…). */
   aboutItems: { id: string; component: Component };
@@ -198,6 +241,12 @@ export interface Slots {
    * name, `spec` its description and JSON schema (French, as the built-in tools), `run` executes it on the open documents.
    */
   aiTools: { id: string; spec: AiToolSpec; run: (args: Record<string, unknown>) => Promise<AiToolOutcome> };
+  /**
+   * Tab of the bottom bar of the viewer mode (viewer/ViewerApp.tsx: phone, viewer.cadycam.com), after the built-in ones
+   * (tree 10, comments 20, measure 30, drawings 50) by increasing `order`: SVG path(s) of a 24×24 icon, label, shown
+   * while `when()`; `component` fills the bottom sheet while the tab is open.
+   */
+  viewerTabs: { id: string; order?: number; icon: string; label: () => string; when: () => boolean; component: Component };
 }
 
 /** Description of an AI tool: same form as the built-in tools of the AI module. */
@@ -216,7 +265,7 @@ export interface AiToolOutcome {
 }
 
 type Store = { [S in keyof Slots]: Slots[S][] };
-const [store, setStore] = createSignal<Store>({ dialogs: [], leftPanels: [], assemblyBanners: [], viewportTools: [], viewportOverlays: [], centerFooters: [], stages: [], rightPanels: [], rightTabs: [], classes: [], viewerBinders: [], componentMenuItems: [], bodyMenuItems: [], benchRibbonGroups: [], viewerEditors: [], appearanceFields: [], statusFlags: [], statusItems: [], menuBarMenus: [], menuBarEnd: [], firstRunBanners: [], homeCards: [], homeQuestions: [], appBanners: [], centerViews: [], aboutItems: [], motionTools: [], aiTools: [] });
+const [store, setStore] = createSignal<Store>({ dialogs: [], leftPanels: [], assemblyBanners: [], viewportTools: [], viewportOverlays: [], centerFooters: [], stages: [], rightPanels: [], rightTabs: [], classes: [], viewerBinders: [], componentMenuItems: [], componentBadges: [], docTabBadges: [], bodyMenuItems: [], benchRibbonGroups: [], viewerEditors: [], appearanceFields: [], statusFlags: [], statusItems: [], menuBarMenus: [], menuBarEnd: [], firstRunBanners: [], homeCards: [], homeSections: [], homeQuestions: [], appBanners: [], centerViews: [], aboutItems: [], motionTools: [], aiTools: [], viewerTabs: [] });
 
 export function contribute<S extends keyof Slots>(slot: S, item: Slots[S]): void {
   setStore((s) => ({ ...s, [slot]: [...(s[slot] as { id: string }[]).filter((x) => x.id !== item.id), item] }) as Store);
@@ -228,13 +277,40 @@ export const contributions = <S extends keyof Slots>(slot: S): Slots[S][] => sto
 /** Server and token of the signed-in user, provided by the account module (`ctx.library` of the extensions). */
 export interface LibraryAccess {
   url: string;
+  /** Current token, as is. */
   accessToken(): string | null;
+  /** Token valid for the request to come, renewed if needed; null when signed out or if it cannot be renewed for now. */
+  freshToken?(): Promise<string | null>;
 }
 const [libraryAccess, setLibraryAccessSignal] = createSignal<LibraryAccess | null>(null);
 export { libraryAccess };
 export function setLibraryAccess(a: LibraryAccess): void {
   setLibraryAccessSignal(a);
 }
+
+// --- Customisable ribbon (core 3.2) --------------------------------------------------------------------
+
+export type { RibbonEditableProps, RibbonGroupSpec, RibbonItemSpec };
+
+/**
+ * Customisable ribbon body for the modules' own tabs (right-click → Customise the ribbon…, hidden tools, groups moved
+ * and renamed, user layout per `bench`). Each button needs a stable `id`, each group too: they key the user layout.
+ * Version 1: `Ribbon` takes RibbonEditableProps.
+ *
+ * Absent from cores before 3.2: a module that must still build and run against them looks it up at runtime,
+ * `Reflect.get(hostModule, "editableRibbon")` (`import * as hostModule from "@app/host.ts"`), and keeps its own
+ * rendering when it is missing or returns null.
+ */
+export interface EditableRibbonApi {
+  version: 1;
+  Ribbon: Component<RibbonEditableProps>;
+}
+let ribbonApi: EditableRibbonApi | null = null;
+/** Set by the core (RibbonEditable.tsx, loaded with the built-in workbenches). */
+export function provideEditableRibbon(api: EditableRibbonApi): void {
+  ribbonApi = api;
+}
+export const editableRibbon = (): EditableRibbonApi | null => ribbonApi;
 
 // --- Startup -------------------------------------------------------------------------------------------
 
@@ -256,6 +332,13 @@ export async function runStartup(): Promise<void> {
   }
 }
 
+// --- Right band ---------------------------------------------------------------------------
+
+/** Tab of the right band asked by a module (Home › community projects → Project tab); RightPanel opens it. */
+const [rightTabRequest, setRightTabRequest] = createSignal<{ id: string; at: number } | null>(null);
+export { rightTabRequest };
+export const showRightTab = (id: string): void => void setRightTabRequest({ id, at: performance.now() });
+
 // --- Named actions --------------------------------------------------------------------------
 
 /**
@@ -271,6 +354,18 @@ export function registerModuleAction(id: string, run: ModuleAction): void {
 }
 export const hasModuleAction = (id: string): boolean => id in actions();
 export const runModuleAction = (id: string, ...args: unknown[]): void => actions()[id]?.(...args);
+
+/**
+ * Sign-in of the account, for a module whose action needs one (« Sign in » button): the account module registers the
+ * action `account.signIn` (opens its sign-in dialog). `canSignIn` is reactive; `requestSignIn` is false when absent.
+ */
+export const SIGN_IN_ACTION = "account.signIn";
+export const canSignIn = (): boolean => hasModuleAction(SIGN_IN_ACTION);
+export function requestSignIn(): boolean {
+  if (!canSignIn()) return false;
+  runModuleAction(SIGN_IN_ACTION);
+  return true;
+}
 
 // --- Feature recognition of an imported STEP ---------------------------------------------------------------
 
@@ -300,6 +395,31 @@ const [toolRunner, setToolRunnerSignal] = createSignal<ToolRunner | null>(null);
 export { toolRunner };
 export function registerToolRunner(fn: ToolRunner): void {
   setToolRunnerSignal(() => fn);
+}
+
+// --- Open project ---------------------------------------------------------------------------------
+
+/**
+ * Folder of the open project, given by the Project module: absolute path on the desktop, a folder relative to the
+ * web folder ("" for its root); null when no project is open. The AI tools resolve the paths they are given from it.
+ */
+let projectRootFn: (() => string | null) | null = null;
+export function registerProjectRoot(fn: (() => string | null) | null): void {
+  projectRootFn = fn;
+}
+export const projectRoot = (): string | null => projectRootFn?.() ?? null;
+
+/**
+ * A document file was moved or renamed by the application (AI tools: rename_document, save_document as): the
+ * Project module moves the document of the project with it (`.cadycam/project.json`), its versions kept.
+ */
+export type DocMoveListener = (from: string, to: string, name: string) => Promise<void> | void;
+const moveListeners: DocMoveListener[] = [];
+export function onDocMoved(fn: DocMoveListener): void {
+  moveListeners.push(fn);
+}
+export async function notifyDocMoved(from: string, to: string, name: string): Promise<void> {
+  for (const fn of moveListeners) await fn(from, to, name);
 }
 
 // --- Keyboard of a module editing mode -------------------------------------------------------------

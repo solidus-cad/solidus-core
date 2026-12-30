@@ -64,7 +64,53 @@
   ${EndIf}
 !macroend
 
+; Installation of a former product name. The name of the installed application is the productName of tauri.conf.json
+; ("cadycam" since 2026.3.1, "cadycam 2026.3" for its first build, "Solidus" before), and Tauri derives from it the installation folder
+; (%LOCALAPPDATA%\<name>), the uninstall key (Programs and Features) and the shortcuts: without this step, the former
+; installation would stay beside the new one. Its own uninstaller is run silently and in place (_?=), as a real
+; uninstallation (its shortcuts, associations and uninstall key go away) but without /DELETEAPPDATA: the data folders
+; (identifier com.solidus-cad.solidus: settings, recent files, licenses) do not depend on the name and are kept. The
+; settings file of the former folder (cad.config.toml) is copied first. The associations, the thumbnail handler and
+; the cadycam:// scheme it removes are written again by this installer after this hook. If the uninstaller fails,
+; the former installation is left as it was (both stay usable). Add the next former name here at each rename.
+!macro CADYCAM_REMOVE_FORMER NAME
+  !if "${NAME}" != "${PRODUCTNAME}"
+    StrCpy $R6 ""
+    ReadRegStr $R6 HKCU "Software\${MANUFACTURER}\${NAME}" ""
+    ${If} $R6 == ""
+      ; InstallLocation is written with quotes.
+      ReadRegStr $R6 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "InstallLocation"
+      StrCpy $R7 $R6 1
+      ${If} $R7 == '"'
+        StrCpy $R6 $R6 -1 1
+      ${EndIf}
+    ${EndIf}
+    ${If} $R6 != ""
+    ${AndIf} ${FileExists} "$R6\uninstall.exe"
+      ${If} $R6 != $INSTDIR
+      ${AndIf} ${FileExists} "$R6\cad.config.toml"
+      ${AndIfNot} ${FileExists} "$INSTDIR\cad.config.toml"
+        CopyFiles /SILENT "$R6\cad.config.toml" "$INSTDIR\cad.config.toml"
+      ${EndIf}
+      ClearErrors
+      ExecWait '"$R6\uninstall.exe" /S _?=$R6' $R8
+      ${IfNot} ${Errors}
+      ${AndIf} $R8 = 0
+        ; Run in place, the uninstaller cannot delete itself.
+        Delete "$R6\uninstall.exe"
+        DeleteRegKey HKCU "Software\${MANUFACTURER}\${NAME}"
+        ${If} $R6 != $INSTDIR
+          Delete "$R6\cad.config.toml"
+          RMDir /REBOOTOK "$R6"
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+  !endif
+!macroend
+
 !macro NSIS_HOOK_PREINSTALL
+  !insertmacro CADYCAM_REMOVE_FORMER "Solidus"
+  !insertmacro CADYCAM_REMOVE_FORMER "cadycam 2026.3"
   !insertmacro SOLIDUS_KERNEL_STOP
   !insertmacro SOLIDUS_THUMB_MOVE_ASIDE
 !macroend

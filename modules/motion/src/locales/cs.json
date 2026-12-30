@@ -91,5 +91,9 @@
  "mot.g.explode": "Rozložení",
  "mot.explodeView": "Rozložený pohled",
  "mot.explodePlay": "Přehrát rozložení",
- "mot.explodeAssemble": "Složit zpět"
+ "mot.explodeAssemble": "Složit zpět",
+ "mot.vwTab": "Motion",
+ "mot.vwComputing": "Výpočet snímků… {n}/{total}",
+ "mot.vwNone": "Tato sestava nemá pohybovou studii.",
+ "mot.vwReadOnly": "Jen pro čtení: studie se upravují v cadycam."
 }

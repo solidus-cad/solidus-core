@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { IDENTITY, type AssemblyDocument } from "@solidus-cad/sdk";
-import { activateConfiguration, captureConfiguration, documentInConfiguration, pruneConfigurations } from "../src/index.ts";
+import { activateConfiguration, captureConfiguration, configurationState, documentInConfiguration, pruneConfigurations } from "../src/index.ts";
 
 const ref = (component: string) => ({ component, p: [0, 0, 0] as [number, number, number], d: [0, 0, 1] as [number, number, number], kind: "plane" as const });
 
@@ -94,5 +94,41 @@ describe("pattern copies", () => {
     delete d.components[2]!.suppressed;
     copiesFollowSeeds(d);
     expect(d.components[3]!.suppressed).toBeUndefined();
+  });
+
+  it("nested configurations: each sub-assembly occurrence records the configuration of the sub-assembly it uses", () => {
+    const d = doc();
+    d.components.push({ id: "sub1", name: "Train <1>", partId: "", assemblyId: "train", matrix: [...IDENTITY], configuration: "gtl" });
+    d.components.push({ id: "sub2", name: "Train <2>", partId: "", assemblyId: "train", matrix: [...IDENTITY], pattern: { id: "pt", seed: "sub1", index: 1 } });
+    const gtl = captureConfiguration(d, { id: "v-gtl", name: "GTL" });
+    expect(gtl.components).toEqual({ sub1: "gtl" });
+    d.configurations = [gtl, { id: "v-tl", name: "TL", components: { sub1: "tl" } }];
+    d.activeConfiguration = "v-gtl";
+    activateConfiguration(d, "v-tl");
+    expect(d.components.find((c) => c.id === "sub1")!.configuration).toBe("tl");
+    // Pattern copy: that of its seed.
+    expect(d.components.find((c) => c.id === "sub2")!.configuration).toBe("tl");
+    activateConfiguration(d, "v-gtl");
+    expect(d.components.find((c) => c.id === "sub1")!.configuration).toBe("gtl");
+    // Occurrence removed: forgotten by the configurations.
+    d.components = d.components.filter((c) => c.id !== "sub1" && c.id !== "sub2");
+    pruneConfigurations(d);
+    expect(d.configurations!.every((c) => !c.components)).toBe(true);
+  });
+
+  it("configurationState: lists of a configuration other than the active one", () => {
+    const d = doc();
+    d.configurations = [
+      { id: "full", name: "Complet" },
+      { id: "lite", name: "Allégé", suppressed: ["opt"], hidden: ["arm"], components: { s: "x" } },
+    ];
+    d.activeConfiguration = "full";
+    expect(configurationState(d, "full")).toBeNull();
+    expect(configurationState(d, undefined)).toBeNull();
+    expect(configurationState(d, "nope")).toBeNull();
+    const st = configurationState(d, "lite")!;
+    expect([...st.suppressed]).toEqual(["opt"]);
+    expect([...st.hidden]).toEqual(["arm"]);
+    expect(st.components).toEqual({ s: "x" });
   });
 });

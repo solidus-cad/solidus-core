@@ -91,6 +91,7 @@ function PreviewCell(props: { index: number }) {
           if (doc) {
             v.setColor(doc.appearance.color);
             v.setFinish(doc.appearance.finish ?? null);
+            v.setOpacity(doc.appearance.opacity ?? 1);
           }
           // Hidden bodies: left out (face colors computed again on the filtered mesh).
           const hidden = new Set(Object.entries(doc?.bodies ?? {}).flatMap(([b, d]) => (d.hidden ? [b] : [])));

@@ -436,7 +436,9 @@ FeatureOutput buildRevolve(const BuildContext& ctx) {
   const SketchProfile& s = ctx.sketch("sketch");
   const double angle = ctx.num("angle");
   if (angle <= 0 || angle > 360) throw FeatureError("L'angle doit être compris entre 0 et 360°");
-  const gp_Ax1 ax = revolveAxis(ctx, s);
+  // Right-hand rule around the axis (axis:H = sketch x, axis:V = sketch y, a line: from its first to its second point);
+  // reverse: the other way.
+  const gp_Ax1 ax = ctx.str("reverse") == "yes" ? revolveAxis(ctx, s).Reversed() : revolveAxis(ctx, s);
   requireFaces(s);
   const TopoDS_Compound profile = compound(s.faces);
   BRepPrimAPI_MakeRevol mk(profile, ax, angle * std::numbers::pi / 180, false);

@@ -91,5 +91,9 @@
  "mot.g.explode": "Patlatma",
  "mot.explodeView": "Patlatılmış görünüş",
  "mot.explodePlay": "Patlatmayı oynat",
- "mot.explodeAssemble": "Yeniden birleştir"
+ "mot.explodeAssemble": "Yeniden birleştir",
+ "mot.vwTab": "Motion",
+ "mot.vwComputing": "Kareler hesaplanıyor… {n}/{total}",
+ "mot.vwNone": "Bu montajın hareket etüdü yok.",
+ "mot.vwReadOnly": "Salt okunur: etütler cadycam'de düzenlenir."
 }

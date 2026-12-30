@@ -67,7 +67,7 @@ export interface AppExtensionContext {
   /** Subscribes to events (the last startup events are replayed); returns the unsubscribe function. */
   onEvent(listener: (e: StampedEvent) => void): () => void;
   /** Configured library server, and the token of the signed-in user. */
-  library: { url: string; accessToken: () => string | null };
+  library: { url: string; accessToken: () => string | null; freshToken?: () => Promise<string | null> };
   /** User's license rights: a paid module requests its rights here, never directly from a server. */
   license: LicenseProvider;
   /** User settings files (desktop user folder, or browser storage). */

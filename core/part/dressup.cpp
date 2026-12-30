@@ -6,6 +6,7 @@
 // between two sets of adjacent faces. Chamfers: equal distances, two distances, or distance and angle.
 #include "part/features.hpp"
 
+#include <BRepAdaptor_Curve.hxx>
 #include <BRepFilletAPI_MakeChamfer.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
@@ -17,12 +18,15 @@
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopTools_ListOfShape.hxx>
 #include <TopoDS.hxx>
+#include <Standard_Failure.hxx>
 #include <TopoDS_Vertex.hxx>
 
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <optional>
 #include <set>
+#include <sstream>
 #include <vector>
 
 namespace cad {
@@ -91,6 +95,25 @@ void variableRadius(const BuildContext& ctx, BRepFilletAPI_MakeFillet& mk) {
   }
 }
 
+/// Depth of a face from a straight edge: farthest distance of its vertices to the edge line (null for a curved edge).
+std::optional<double> faceDepth(const TopoDS_Edge& e, const TopoDS_Face& f) {
+  BRepAdaptor_Curve c(e);
+  if (c.GetType() != GeomAbs_Line) return std::nullopt;
+  const gp_Lin line = c.Line();
+  TopTools_IndexedMapOfShape vertices;
+  TopExp::MapShapes(f, TopAbs_VERTEX, vertices);
+  double depth = 0;
+  for (int i = 1; i <= vertices.Extent(); i++) depth = std::max(depth, line.Distance(BRep_Tool::Pnt(TopoDS::Vertex(vertices(i)))));
+  return depth > 0 ? std::optional<double>(depth) : std::nullopt;
+}
+
+std::string mm(double v) {
+  std::ostringstream out;
+  out.precision(6);
+  out << v;
+  return out.str();
+}
+
 }  // namespace
 
 std::vector<std::vector<double>> paramTable(const BuildContext& ctx, std::string_view key) {
@@ -154,11 +177,7 @@ FeatureOutput buildChamfer(const BuildContext& ctx) {
   if (!prev) throw FeatureError("Aucun corps sur lequel appliquer le chanfrein");
   const double d = ctx.positive("distance");
   const std::string mode = ctx.str("mode");
-  BRepFilletAPI_MakeChamfer mk(prev->shape);
-  if (mode != "twoDistances" && mode != "distanceAngle") {
-    withEdges(ctx, *prev, [&](const TopoDS_Edge& e) { mk.Add(d, e); });
-    return finish(ctx, *prev, mk, "chamfer");
-  }
+  const bool asymmetric = mode == "twoDistances" || mode == "distanceAngle";
   // Asymmetric chamfer: `distance` is measured on the reference face of each edge, the first face found around it
   // (the other one with `flip`); the second distance, or the angle from this face, gives the other side.
   const double d2 = mode == "twoDistances" ? ctx.positive("distance2") : 0;
@@ -171,18 +190,59 @@ FeatureOutput buildChamfer(const BuildContext& ctx) {
   const bool flip = ctx.str("flip") == "yes";
   TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
   TopExp::MapShapesAndAncestors(prev->shape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
-  withEdges(ctx, *prev, [&](const TopoDS_Edge& e) {
-    const int i = edgeFaces.FindIndex(e);
-    if (i == 0) return;
+  std::vector<TopoDS_Edge> edges;
+  withEdges(ctx, *prev, [&](const TopoDS_Edge& e) { edges.push_back(e); });
+  auto facesOf = [&](const TopoDS_Edge& e) {
     std::vector<TopoDS_Face> faces;
+    const int i = edgeFaces.FindIndex(e);
+    if (i == 0) return faces;
     for (const TopoDS_Shape& f : edgeFaces(i))
       if (std::none_of(faces.begin(), faces.end(), [&](const TopoDS_Face& g) { return g.IsSame(f); })) faces.push_back(TopoDS::Face(f));
-    if (faces.size() != 2) return;  // free or seam edge: no chamfer
-    const TopoDS_Face& ref = faces[flip ? 1 : 0];
-    if (mode == "twoDistances") mk.Add(d, d2, e, ref);
-    else mk.AddDA(d, angle, e, ref);
-  });
-  return finish(ctx, *prev, mk, "chamfer");
+    return faces;
+  };
+  // Chamfer over the whole depth of a neighbouring face (the face would disappear): OCCT cannot remove the face. Such a
+  // distance is kept just short of the depth on a second try (1e-4 of it, at least 1e-4 mm), the face left as a sliver.
+  double reached = 0, depthReached = 0;
+  auto clamped = [&](double dist, const TopoDS_Edge& e, const TopoDS_Face& f, bool clamp) {
+    const std::optional<double> depth = faceDepth(e, f);
+    if (!depth || dist < *depth * (1 - 1e-9)) return dist;
+    reached = dist;
+    depthReached = *depth;
+    return clamp ? *depth - std::max(1e-4, 1e-4 * *depth) : dist;
+  };
+  auto build = [&](bool clamp) {
+    BRepFilletAPI_MakeChamfer mk(prev->shape);
+    for (const TopoDS_Edge& e : edges) {
+      const std::vector<TopoDS_Face> faces = facesOf(e);
+      if (!asymmetric) {
+        const double a = faces.size() == 2 ? clamped(d, e, faces[0], clamp) : d;
+        const double b = faces.size() == 2 ? clamped(d, e, faces[1], clamp) : d;
+        if (a == d && b == d) mk.Add(d, e);
+        else mk.Add(a, b, e, faces[0]);
+        continue;
+      }
+      if (faces.size() != 2) continue;  // free or seam edge: no chamfer
+      const TopoDS_Face& ref = faces[flip ? 1 : 0];
+      const TopoDS_Face& other = faces[flip ? 0 : 1];
+      if (mode == "twoDistances") mk.Add(clamped(d, e, ref, clamp), clamped(d2, e, other, clamp), e, ref);
+      else mk.AddDA(clamped(d, e, ref, clamp), angle, e, ref);
+    }
+    return finish(ctx, *prev, mk, "chamfer");
+  };
+  try {
+    return build(false);
+  } catch (const FeatureError&) {
+    if (reached <= 0) throw;
+  } catch (const Standard_Failure&) {
+    if (reached <= 0) throw;
+  }
+  try {
+    return build(true);
+  } catch (const FeatureError&) {
+  } catch (const Standard_Failure&) {
+  }
+  throw FeatureError("Le chanfrein a échoué : la distance (" + mm(reached) + " mm) couvre toute la face voisine (" + mm(depthReached) +
+                     " mm) ; prendre une distance un peu plus petite, ou enlever la matière par une esquisse extrudée en enlèvement");
 }
 
 /// Shell: hollows out the body keeping a constant thickness; the designated faces are removed (opened).

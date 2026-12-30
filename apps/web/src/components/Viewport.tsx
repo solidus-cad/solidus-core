@@ -8,6 +8,7 @@ import { t } from "../i18n.ts";
 import { theme } from "../theme.ts";
 import { fluidMotion } from "../fluid.ts";
 import { unwrap } from "solid-js/store";
+import { derivedSegments } from "../derive.ts";
 import { activeDatums, attachViewer, treeHover, confirmEdit, consumedSketches, continueSketchFor, editFeature, editingFeature, editingSketch, faceColorOf, featureAtFace, parameterScope, pickDatumRef, refTarget, selectPlane, setFaceColor, setFeatureColor, setState, showFeatureDims, state, toggleRef } from "../store.ts";
 import { COLOR_SWATCHES, pickColor } from "./colorPick.ts";
 import { DIMS_ICON, EDIT_ICON } from "./menuIcons.ts";
@@ -26,6 +27,7 @@ import { DisplayModeButton } from "./DisplayModeButton.tsx";
 import { activeSection, openSectionPanel, sectionSettings, toggleSection } from "../section.ts";
 import { activeKind, canPasteComponents, pasteFromClipboard, inPlaceGhosts, leafMatrix, pickDatumForMate, pickBasePlaneForMate, mateAcceptsRef, moveComponent, pickComponent, pickMateEntity, returnToSelection, selectableOf, setViewHover, ws } from "../workspace.ts";
 import { componentMenuItems } from "../assembly/componentMenu.ts";
+import { ifacePicking, pickIfacePoint, pickIfaceRef } from "../interfaces.ts";
 import { Dynamic } from "solid-js/web";
 import { contributions, moduleHidesBody } from "../host.ts";
 import { bindMeasure } from "../measure.ts";
@@ -64,6 +66,7 @@ export function Viewport() {
         setState("selection", faces);
         continueSketchFor();
       },
+      edgeSelect: (edges) => setState("edgeSelection", edges),
       componentPick: (key, additive, hit) => pickComponent(key, additive, hit),
       planePick: (plane) => {
         if (activeKind() !== "assembly") return selectPlane(plane);
@@ -147,6 +150,8 @@ export function Viewport() {
           regions.push({ frame, outer: r.outer.polygon, holes: r.holes.map((h) => h.polygon), active });
         }
       }
+      // Derived sketches and axes (interfaces of another part): reference curves.
+      derivedSegments(normal);
       v.setSketchLines(new Float32Array(normal), new Float32Array(highlighted));
       v.setSketchRegions(regions);
     });
@@ -197,7 +202,15 @@ export function Viewport() {
     // In-place editing: the other parts of the assembly shown as ghosts, in the part's coordinate system.
     createEffect(() => {
       const on = activeKind() === "part" && !!ws.inPlace && state.doc.id === ws.inPlace.partId;
-      v.setGhosts(on ? inPlaceGhosts().map((g) => ({ key: g.key, mesh: g.mesh, matrix: g.matrix })) : null);
+      v.setGhosts(on ? inPlaceGhosts().map((g) => ({ key: g.key, mesh: g.mesh, matrix: g.matrix, ...(g.display ? { display: g.display } : {}) })) : null);
+    });
+    // Interfaces section, vertex picking: snapped vertices of the part, or points of the shown sketches.
+    let vertexPicking = false;
+    createEffect(() => {
+      const on = !editingFeature() && activeKind() === "part" && ifacePicking() === "vertex";
+      if (on) v.setTrackPicking({ move: () => {}, click: (p, ray) => pickIfacePoint(p, ray) });
+      else if (vertexPicking) v.setTrackPicking(null);
+      vertexPicking = on;
     });
     // Section view of the active document (suspended while a sketch is being edited).
     createEffect(() => v.setSection(editingSketch() ? null : sectionSettings(activeSection())));
@@ -210,6 +223,11 @@ export function Viewport() {
         v.setRefPicking(target.kind, toggleRef, target.filter);
         // Marked elements: those of the active group.
         v.setMarkedRefs(JSON.parse(JSON.stringify(unwrap(f.refs ?? []).filter((r) => r.group === target.group))));
+      } else if (!f && activeKind() === "part" && ifacePicking()) {
+        // Interfaces section: the edge, face or vertex (or sketch point) clicked is published.
+        const kind = ifacePicking();
+        v.setRefPicking(kind === "vertex" ? null : kind, pickIfaceRef);
+        v.setMarkedRefs([]);
       } else {
         v.setRefPicking(null);
         v.setMarkedRefs([]);

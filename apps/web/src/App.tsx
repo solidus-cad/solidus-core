@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { contributions } from "./host.ts";
+import { contributions, type Slots } from "./host.ts";
 import { installShortcuts } from "./commands.ts";
 import { PluginsDialog } from "./plugins/PluginsDialog.tsx";
 import { HomeView } from "./home/HomeView.tsx";
@@ -48,6 +48,7 @@ import { RecentDialog } from "./docfiles/RecentDialog.tsx";
 import { ExportAssemblyDialog } from "./components/ExportAssemblyDialog.tsx";
 import { BatchExportDialog } from "./components/BatchExportDialog.tsx";
 import { PublishModelDialog } from "./components/PublishModelDialog.tsx";
+import { PhoneShareDialog } from "./share/PhoneShareDialog.tsx";
 import { StepImportDialog } from "./components/StepImportDialog.tsx";
 import { ImportProgress } from "./components/ImportProgress.tsx";
 import { ImportFormatsDialog } from "./components/ImportFormatsDialog.tsx";
@@ -63,7 +64,11 @@ export function App() {
   const moduleLeft = createMemo(() => contributions("leftPanels").find((p) => p.when()));
   // Right panel provided by a module (quoting); CSS classes added by modules to the workspace and central area.
   const moduleRight = createMemo(() => contributions("rightPanels").find((p) => p.when()));
-  const centerView = createMemo(() => contributions("centerViews").find((c) => c.when()));
+  const centerView = createMemo(() =>
+    contributions("centerViews")
+      .filter((c) => c.when())
+      .reduce<Slots["centerViews"] | undefined>((best, c) => (!best || (c.priority ?? 0) > (best.priority ?? 0) ? c : best), undefined),
+  );
   const classesFor = (target: "app" | "workspace" | "center") => Object.fromEntries(contributions("classes").filter((c) => c.target === target).map((c) => [c.name, c.when()]));
   // Modules with their own workspace grid (quoting) keep their panels; an edit form lives in the left panel, which reopens for it.
   const moduleLayout = () => Object.values(classesFor("workspace")).some(Boolean);
@@ -241,6 +246,7 @@ export function App() {
       <ExportAssemblyDialog />
       <BatchExportDialog />
       <PublishModelDialog />
+      <PhoneShareDialog />
       <StepImportDialog />
       <ImportFormatsDialog />
       <ConversionDialog />

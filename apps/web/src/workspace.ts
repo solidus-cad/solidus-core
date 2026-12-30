@@ -1,9 +1,10 @@
-import { batch, createEffect, createRoot, createSignal } from "solid-js";
+import { batch, createEffect, createMemo, createRoot, createSignal, untrack } from "solid-js";
 import { createStore, produce, reconcile, unwrap } from "solid-js/store";
 import { strToU8 } from "fflate";
 import {
   createAssemblyDocument,
   createPartDocument,
+  envelopeBodies,
   IDENTITY,
   mateAccepts,
   newId,
@@ -23,10 +24,15 @@ import {
   type SketchSolveInfo,
   type PartDocument,
   type Feature,
+  type MateTopo,
+  type PartInterface,
   type RecomputeResult,
+  type SkeletonDisplay,
 } from "@solidus-cad/sdk";
 import { activateConfiguration, applyConfiguration, axisOf, captureConfiguration, chainTransform, copiesFollowSeeds, documentInConfiguration, pruneConfigurations, syncActiveConfiguration, type AssemblyBundle } from "@solidus-cad/assembly";
 import { refreshEdgePath } from "./assembly/patternPath.ts";
+import { publishedEntities, publishedSketch, SKELETON_COLOR, skeletonBody } from "./assembly/skeleton.ts";
+import { IFACE_HOVER_LAYER, ifaceOverlay, resolveInterface, type IfaceResolution } from "./interfaces.ts";
 import { faceColorsOf, faceOfTriangle, mateRefOf, remapMateRef, resolveNamed, type AsmItem, type MatePick } from "@solidus-cad/viewer";
 import { syncExternalRefs, syncLinkedParts } from "./assembly/external.ts";
 import { assemblyLiaisons, containsAssembly, invRigid, leavesOf, localOf, pathMatrix, setPartBoxes, solveAssembly, syncPatterns, type Leaf } from "./assembly/flex.ts";
@@ -53,11 +59,12 @@ import { saveDoc } from "./docfiles/documents.ts";
 import { forgetDocFile } from "./docfiles/fs.ts";
 import { forgetMeshCache, takeMeshCache } from "./docfiles/meshCache.ts";
 import { assemblyFloor } from "./assembly/displayFloor.ts";
+import { applyOccurrenceOpacity, occurrenceOpacity } from "./assembly/opacity.ts";
 import { isLight, lightweightOpen, markLight, unmarkLight } from "./assembly/lightState.ts";
 import { clearMissing, type DocReference } from "./docfiles/missing.ts";
 import { boxLines, isUnloaded, isUnloadedIn, removeUnloaded, unloadedRefs } from "./docfiles/unloaded.ts";
 import { ask, showDialog } from "./components/Dialog.tsx";
-import { docKind, docKinds } from "./host.ts";
+import { docKind, docKinds, linkRefusal } from "./host.ts";
 import { packHistory, unpackHistory, whenIdle, type History } from "./history.ts";
 import {
   addCheckpoint,
@@ -470,7 +477,17 @@ export function hideTab(id: string): void {
 
 /** Content of each document at its last save (or at its opening, at its creation). */
 const savedJson = new Map<string, string>();
-const [savedRev, setSavedRev] = createSignal(0);
+/**
+ * Revision of the saved content, per document: a save (or an opening) re-checks that document only. A global
+ * revision made every tab compare all its document at each of the N openings of a large assembly (N² JSON writes).
+ */
+const savedRevs = new Map<string, ReturnType<typeof createSignal<number>>>();
+function savedRevOf(id: string) {
+  let s = savedRevs.get(id);
+  if (!s) savedRevs.set(id, (s = createSignal(0)));
+  return s;
+}
+const bumpSaved = (ids: string[]) => batch(() => ids.forEach((id) => savedRevOf(id)[1]((n) => n + 1)));
 
 /** JSON with sorted keys: the order of properties (variable after `reconcile`) is not a change. */
 export const canonical = (v: unknown) =>
@@ -482,7 +499,11 @@ export const canonical = (v: unknown) =>
 
 function docOf(id: string): object | undefined {
   const kind = ws.entries.find((e) => e.id === id)?.kind;
-  return kind === "part" ? partDoc(id) : kind === "assembly" ? assemblyDoc(id) : kind ? docKind(kind)?.doc(id) : undefined;
+  return kind ? docOfKind(id, kind) : undefined;
+}
+
+function docOfKind(id: string, kind: string): object | undefined {
+  return kind === "part" ? partDoc(id) : kind === "assembly" ? assemblyDoc(id) : docKind(kind)?.doc(id);
 }
 
 /** Records the current content of the documents as saved. */
@@ -492,24 +513,75 @@ export function markSaved(ids: string[]): void {
     if (d) savedJson.set(id, canonical(unwrap(d)));
   }
   clearCheckpointDirty(ids);
-  setSavedRev((n) => n + 1);
+  bumpSaved(ids);
 }
 
 /** Records documents as differing from their file (unsaved work brought back by the crash recovery). */
 export function markUnsaved(ids: string[]): void {
   for (const id of ids) savedJson.delete(id);
-  setSavedRev((n) => n + 1);
+  bumpSaved(ids);
 }
 
 /** Current content of a document (part, assembly or module document), as compared by isDirty. */
 export const docContent = (id: string): object | undefined => docOf(id);
 
-/** Does the document differ from its last saved version? Reactive (the active document is read via the store). */
+/**
+ * Content of a document differs from its last save: one memo per document, shared by every reader (tab, menu, close
+ * guard), so that the comparison runs once per change of that document, not once per reader. The active document is
+ * read through its store (tracked); the archived ones are plain objects, re-checked when `partRev` moves.
+ */
+const contentDirty = new Map<string, { memo: () => boolean; dispose: () => void }>();
+function contentDirtyOf(id: string, kind: string): () => boolean {
+  const known = contentDirty.get(id);
+  if (known) return known.memo;
+  const entry = createRoot((dispose) => {
+    const memo = createMemo(() => {
+      void savedRevOf(id)[0]();
+      // Read without activeKind() nor the list of tabs: an opening (new tab) must not re-check every document.
+      const active = ws.activeId === id;
+      let d: object | undefined;
+      if (kind === "part") d = active && state.doc.id === id ? state.doc : (void ws.partRev, parts.get(id)?.doc);
+      else if (kind === "assembly") d = active && ws.asm ? ws.asm : (void ws.partRev, assemblies.get(id));
+      else d = docKind(kind)?.doc(id);
+      if (!d) return false;
+      return savedJson.get(id) !== canonical(d);
+    });
+    return { memo, dispose };
+  });
+  contentDirty.set(id, entry);
+  return entry.memo;
+}
+
+/** Kind of the open documents, read again when the list of tabs changes (not tracked: see isDirty). */
+let openRef: unknown = null;
+let openKinds = new Map<string, string>();
+function openKindOf(id: string): string | undefined {
+  const list = untrack(() => ws.entries);
+  if (list !== openRef) {
+    openRef = list;
+    openKinds = new Map(unwrap(list).map((e) => [e.id, e.kind]));
+  }
+  return openKinds.get(id);
+}
+
+/** Forgets the dirty state of closed documents. */
+function dropDirtyState(id: string): void {
+  contentDirty.get(id)?.dispose();
+  contentDirty.delete(id);
+  savedRevs.delete(id);
+}
+
+/**
+ * Does the document differ from its last saved version? Reactive (the active document is read via the store), but not
+ * on the list of tabs: with a thousand documents, every tab re-checked at each opening made the loading quadratic.
+ */
 export function isDirty(id: string): boolean {
-  void savedRev();
-  void ws.partRev;
-  const d = docOf(id);
-  return !!d && (savedJson.get(id) !== canonical(d) || isCheckpointDirty(id));
+  const kind = openKindOf(id);
+  if (!kind) {
+    if (contentDirty.has(id)) dropDirtyState(id);
+    return false;
+  }
+  return contentDirtyOf(id, kind)() || isCheckpointDirty(id);
 }
 
 /** Parts and subassemblies saved with an assembly (.vasm file). */
@@ -671,13 +743,19 @@ function refreshPatternRefs(a: AssemblyDocument): void {
 export function patternSketchChoices(): { component: string; componentName: string; sketch: SkeletonSketch }[] {
   const a = ws.asm;
   if (!a) return [];
-  void ws.masses; // dependency: refreshed when a part is recomputed
+  meshTick(); // dependency: refreshed when a part is recomputed
+  void ws.partRev;
   return asmLeaves(a)
     .filter((l) => l.skeleton)
     .flatMap((l) => {
       const doc = partDoc(l.partId);
       const solved = meshes.get(l.partId)?.sketches;
-      return doc && solved ? skeletonSketches(unwrap(doc), solved).map((sketch) => ({ component: l.key, componentName: l.name, sketch })) : [];
+      if (!doc || !solved) return [];
+      // Skeleton restricted to its interfaces: only its published sketches.
+      const only = componentAt(l.key)?.ifacesOnly;
+      return skeletonSketches(unwrap(doc), solved)
+        .filter((sk) => !only || publishedSketch(sk.sketch, doc.interfaces))
+        .map((sketch) => ({ component: l.key, componentName: l.name, sketch }));
     });
 }
 
@@ -784,6 +862,7 @@ export function refreshAssembly(): void {
     if (!doc) continue;
     ensurePartMesh(id, doc, (r) => {
       setWs("masses", id, r.mass);
+      setMeshTick((n) => n + 1);
       // Replace (not merge): an error that has disappeared must not stay displayed.
       const errs = Object.fromEntries(r.statuses.flatMap((st) => (st.ok ? [] : [[st.id, st.error]])));
       setWs("featureErrors", (all) => ({ ...all, [id]: errs }));
@@ -797,7 +876,7 @@ export function refreshAssembly(): void {
       if (ws.asm) syncLinkedParts(ws.activeId);
       // Skeleton or part recomputed: the constraints that rely on their planes and lines are solved again (without a history entry).
       const keys = new Set(asmLeaves().filter((l) => l.partId === id).map((l) => l.key));
-      if (ws.asm?.mates.some((m) => (m.a.sketchRef && keys.has(m.a.component)) || (m.b.sketchRef && keys.has(m.b.component)))) {
+      if (ws.asm?.mates.some((m) => [m.a, m.b].some((r) => (r.sketchRef || r.iface) && keys.has(r.component)))) {
         setWs("asm", produce((a) => solveInto(a!)));
       }
       // Patterns on the points or curves of this skeleton: the copies follow its sketches (without a history entry).
@@ -955,7 +1034,7 @@ function previewMeshKeys(): string[] {
 
 /** Cache key of a part document (analysis studies and PMI annotations do not change the geometry). */
 function meshJson(doc: PartDocument): string {
-  return JSON.stringify(unwrap(doc), (k, v: unknown) => (k === "analysis" || k === "pmi" ? undefined : v));
+  return JSON.stringify(unwrap(doc), (k, v: unknown) => (k === "analysis" || k === "pmi" || k === "interfaces" ? undefined : v));
 }
 
 /** Mesh just computed for the active part: written into the cache, so the cells showing it (assemblies) follow without recomputing. */
@@ -987,25 +1066,36 @@ export function resolveParts(ids?: readonly string[]): number {
  * Items of an assembly drawn by a cell of the split view (no selection or pose): meshes computed when needed,
  * `onReady` when a missing one arrives.
  */
+/** Reserved envelopes of a top-level skeleton leaf drawn apart from the skeleton (body → display). */
+function leafEnvelopes(a: AssemblyDocument, key: string, doc: PartDocument | undefined): Map<string, SkeletonDisplay> | undefined {
+  if (key.includes("/") || !doc?.interfaces?.length) return undefined;
+  const c = a.components.find((x) => x.id === key);
+  return c?.skeleton ? envelopeBodies(a, c, doc) : undefined;
+}
+
 export function previewAssemblyItems(id: string, onReady: () => void): AsmItem[] {
   const a = assemblyDoc(id);
   if (!a) return [];
   const items: AsmItem[] = [];
   for (const l of asmLeaves(a)) {
     const doc = partDoc(l.partId);
-    const mesh = l.skeleton ? null : meshOf(l.partId, onReady);
+    const body = skeletonBody(l, l.skeletonDisplay === "hidden" ? null : meshOf(l.partId, onReady), leafEnvelopes(a, l.key, doc));
+    const mesh = body.mesh;
     const cached = meshes.get(l.partId);
     const lines = l.skeleton && doc && cached?.sketches ? skeletonSegments(unwrap(doc), cached.sketches) : undefined;
-    if (!mesh && !lines?.length) continue;
+    if (!mesh && !lines?.length && !body.wire) continue;
     items.push({
       key: l.key,
       mesh,
       lines,
       matrix: [...l.matrix],
-      color: l.color ?? doc?.appearance.color ?? "#8fa8c8",
+      color: l.skeleton ? SKELETON_COLOR : (l.color ?? doc?.appearance.color ?? "#8fa8c8"),
       // Occurrence color: the whole part, faces included.
-      faceColors: mesh && !l.color ? cached?.faceColors : undefined,
-      ...(mesh && doc?.appearance.finish ? { finish: doc.appearance.finish } : {}),
+      faceColors: mesh && !l.color && !l.skeleton ? cached?.faceColors : undefined,
+      ...(mesh && !l.skeleton && doc?.appearance.finish ? { finish: doc.appearance.finish } : {}),
+      ...(body.reference ? { reference: body.reference } : {}),
+      ...(body.wire ? { wire: body.wire } : {}),
+      ...occurrenceOpacity(l, doc),
       selected: false,
       hidden: l.hidden,
     });
@@ -1098,11 +1188,59 @@ export function setColorOverride(fn: ((partId: string) => string | undefined) | 
   colorOverride = fn;
 }
 
+/**
+ * Colors given to the occurrences by modules (Project: « who works on what »), by leaf key; undefined: the part's color.
+ * Read at each redraw only: the function must be cheap (a lookup in a map computed on change).
+ */
+const tints = new Map<string, (key: string, partId: string) => string | undefined>();
+
+export function setOccurrenceTint(id: string, fn: ((key: string, partId: string) => string | undefined) | null): void {
+  if (fn) tints.set(id, fn);
+  else if (!tints.delete(id)) return;
+  pushItems();
+}
+
+function tintOf(key: string, partId: string): string | undefined {
+  for (const fn of tints.values()) {
+    const c = fn(key, partId);
+    if (c) return c;
+  }
+  return undefined;
+}
+
 /** Occurrences hidden by default (Structures and FEM workbenches: part replaced by its results map). */
 let hiddenOverride: ((key: string) => boolean) | null = null;
 
 export function setHiddenOverride(fn: ((key: string) => boolean) | null): void {
   hiddenOverride = fn;
+  pushItems();
+}
+
+/**
+ * Visibility chosen in the viewer mode (eye of the viewer tree, Isolate, Show all): occurrence key → hidden, for the
+ * session only (never written into the assembly). The nearest entry along the key wins (a/b before a).
+ */
+let viewVisibility = new Map<string, boolean>();
+const [viewVisibilityTick, setViewVisibilityTick] = createSignal(0);
+
+/** Hidden by the viewer mode (true / false), or undefined when it did not decide. */
+export function viewHidden(key: string): boolean | undefined {
+  void viewVisibilityTick();
+  return viewHiddenNow(key);
+}
+
+function viewHiddenNow(key: string): boolean | undefined {
+  for (let k: string | null = key; k; k = k.includes("/") ? k.slice(0, k.lastIndexOf("/")) : null) {
+    const v = viewVisibility.get(k);
+    if (v !== undefined) return v;
+  }
+  return undefined;
+}
+
+/** Replaces the visibility chosen in the viewer mode (empty map: back to the assembly's own). */
+export function setViewVisibility(next: ReadonlyMap<string, boolean>): void {
+  viewVisibility = new Map(next);
+  setViewVisibilityTick((x) => x + 1);
   pushItems();
 }
 
@@ -1122,20 +1260,25 @@ function pushItems(): void {
     const doc = partDoc(l.partId);
     // The 3D sketch being edited is drawn by its editor.
     const lines = l.skeleton && doc && cached?.sketches ? skeletonSegments(unwrap(doc), cached.sketches, ws.sketch3d?.featureId) : undefined;
-    const m = l.skeleton ? null : (cached?.mesh ?? null);
-    if (!m && !lines?.length) continue;
+    const body = skeletonBody(l, cached?.mesh ?? null, leafEnvelopes(a, l.key, doc));
+    const m = body.mesh;
+    if (!m && !lines?.length && !body.wire) continue;
     // Forced color (Measure workbench), then occurrence color: they apply to the whole part, faces included.
-    const forced = !l.skeleton ? (colorOverride?.(l.partId) ?? l.color) : undefined;
+    const tint = !l.skeleton && tints.size ? tintOf(l.key, l.partId) : undefined;
+    const forced = !l.skeleton ? (colorOverride?.(l.partId) ?? tint ?? l.color) : undefined;
     items.push({
       key: l.key,
       mesh: m,
       lines,
       matrix: pose ? mul4(pose(l.key), l.matrix) : [...l.matrix],
-      color: forced ?? doc?.appearance.color ?? "#8fa8c8",
+      color: l.skeleton ? SKELETON_COLOR : (forced ?? doc?.appearance.color ?? "#8fa8c8"),
+      ...(body.reference ? { reference: body.reference } : {}),
+      ...(body.wire ? { wire: body.wire } : {}),
       faceColors: !l.skeleton && !forced ? cached?.faceColors : undefined,
-      ...(!l.skeleton && !colorOverride?.(l.partId) && doc?.appearance.finish ? { finish: doc.appearance.finish } : {}),
+      ...(!l.skeleton && !colorOverride?.(l.partId) && !tint && doc?.appearance.finish ? { finish: doc.appearance.finish } : {}),
+      ...occurrenceOpacity(l, doc),
       selected: selected(l.key),
-      hidden: l.hidden || !!hiddenOverride?.(l.key),
+      hidden: viewHiddenNow(l.key) ?? (l.hidden || !!hiddenOverride?.(l.key)),
     });
   }
   // Partial loading: the box of each unloaded occurrence, in grey, in its place.
@@ -1207,7 +1350,7 @@ function updateGizmo(): void {
   const one = ws.selection.length === 1 ? ws.selection[0]! : undefined;
   // The manipulator attaches to a part of the element; the other parts follow (see moveComponent).
   const target = one ? asmLeaves().find((l) => !l.hidden && (l.key === one || l.key.startsWith(`${one}/`)))?.key : undefined;
-  if (v && one && target && !isFixed(one) && ws.gizmo !== "none" && !ws.sketch3d && !ws.frame && !isPosed() && !displayPose && !exploding) v.attachGizmo(target, ws.gizmo);
+  if (v && one && target && !isFixed(one) && ws.gizmo !== "none" && !ws.sketch3d && !ws.frame && !isPosed() && (!displayPose || poseDrag) && !exploding) v.attachGizmo(target, ws.gizmo);
   else v?.attachGizmo(null);
 }
 
@@ -1227,6 +1370,21 @@ let displayPose: ((a: AssemblyDocument) => AssemblyDocument) | null = null;
 export function setDisplayPose(fn: ((a: AssemblyDocument) => AssemblyDocument) | null): void {
   displayPose = fn;
   pushItems();
+}
+
+/**
+ * Manipulator handed to a module while a pose is displayed (target pose of the ROS 2 connector): the Move / Rotate
+ * gizmo stays available on the displayed pose and its drags go to `drag` (world matrix wanted for the part carrying
+ * the gizmo, `final` on release) instead of moving the document. The module solves its own pose, displays it with
+ * `setDisplayPose` and calls `redrawAssembly`; the document and its history are not touched.
+ */
+export type PoseDrag = (leaf: string, matrix: number[], final: boolean) => void;
+let poseDrag: PoseDrag | null = null;
+
+export function setPoseDrag(fn: PoseDrag | null): void {
+  poseDrag = fn;
+  dragBefore = null;
+  updateGizmo();
 }
 
 // --- Exploded view ----------------------------------------------------------------------------
@@ -1334,6 +1492,7 @@ export function commitAsmSolved(mutate: (a: AssemblyDocument) => void, prefer?: 
  * `selectableOf`) expected to move, the others staying in place as far as possible.
  */
 function solveRaw(a: AssemblyDocument, pull?: Map<string, number[]>, prefer?: Set<string>): ReturnType<typeof solveAssembly> {
+  refreshIfaceRefs(a);
   refreshSketchRefs(a);
   refreshPatternRefs(a);
   return solveAssembly(a, assemblyDoc, { pull, prefer });
@@ -1364,6 +1523,7 @@ export function occurrenceFreedom(): Record<string, number> {
 export function solvableAsm(): AssemblyDocument | null {
   if (!ws.asm) return null;
   const a = clone(ws.asm);
+  refreshIfaceRefs(a);
   refreshSketchRefs(a);
   refreshPatternRefs(a);
   return a;
@@ -1379,6 +1539,155 @@ export function asmLiaisons(): LiaisonGraph | null {
 export function selectOccurrences(keys: string[]): void {
   setWs("selection", keys.filter((k) => !!componentAt(k)));
   pushItems();
+}
+
+/**
+ * Published interfaces of the occurrences (constraint elements `iface`): read again from the recomputed part. A side
+ * whose interface no longer resolves (element gone, interface deleted) is flagged, the constraint is then ignored by
+ * the solver; it comes back by itself when the interface resolves again. A part still being computed changes nothing.
+ */
+function refreshIfaceRefs(a: AssemblyDocument): void {
+  const lost: string[] = [];
+  for (const m of a.mates) {
+    for (const side of ["a", "b"] as const) {
+      const ref = m[side];
+      if (!ref.iface) continue;
+      const r = occurrenceInterface(ref.component, ref.iface, a);
+      const res = r?.res ?? ({ ok: false, reason: "missing" } as const);
+      if (!res.ok && res.reason === "pending") continue;
+      if (res.ok && res.kind !== "param" && res.kind !== "body") {
+        ref.p = [...res.p];
+        ref.d = [...res.d];
+        ref.kind = res.kind;
+        markFound(m, side);
+      } else if (markLost(m, side)) lost.push(`${occurrenceLabel(ref.component)}:${r?.iface.name ?? "?"}`);
+    }
+  }
+  if (lost.length) setMessage(t("iface.mateLost").replace("{name}", lost.join(", ")));
+}
+
+/**
+ * Published interface of an occurrence (path of `selectableOf`/`asmLeaves`), by id or name, resolved in its part
+ * (part frame); undefined if the occurrence or the interface does not exist.
+ */
+export function occurrenceInterface(component: string, iface: string, a: AssemblyDocument | null = ws.asm): { iface: PartInterface; res: IfaceResolution } | undefined {
+  if (!a) return undefined;
+  const partId = asmLeaves(a).find((l) => l.key === component)?.partId;
+  const doc = partId ? partDoc(partId) : undefined;
+  const found = doc?.interfaces?.find((i) => i.id === iface) ?? doc?.interfaces?.find((i) => i.name === iface);
+  if (!doc || !found || !partId) return undefined;
+  const cached = meshes.get(partId);
+  return { iface: found, res: resolveInterface(unwrap(doc), found, cached?.stale ? null : cached?.mesh, cached?.sketches) };
+}
+
+/** Bumped when a mesh of an assembly part arrives (the cache `meshes` is not reactive). */
+const [meshTick, setMeshTick] = createSignal(0);
+
+/** Published interfaces of an occurrence, resolved (tree folder, AI tools). */
+export function occurrenceInterfaces(component: string): { iface: PartInterface; res: IfaceResolution }[] {
+  meshTick(); // dependency: refreshed when a part of the assembly is recomputed
+  void ws.partRev;
+  const a = ws.asm;
+  const partId = a ? asmLeaves(a).find((l) => l.key === component)?.partId : undefined;
+  const doc = partId ? partDoc(partId) : undefined;
+  return (doc?.interfaces ?? []).flatMap((i) => occurrenceInterface(component, i.id) ?? []);
+}
+
+/**
+ * Constraint element on a published interface of an occurrence (by id or name): null if it does not resolve to a
+ * plane, an axis or a point. Used by the tree and the AI tools (add_mate with `iface`).
+ */
+export function ifaceMateRef(component: string, iface: string): MateRef | null {
+  const r = occurrenceInterface(component, iface);
+  if (!r || !r.res.ok || r.res.kind === "param" || r.res.kind === "body") return null;
+  return { component, kind: r.res.kind, p: [...r.res.p], d: [...r.res.d], iface: r.iface.id };
+}
+
+/** Designates a published interface of an occurrence as an element of the constraint being created. */
+export function pickIfaceForMate(component: string, iface: string): void {
+  const ref = ifaceMateRef(component, iface);
+  if (!ref) return setMessage(t("iface.cannotMate"));
+  pickMateRef(ref);
+}
+
+/** Interface being dragged from the Interfaces folder of an occurrence in the tree (null: none). */
+const [draggedIface, setDraggedIface] = createSignal<{ component: string; iface: string } | null>(null);
+export { draggedIface, setDraggedIface };
+
+/** True if the dragged interface can be dropped on this occurrence of the tree (another top-level occurrence). */
+export function ifaceDropAccepts(target: string): boolean {
+  const d = draggedIface();
+  if (!d || selectableOf(target) === selectableOf(d.component) || componentAt(target)?.pattern) return false;
+  return !!ifaceMateRef(d.component, d.iface);
+}
+
+/**
+ * Interface dropped on the constraint panel (`target` null) or on an occurrence of the tree: element of the constraint
+ * being created when it suits it; otherwise (dropped on an occurrence) a new constraint suited to its kind — concentric
+ * for an axis, coincident otherwise — whose second element is then picked on that occurrence. False if nothing happened.
+ */
+export function dropIfaceForMate(component: string, iface: string, target: string | null): boolean {
+  const ref = ifaceMateRef(component, iface);
+  if (!ref) {
+    setMessage(t("iface.cannotMate"));
+    return false;
+  }
+  const d = ws.mateDraft;
+  if (d && ifaceAcceptable(component, iface)) {
+    pickIfaceForMate(component, iface);
+    return true;
+  }
+  if (!target || d?.a) {
+    setMessage(t("mate.incompatible"));
+    return false;
+  }
+  startMate(ref.kind === "axis" ? "concentric" : "coincident");
+  pickIfaceForMate(component, iface);
+  if (ws.mateDraft?.a) setMessage(t("iface.dropPickOn").replace("{occ}", occurrenceLabel(target)));
+  return !!ws.mateDraft?.a;
+}
+
+/** True if this interface of an occurrence can complete the constraint being created. */
+export function ifaceAcceptable(component: string, iface: string): boolean {
+  const ref = ws.mateDraft ? ifaceMateRef(component, iface) : null;
+  return !!ref && mateAcceptsRef(component, ref.kind);
+}
+
+/** Pointer over an interface of an occurrence in the tree: its element highlighted in the view (null: cleared). */
+export function hoverIface(component: string | null, iface?: string): void {
+  const v = getViewer();
+  const r = component && iface ? occurrenceInterface(component, iface) : undefined;
+  if (!v) return;
+  v.setAnalysisLayer(IFACE_HOVER_LAYER, null);
+  if (!component || !r || !r.res.ok || r.res.kind === "param" || r.res.kind === "body") {
+    // Parameter: the occurrence as a whole; interface not found: nothing to show.
+    v.highlightMateRefs([]);
+    hoverOccurrences(component && r?.res.ok ? [component] : []);
+    return;
+  }
+  const res = r.res;
+  if (!r.iface.ref.topo) {
+    // Plane, sketch, axis or point of a sketch: drawn alone at the place of the occurrence.
+    const leaf = asmLeaves().find((l) => l.key === component);
+    const doc = leaf ? partDoc(leaf.partId) : undefined;
+    const cached = leaf ? meshes.get(leaf.partId) : undefined;
+    const overlay = leaf && doc ? ifaceOverlay(unwrap(doc), r.iface, res, cached?.sketches, cached?.mesh ?? null, leaf.matrix) : null;
+    v.highlightMateRefs([]);
+    v.setAnalysisLayer(IFACE_HOVER_LAYER, overlay);
+    hoverOccurrences(overlay ? [] : [component]);
+    return;
+  }
+  const ref = { kind: res.kind, p: [...res.p] as V3, d: [...res.d] as V3, ...(r.iface.ref.topo ? { topo: { ...r.iface.ref.topo } } : {}) };
+  const missing = r.iface.ref.topo ? v.highlightMateRefs([{ key: component, ref }]) : [component];
+  hoverOccurrences(missing);
+}
+
+/** Published interface of the part of `component` carrying this topological name, if any. */
+function interfaceOfTopo(component: string, topo: MateTopo | null | undefined): PartInterface | undefined {
+  if (!topo || !ws.asm) return undefined;
+  const partId = asmLeaves().find((l) => l.key === component)?.partId;
+  const list = partId ? partDoc(partId)?.interfaces : undefined;
+  return list?.find((i) => i.ref.topo && i.ref.topo.element === topo.element && i.ref.topo.name === topo.name && (i.ref.topo.end ?? "") === (topo.end ?? ""));
 }
 
 /** Skeleton references and part planes: current position of the targeted line or plane. */
@@ -1397,24 +1706,31 @@ function refreshSketchRefs(a: AssemblyDocument): void {
   }
 }
 
-/** Skeleton elements (lines, planes) of all skeleton parts of the active assembly. */
+/**
+ * Skeleton elements (lines, planes) of all skeleton parts of the active assembly; a skeleton restricted to its
+ * interfaces (`ifacesOnly`) only offers its published planes and lines.
+ */
 export function skeletonChoices(): { component: string; componentName: string; entity: SkeletonEntity }[] {
   const a = ws.asm;
   if (!a) return [];
-  void ws.masses; // dependency: refreshed when a part is recomputed
+  meshTick(); // dependency: refreshed when a part of the assembly is recomputed (`masses` alone does not track its keys)
+  void ws.partRev;
   return a.components
     .filter((c) => c.skeleton)
     .flatMap((c) => {
       const doc = partDoc(c.partId);
       const solved = meshes.get(c.partId)?.sketches;
-      return doc && solved ? skeletonEntities(unwrap(doc), solved, lang()).map((entity) => ({ component: c.id, componentName: c.name, entity })) : [];
+      if (!doc || !solved) return [];
+      const entities = skeletonEntities(unwrap(doc), solved, lang());
+      return (c.ifacesOnly ? publishedEntities(entities, doc.interfaces) : entities).map((entity) => ({ component: c.id, componentName: c.name, entity }));
     });
 }
 
 /** Planes of ordinary parts (base planes, reference planes, sketch planes), subassembly parts included. */
 export function partPlaneChoices(): { component: string; entity: SkeletonEntity }[] {
   if (!ws.asm) return [];
-  void ws.masses; // dependency: refreshed when a part is recomputed
+  meshTick(); // dependency: refreshed when a part is recomputed
+  void ws.partRev;
   return asmLeaves().flatMap((l) => {
     if (l.skeleton || l.hidden) return [];
     const doc = partDoc(l.partId);
@@ -1485,11 +1801,15 @@ function sameMateBody(a: MateRef, b: MateRef): boolean {
   return selectableOf(a.component) === selectableOf(b.component);
 }
 
-/** True if an element of this kind, on this occurrence, can complete the constraint being created. */
-export function mateAcceptsRef(component: string, kind: MateRefKind): boolean {
+/**
+ * True if an element of this kind, on this occurrence, can complete the constraint being created. `topo` (picking in
+ * the view, null for an element without a name): on a skeleton restricted to its interfaces, only a published one.
+ */
+export function mateAcceptsRef(component: string, kind: MateRefKind, topo?: MateTopo | null): boolean {
   const d = ws.mateDraft;
   if (!d) return false;
   if (d.a && !d.a.datum && component && selectableOf(d.a.component) === selectableOf(component)) return false;
+  if (topo !== undefined && component && componentAt(component)?.ifacesOnly && !interfaceOfTopo(component, topo)) return false;
   return mateAccepts(d.type, d.a?.kind, kind);
 }
 
@@ -1502,6 +1822,9 @@ export function mateTypeAllowed(type: MateType): boolean {
 /** Element selected in the view (vertex, edge, face) while a constraint is being created. */
 export function pickMateEntity(p: MatePick): void {
   if (!ws.mateDraft || !componentAt(p.key)) return;
+  // A published element: the constraint relies on the interface (it survives a rebuild of the part).
+  const iface = interfaceOfTopo(p.key, p.topo);
+  if (iface) return pickMateRef({ component: p.key, kind: p.geom.kind, p: [...p.geom.p], d: [...p.geom.d], iface: iface.id }, p);
   pickMateRef({ component: p.key, kind: p.geom.kind, p: [...p.geom.p], d: [...p.geom.d], ...(p.topo ? { topo: { ...p.topo } } : {}) }, p);
 }
 
@@ -1715,6 +2038,27 @@ export function partMesh(partId: string): MeshPayload | null {
   return meshes.get(partId)?.mesh ?? null;
 }
 
+/**
+ * Mesh and solved sketches of a loaded part (not the active one) for its current content, computed when needed (source
+ * of a derive feature); null if the part is not loaded or not computed within `timeout` ms.
+ */
+export function partResultFor(id: string, timeout = 60_000): Promise<{ mesh: MeshPayload | null; sketches?: Record<string, SketchSolveInfo> } | null> {
+  const doc = partDoc(id);
+  if (!doc) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const t0 = performance.now();
+    const json = meshJson(doc);
+    const poll = () => {
+      const e = meshes.get(id);
+      if (e && !e.stale && e.json === json) return resolve({ mesh: e.mesh, sketches: e.sketches });
+      if (performance.now() - t0 > timeout) return resolve(null);
+      setTimeout(poll, 50);
+    };
+    ensurePartMesh(id, unwrap(doc) as PartDocument);
+    poll();
+  });
+}
+
 /** Sketches solved at the last recomputation of a part (CAM engraving). */
 export function partSketchInfos(partId: string): Record<string, SketchSolveInfo> | undefined {
   return meshes.get(partId)?.sketches;
@@ -1816,6 +2160,7 @@ let dragBefore: AssemblyDocument | null = null;
  * towards the manipulator pose, the constraints keeping priority, and the elements linked to it follow.
  */
 export function moveComponent(leaf: string, matrix: number[], final: boolean): void {
+  if (poseDrag && displayPose) return poseDrag(leaf, matrix, final);
   const a0 = ws.asm;
   if (!a0) return;
   if (!dragBefore) dragBefore = clone(a0);
@@ -1929,6 +2274,8 @@ export function insertAssembly(id: string): void {
   if (!ws.asm) return;
   const sub = assemblyDoc(id);
   if (!sub) return;
+  const refused = linkRefusal({ kind: "component", from: ws.activeId, to: id });
+  if (refused) return void setMessage(refused);
   commitAsm((a) => {
     const base = isFirstBody(a);
     const m = [...IDENTITY];
@@ -1960,6 +2307,8 @@ function isFirstBody(a: AssemblyDocument): boolean {
 
 export function insertPart(partId: string): void {
   if (!ws.asm) return;
+  const refused = linkRefusal({ kind: "component", from: ws.activeId, to: partId });
+  if (refused) return void setMessage(refused);
   commitAsm((a) => {
     const base = isFirstBody(a);
     const m = [...IDENTITY];
@@ -2077,6 +2426,7 @@ export function pasteFromClipboard(): string[] {
   const self = ws.activeId;
   // Documents closed since the copy, and subassemblies that would contain the target assembly (loop).
   let loops = 0;
+  let refused: string | null = null;
   const comps = clip.components.filter((c) => {
     if (c.assemblyId) {
       if (!assemblyDoc(c.assemblyId)) return false;
@@ -2084,11 +2434,14 @@ export function pasteFromClipboard(): string[] {
         loops++;
         return false;
       }
-      return true;
-    }
-    return !!partDoc(c.partId);
+    } else if (!partDoc(c.partId)) return false;
+    // A cycle a module knows of (project graph: documents not open).
+    const r = linkRefusal({ kind: "component", from: self, to: c.assemblyId || c.partId });
+    if (r) refused = r;
+    return !r;
   });
   if (loops) showDialog(t("asm.paste"), t("asm.pasteLoop"));
+  else if (refused) setMessage(refused);
   if (!comps.length) return [];
   // Offset of 20 mm per paste, except the first paste after a cut or into another assembly.
   const done = clip.pasted[self] ?? 0;
@@ -2261,6 +2614,15 @@ export function setOccurrenceColor(ids: readonly string[], color: string | null)
   });
 }
 
+/**
+ * Opacity of top-level occurrences (fraction, see `normOpacity`; null: back to the part's opacity); one history entry,
+ * none if nothing changes (the slider sends the same value while it is dragged).
+ */
+export function setOccurrenceOpacity(ids: readonly string[], opacity: number | null): void {
+  if (!ws.asm || !applyOccurrenceOpacity(ws.asm, ids, opacity, true)) return;
+  commitAsm((a) => void applyOccurrenceOpacity(a, ids, opacity));
+}
+
 export function groupSelection(): void {
   const sel = ws.selection;
   if (!ws.asm || sel.length === 0) return;
@@ -2342,9 +2704,10 @@ export function meshOf(partId: string, onReady?: () => void): MeshPayload | null
 
 /**
  * Ghosts of the edit in place: visible parts of the context assembly (except the edited occurrence),
- * placed in the frame of the edited part. Reactive (meshes computed on demand).
+ * placed in the frame of the edited part. Reactive (meshes computed on demand). The bodies of a skeleton are
+ * there too, drawn as in the assembly (`display`: translucent or wireframe; hidden: left out), to sketch against them.
  */
-export function inPlaceGhosts(): { key: string; partId: string; mesh: MeshPayload; matrix: number[] }[] {
+export function inPlaceGhosts(): { key: string; partId: string; mesh: MeshPayload; matrix: number[]; display?: "ghost" | "wire" }[] {
   void ghostRev();
   const ctx = ws.inPlace;
   const a = ctx ? assemblyDoc(ctx.asmId) : undefined;
@@ -2353,9 +2716,10 @@ export function inPlaceGhosts(): { key: string; partId: string; mesh: MeshPayloa
   const inv = invRigid(own);
   return asmLeaves(a).flatMap((l) => {
     // Other occurrences of the same part are excluded: a sketch linked to its own part would be modified endlessly.
-    if (l.key === ctx.path || l.partId === ctx.partId || l.hidden || l.skeleton) return [];
+    if (l.key === ctx.path || l.partId === ctx.partId || l.hidden || l.skeletonDisplay === "hidden") return [];
     const mesh = meshOf(l.partId, () => setGhostRev((n) => n + 1));
-    return mesh ? [{ key: l.key, partId: l.partId, mesh, matrix: mul4(inv, l.matrix) }] : [];
+    const display = l.skeletonDisplay === "wire" ? "wire" : l.skeleton ? "ghost" : undefined;
+    return mesh ? [{ key: l.key, partId: l.partId, mesh, matrix: mul4(inv, l.matrix), ...(display ? { display } : {}) }] : [];
   });
 }
 
@@ -2755,6 +3119,13 @@ export function registerPart(doc: PartDocument): void {
   addEntry({ id: doc.id, kind: "part", name: doc.name });
 }
 
+/** Adds an assembly to the open documents without a tab (sub-assembly created from the active assembly). */
+export function registerAssembly(a: AssemblyDocument): void {
+  if (ws.entries.some((e) => e.id === a.id)) return;
+  assemblies.set(a.id, a);
+  addEntry({ id: a.id, kind: "assembly", name: a.name, background: true });
+}
+
 /** Assembly document by identifier (active or archived). */
 export function assemblyDoc(id: string): AssemblyDocument | undefined {
   if (activeKind() === "assembly" && ws.activeId === id && ws.asm) return ws.asm;
@@ -2812,7 +3183,9 @@ export function releaseUnusedDocuments(): void {
 export async function closeDocument(id: string): Promise<void> {
   const e = ws.entries.find((x) => x.id === id);
   if (!e) return;
-  if (isUsed(id)) return setMessage(t("ws.usedByAssembly"));
+  // Used by an open assembly (or drawing…): only its tab closes, the document stays loaded for it. Its changes
+  // are kept and saved with the assembly; it gets its tab back if nothing uses it any more while still modified.
+  if (isUsed(id)) return hideUsedTab(id);
   if (isDirty(id)) {
     activate(id); // the user sees the document in question
     const choice = await ask(
@@ -2835,6 +3208,31 @@ export async function closeDocument(id: string): Promise<void> {
   else if (ws.activeId === id) activate(others[0]!.id);
   dropDocument(e);
   releaseBackground();
+}
+
+/** Closes the tab of a document an open assembly uses: it stays loaded without a tab. */
+function hideUsedTab(id: string): void {
+  const others = ws.entries.filter((x) => x.id !== id && !x.background);
+  if (!others.length) newPart();
+  // Back to an open assembly first (the one that uses it, most often).
+  else if (ws.activeId === id) activate((others.find((x) => x.kind === "assembly") ?? others[0]!).id);
+  hideTab(id);
+}
+
+/**
+ * Closes a document without any question (AI tools: the caller saved it first or chose to drop its changes). Refused
+ * ("used") while an open assembly, drawing or module document uses it.
+ */
+export function closeDocumentNow(id: string): "closed" | "used" | "unknown" {
+  const e = ws.entries.find((x) => x.id === id);
+  if (!e) return "unknown";
+  if (isUsed(id)) return "used";
+  const others = ws.entries.filter((x) => x.id !== id && !x.background);
+  if (!others.length) newPart();
+  else if (ws.activeId === id) activate(others[0]!.id);
+  dropDocument(e);
+  releaseBackground();
+  return "closed";
 }
 
 /**

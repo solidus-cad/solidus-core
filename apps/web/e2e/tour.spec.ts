@@ -61,7 +61,8 @@ test("guided tour: first part", async ({ page }) => {
 
   // Restarted from the Help menu on a part that has features: a new part is opened.
   await page.getByRole("button", { name: "Aide", exact: true }).click();
-  await page.getByRole("button", { name: /Visite guidée/ }).click();
+  await page.getByRole("button", { name: "Visites guidées" }).hover();
+  await page.getByRole("button", { name: "Première pièce" }).click();
   await bubble.getByRole("button", { name: "Commencer" }).click();
   await expect(page.locator(".doc-tab", { hasText: "Pièce2" })).toBeVisible();
   await expect(bubble).toContainText("Choisir le dossier projet");

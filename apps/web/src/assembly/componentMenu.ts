@@ -1,3 +1,4 @@
+import { skeletonDisplayOf } from "@solidus-cad/sdk";
 import type { MenuItem } from "../components/ContextMenu.tsx";
 import { t } from "../i18n.ts";
 import { activeSection, toggleCut } from "../section.ts";
@@ -55,6 +56,19 @@ export function componentMenuItems(path: string, rename?: () => void): MenuItem[
   if (rename) items.push({ label: t("tree.rename"), run: rename });
   if (!c.assemblyId) items.push({ label: c.skeleton ? t("asm.unskeleton") : t("asm.markSkeleton"), run: () => updateComponent(c.id, c.skeleton ? { skeleton: false } : { skeleton: true, fixed: true }) });
   if (c.skeleton) items.push({ label: t("s3d.new"), run: () => startSketch3D(undefined, c.id) });
+  if (c.skeleton) {
+    // Display of the skeleton bodies (the current one ticked); "ghost" is the default, not written.
+    const current = skeletonDisplayOf(c);
+    for (const [display, key] of [["ghost", "asm.skelGhost"], ["wire", "asm.skelWire"], ["hidden", "asm.skelHidden"]] as const) {
+      items.push({
+        label: `${current === display ? "✓ " : ""}${t(key)}`,
+        run: () => updateComponent(c.id, { skeletonDisplay: display === "ghost" ? undefined : display }),
+        ...(display === "ghost" ? { separator: true } : {}),
+      });
+    }
+    // Picking in the view restricted to the published interfaces of the skeleton (off by default).
+    items.push({ label: `${c.ifacesOnly ? "✓ " : ""}${t("iface.only")}`, run: () => updateComponent(c.id, { ifacesOnly: c.ifacesOnly ? undefined : true }) });
+  }
   if (partDoc(c.partId)?.frameSource && hasModuleAction("frame.start")) {
     items.push({ label: t("frm.edit"), run: () => runModuleAction("frame.start", c.id) }, { label: t("frm.cutList"), run: () => runModuleAction("frame.cutList", c.partId) });
   }

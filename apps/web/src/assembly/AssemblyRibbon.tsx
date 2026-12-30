@@ -1,4 +1,5 @@
 import { createSignal, For, Show, type JSX } from "solid-js";
+import { RibbonEditable, type RibbonGroupSpec } from "../components/RibbonEditable.tsx";
 import { t, type TKey } from "../i18n.ts";
 import { activateAsmConfiguration, canPasteComponents, checkInterferences, deleteAsmConfiguration, newAsmConfiguration, renameAsmConfiguration, copySelection, copyToClipboard, cutToClipboard, pasteFromClipboard, deleteSelection, groupSelection, insertSkeleton, mateTypeAllowed, pickComponent, rebuildAssembly, redoAsm, returnToSelection, setGizmo, setWs, startMate, undoAsm, updateComponent, ws } from "../workspace.ts";
 import { startSketch3D } from "../sketch3d/session.ts";
@@ -28,6 +29,8 @@ interface Btn {
   visible?: () => boolean;
   /** Action from the shortcut registry (shown in the tooltip). */
   action?: string;
+  /** Id in the user layout of the ribbon when the button has no action. */
+  id?: string;
 }
 
 const toggleFixed = () => {
@@ -167,8 +170,9 @@ function ConfigControls() {
 }
 
 /** Group without a label: attached to the next group (same visual block). */
-const GROUPS: { label?: TKey; buttons: Btn[]; stacked?: boolean; extra?: () => JSX.Element }[] = [
+const GROUPS: { id: string; label?: TKey; buttons: Btn[]; stacked?: boolean; extra?: () => JSX.Element }[] = [
   {
+    id: "select",
     label: "asm.g.select",
     buttons: [
       {
@@ -181,6 +185,7 @@ const GROUPS: { label?: TKey; buttons: Btn[]; stacked?: boolean; extra?: () => J
     ],
   },
   {
+    id: "insert",
     stacked: true,
     buttons: [
       { label: "asm.insert", icon: svg('<path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="M12 8v8M8 12h8"/>'), run: () => setWs("insertOpen", true), action: "assembly.insert" },
@@ -195,6 +200,7 @@ const GROUPS: { label?: TKey; buttons: Btn[]; stacked?: boolean; extra?: () => J
     ],
   },
   {
+    id: "components",
     label: "asm.g.components",
     stacked: true,
     buttons: [
@@ -204,6 +210,7 @@ const GROUPS: { label?: TKey; buttons: Btn[]; stacked?: boolean; extra?: () => J
     ],
   },
   {
+    id: "position",
     label: "asm.g.position",
     stacked: true,
     buttons: [
@@ -213,20 +220,24 @@ const GROUPS: { label?: TKey; buttons: Btn[]; stacked?: boolean; extra?: () => J
     ],
   },
   {
+    id: "explode",
     label: "asm.explode",
     buttons: [{ label: "asm.explode", icon: EXPLODE_ICON, run: toggleExplode, active: isExploded, action: "assembly.explode" }],
     extra: ExplodeControls,
   },
   {
+    id: "config",
     label: "asm.g.config",
     buttons: [],
     extra: ConfigControls,
   },
   {
+    id: "datum",
     label: "datum.group",
     buttons: [{ label: "datum.new", icon: planeFeature.icon, run: beginAsmPlane, active: () => !!asmPlanes.edit, action: "assembly.datum" }],
   },
   {
+    id: "mates",
     label: "asm.g.mates",
     stacked: true,
     buttons: (
@@ -251,6 +262,7 @@ const GROUPS: { label?: TKey; buttons: Btn[]; stacked?: boolean; extra?: () => J
     })),
   },
   {
+    id: "pattern",
     label: "asm.g.pattern",
     stacked: true,
     buttons: PATTERN_KINDS.map((kind) => ({
@@ -262,6 +274,7 @@ const GROUPS: { label?: TKey; buttons: Btn[]; stacked?: boolean; extra?: () => J
     })),
   },
   {
+    id: "skeleton",
     label: "asm.g.skeleton",
     stacked: true,
     buttons: [
@@ -281,13 +294,14 @@ const GROUPS: { label?: TKey; buttons: Btn[]; stacked?: boolean; extra?: () => J
     ],
   },
   {
+    id: "document",
     label: "asm.g.document",
     stacked: true,
     buttons: [
       { label: "asm.rebuild", icon: svg('<path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 3v5h5"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 21v-5h-5"/>'), run: rebuildAssembly, action: "assembly.rebuild" },
       { label: "interf.check", icon: svg('<rect x="3" y="7" width="11" height="11"/><rect x="10" y="3" width="11" height="11"/><path d="M10 7h4v7h-4z" fill="currentColor" opacity=".35"/>'), run: () => void checkInterferences(), action: "assembly.interferences" },
       { label: "asm.bom", icon: svg('<rect x="4" y="3" width="16" height="18" rx="1"/><path d="M8 8h8M8 12h8M8 16h5"/>'), run: () => setWs("bomOpen", true), action: "assembly.bom" },
-      { label: "proj.pub.short", icon: svg('<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>'), run: () => runModuleAction("project.publish"), visible: () => hasModuleAction("project.publish") },
+      { label: "proj.pub.short", icon: svg('<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>'), run: () => runModuleAction("project.publish"), visible: () => hasModuleAction("project.publish"), id: "project.publish" },
     ],
   },
 ];
@@ -341,41 +355,30 @@ registerActions([
   { id: "assembly.cancel", scope: "assembly", label: () => t("key.cancelAsm"), defaults: ["Escape"], locked: true, run: () => pickComponent(null, false) },
 ]);
 
+/** Groups of the assembly ribbon for the shared editable ribbon (user layout "assembly"). */
+const ASM_SPECS: RibbonGroupSpec[] = GROUPS.map((g) => ({
+  id: g.id,
+  label: g.label ? () => t(g.label!) : undefined,
+  joined: !g.label,
+  stacked: !!g.stacked,
+  extra: g.extra,
+  items: g.buttons.map((b) => {
+    const preview = b.action ? previewUrl(b.action) : undefined;
+    return {
+      // No data-action on these buttons: their colour marks stay keyed by icon (ribbonMarks.ts).
+      id: b.id ?? b.action!,
+      label: () => t(b.label),
+      icon: b.icon,
+      run: b.run,
+      pressed: b.active,
+      disabled: () => (!!b.needsSelection && ws.selection.length === 0) || !(b.enabled?.() ?? true),
+      visible: b.visible,
+      title: () => shortcutTitle(t(b.label), b.action),
+      preview,
+    };
+  }),
+}));
+
 export function AssemblyRibbon() {
-  return (
-    <div class="ribbon-body">
-      <For each={GROUPS}>
-        {(g) => (
-          <div class="ribbon-group" classList={{ joined: !g.label }}>
-            <div class="ribbon-buttons" classList={{ stacked: !!g.stacked, compact: !g.stacked && g.buttons.length > 6 }}>
-              <For each={g.buttons}>
-                {(b) => {
-                  const preview = b.action ? previewUrl(b.action) : undefined;
-                  return (
-                    <Show when={b.visible?.() ?? true}>
-                      <button
-                        class="ribbon-btn"
-                        classList={{ pressed: b.active?.() ?? false }}
-                        disabled={(b.needsSelection && ws.selection.length === 0) || !(b.enabled?.() ?? true)}
-                        // With a video preview, the native tooltip would duplicate it (the shortcut stays in the label).
-                        title={preview ? undefined : shortcutTitle(t(b.label), b.action)}
-                        data-preview={preview}
-                        data-preview-label={preview ? shortcutTitle(t(b.label), b.action) : undefined}
-                        onClick={b.run}
-                      >
-                        <span class="icon" innerHTML={b.icon} />
-                        <span>{t(b.label)}</span>
-                      </button>
-                    </Show>
-                  );
-                }}
-              </For>
-              {g.extra?.()}
-            </div>
-            <div class="ribbon-group-label">{g.label ? t(g.label) : "\u00a0"}</div>
-          </div>
-        )}
-      </For>
-    </div>
-  );
+  return <RibbonEditable bench="assembly" groups={ASM_SPECS} compactLarge />;
 }

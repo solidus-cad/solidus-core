@@ -19,6 +19,7 @@ import {
 } from "./store.ts";
 import type { FileExportFormat } from "./store.ts";
 import { exportAs, importDocument, openDocument, packActive, saveActive, saveActiveAs } from "./files.ts";
+import { canSendToPhone, openRecentShares, sendToPhone } from "./share/phone.ts";
 import { lastConversion, openLastConversion } from "./components/ConversionDialog.tsx";
 import { openRecentDialog } from "./docfiles/RecentDialog.tsx";
 import { showHome } from "./home/home.ts";
@@ -52,7 +53,10 @@ import { initGesturesPersistence } from "./gestures/gestures.ts";
 import "./keymap/common.ts";
 import { openBugReport } from "./bugreport/BugReportDialog.tsx";
 import { openFirstPartTour } from "./tour/FirstPartTour.tsx";
+import { keywordList, tourRegistry } from "./plugins/tours.ts";
+import { viewerMode } from "./viewer/mode.ts";
 import { emit } from "./events.ts";
+import { toolRegistry } from "./plugins/tools.ts";
 
 /** Application command: used by the menus, the ribbon and search. */
 export interface AppCommand {
@@ -86,6 +90,7 @@ const VIEW_ICONS: Record<StandardView, string> = {
   right: cubeFace("right"),
   iso: svg(`${CUBE}<path d="${FACE.top}" fill="currentColor" opacity=".25"/><path d="${FACE.left}" fill="currentColor" opacity=".75"/><path d="${FACE.right}" fill="currentColor" opacity=".5"/>`),
 };
+const PHONE_ICON = svg('<rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/><path d="M19.5 8.5a4 4 0 0 1 0 5M21.5 6.5a7 7 0 0 1 0 9"/>');
 const FIT_ICON = svg('<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><rect x="8.5" y="8.5" width="7" height="7"/>');
 const modes: DisplayMode[] = ["shaded", "shadedEdges", "wireframe", "hiddenLines"];
 
@@ -130,6 +135,9 @@ const builtin: AppCommand[] = [
   { id: "file.exportSolidcraft", label: fixed("cmd.exportSolidcraft"), menuLabel: () => "SolidCraft (.sc)", enabled: exportEnabled, run: () => exportCommand("sc") },
   { id: "file.exportBatch", label: fixed("cmd.exportBatch"), enabled: exportEnabled, run: () => openBatchExport(wsp.ws.activeId) },
   { id: "file.publish", label: fixed("cmd.publishModel"), enabled: () => wsp.activeKind() === "assembly" || wsp.activeKind() === "part", run: openPublishModel },
+  // Send to phone (Premium): encrypted package and QR code (share/phone.ts).
+  { id: "file.phone", label: fixed("cmd.phone"), enabled: canSendToPhone, run: () => void sendToPhone() },
+  { id: "file.phoneShares", label: fixed("cmd.phoneShares"), run: openRecentShares },
   { id: "file.pack", label: fixed("cmd.pack"), enabled: () => wsp.activeKind() === "assembly" || wsp.activeKind() === "drawing", run: () => void packActive() },
   { id: "edit.undo", label: fixed("cmd.undo"), enabled: () => state.canUndo || !!state.editing, run: undo },
   { id: "edit.redo", label: fixed("cmd.redo"), enabled: () => state.canRedo, run: redo },
@@ -156,7 +164,7 @@ const builtin: AppCommand[] = [
   { id: "settings.user", label: fixed("cmd.userSettings"), run: () => openUserSettings() },
   { id: "settings.gestures", label: fixed("cmd.gesturesSettings"), run: () => openGesturesDialog() },
   { id: "settings.plugins", label: fixed("cmd.plugins"), run: () => openPluginsDialog() },
-  { id: "help.tour", label: fixed("tour.menu"), run: openFirstPartTour },
+  { id: "help.tour", label: fixed("tour.menu"), menuLabel: fixed("tour.menuShort"), run: openFirstPartTour },
   { id: "help.bugReport", label: fixed("bug.button"), run: openBugReport },
   { id: "help.about", label: fixed("cmd.about"), run: () => openAboutDialog() },
 ];
@@ -197,11 +205,12 @@ export function runCommand(id: string): void {
 export type MenuEntry = string | { label: TKey; items: string[] };
 
 export const menus: { label: TKey; items: MenuEntry[] }[] = [
-  { label: "menu.file", items: ["file.home", "-", "file.newPart", "file.newAssembly", "file.open", "file.openRecent", "file.openOptions", "file.save", "file.saveAs", "-", ...(docFs.kind === "desktop" ? [] : ["file.projectFolder"]), "file.import", "file.importDxf", ...(isDesktop ? ["file.lastConversion"] : []), "-", "file.checkpoint", "file.versions", "-", { label: "cmd.exportMenu", items: ["file.exportStep", "file.exportIges", "file.exportStl", "file.exportObj", "file.export3mf", "-", "file.exportFreecad", "file.exportSolidcraft", "file.exportRhino", "file.exportUsd", "-", "file.exportBatch"] }, "file.pack", "file.publish"] },
+  { label: "menu.file", items: ["file.home", "-", "file.newPart", "file.newAssembly", "file.open", "file.openRecent", "file.openOptions", "file.save", "file.saveAs", "-", ...(docFs.kind === "desktop" ? [] : ["file.projectFolder"]), "file.import", "file.importDxf", ...(isDesktop ? ["file.lastConversion"] : []), "-", "file.checkpoint", "file.versions", "-", { label: "cmd.exportMenu", items: ["file.exportStep", "file.exportIges", "file.exportStl", "file.exportObj", "file.export3mf", "-", "file.exportFreecad", "file.exportSolidcraft", "file.exportRhino", "file.exportUsd", "-", "file.exportBatch"] }, "file.pack", "file.publish", "-", "file.phone", "file.phoneShares"] },
   { label: "menu.edit", items: ["edit.undo", "edit.redo"] },
   { label: "menu.view", items: ["view.fit", "-", ...views.map((v) => `view.${v}`), "-", ...modes.map((m) => `mode.${m}`), "-", "view.section", "view.grid", "view.realistic", "-", "view.newWindow"] },
   { label: "menu.settings", items: ["settings.user", "settings.shortcuts", "settings.gestures", "-", "settings.appearance", "settings.fluidMotion", "settings.lightweight"] },
-  { label: "menu.help", items: ["help.tour", "-", "help.bugReport", "help.about"] },
+  // Guided tours: the modules add theirs after the first part (Project › working together…).
+  { label: "menu.help", items: [{ label: "tour.menuGroup", items: ["help.tour"] }, "-", "help.bugReport", "help.about"] },
 ];
 
 /** Menu entries added later (extensions), per menu: at the end, or right after a given entry. */
@@ -210,7 +219,11 @@ const [placedItems, setPlacedItems] = createSignal<{ menu: TKey; after: string; 
 export const menuItems = (menu: (typeof menus)[number]): MenuEntry[] => {
   const extra = extraMenuItems()[menu.label] ?? [];
   const placed = placedItems().filter((p) => p.menu === menu.label);
-  const items = placed.length ? menu.items.flatMap((e) => [e, ...placed.filter((p) => p.after === e).map((p) => p.id)]) : menu.items;
+  const after = (e: string) => placed.filter((p) => p.after === e).map((p) => p.id);
+  // Placed after an entry of a submenu: inside that submenu; after the submenu itself (its label): right after it.
+  const items = placed.length
+    ? menu.items.flatMap((e): MenuEntry[] => (typeof e === "string" ? [e, ...after(e)] : [{ ...e, items: e.items.flatMap((i) => [i, ...after(i)]) }, ...after(e.label)]))
+    : menu.items;
   return extra.length ? [...items, "-", ...extra] : items;
 };
 
@@ -329,3 +342,19 @@ export function installShortcuts(focusSearch: () => void): () => void {
     stopPersist();
   };
 }
+
+// Tools tab: « Share › Phone » button, same command as File › Send to phone… (Premium checked by sendToPhone).
+toolRegistry.add({
+  id: "phone",
+  group: "share",
+  groupLabel: () => t("phone.group"),
+  order: 10,
+  label: () => t("phone.tool"),
+  title: () => t("phone.title"),
+  icon: PHONE_ICON,
+  docKinds: ["part", "assembly", "drawing"],
+  run: () => void sendToPhone(),
+});
+
+// The first-part tour in the registry read by the help screw (Pip).
+tourRegistry.add({ id: "firstPart", title: () => t("tour.menu"), short: () => t("tour.menuShort"), keywords: () => keywordList(t("tour.keywords")), docKinds: ["part"], available: () => !viewerMode(), run: openFirstPartTour });

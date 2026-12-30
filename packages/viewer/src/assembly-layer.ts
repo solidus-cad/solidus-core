@@ -27,6 +27,22 @@ export interface AsmItem {
   fixed?: boolean;
   /** Opacity (< 1: transparent occurrence, drawn alone, outside the batch; stock of the CAM workbench). */
   opacity?: number;
+  /**
+   * Transparent occurrence still picked and hovered in the view (opacity chosen by the user); by default a transparent
+   * one lets the clicks through to what it contains (stock of the CAM workbench).
+   */
+  pickable?: boolean;
+  /**
+   * Reference body (skeleton of the assembly): "ghost" translucent, "wire" edges only. Never picked as an occurrence
+   * (clicks go through to the parts), not capped by a section nor rendered offline; still a target of the constraint
+   * picking, after the ordinary parts.
+   */
+  reference?: "ghost" | "wire";
+  /**
+   * Edges drawn as a wire reference (segments in the part frame), not picked: bodies of a skeleton shown as wire while
+   * the others stay translucent (reserved envelopes already detailed).
+   */
+  wire?: Float32Array;
 }
 
 interface Built {
@@ -38,6 +54,7 @@ interface Built {
   edges: THREE.LineSegments | null;
   source: MeshPayload | null;
   lines?: Float32Array;
+  wire?: Float32Array;
   selected: boolean;
   /** Drawn alone (selection, hover, gizmo, excluded from the section) rather than in the batch of its part. */
   alone: boolean;
@@ -47,6 +64,10 @@ interface Built {
   /** Own color of each face (index k into `faceGroups`), as last painted. */
   faceColors?: readonly (string | null)[];
   opacity: number;
+  /** Picked even though transparent (see `AsmItem.pickable`). */
+  pickable: boolean;
+  /** Reference body (see `AsmItem.reference`), null: ordinary occurrence. */
+  reference: "ghost" | "wire" | null;
   /** Visibility asked by the document (the occurrence may be shown anyway while it is located). */
   wantVisible: boolean;
   /** Instance in the batch of its finish (pooled rendering). */
@@ -94,6 +115,17 @@ const SELECT = 0x2f80ed;
 const HOVER = 0xf2a33a;
 /** Opacity of the other occurrences while a part is being located. */
 const GHOST = 0.15;
+/** Opacity of a translucent reference body (skeleton), and color of the edges of the reference bodies. */
+export const REFERENCE_OPACITY = 0.22;
+
+/**
+ * First hit of a ray (hits sorted by distance) to pick a constraint element: the parts before the reference bodies
+ * (skeleton) seen through, or the reverse with `referenceFirst` (Alt held); the nearest one if only one kind is hit.
+ */
+export function preferredHit<T>(hits: readonly T[], isReference: (h: T) => boolean, referenceFirst = false): T | undefined {
+  return hits.find((h) => isReference(h) === referenceFirst) ?? hits[0];
+}
+const REFERENCE_EDGE = 0x5f6b7a;
 
 /** Sets a material back to opaque (`base` < 1: transparent occurrence) or fades it to `ghost`. */
 function fade(m: THREE.Material, ghost: boolean, base = 1): void {
@@ -195,11 +227,23 @@ export class AssemblyLayer {
   displayPass(mode: "shaded" | "shadedEdges" | "wireframe" | "hiddenLines"): () => void {
     if (!this.items.size || (mode !== "wireframe" && mode !== "shaded")) return () => {};
     const wire = mode === "wireframe";
+    // Wireframe: the edges of the batches are all that is drawn of their parts. They are hidden while the camera moves
+    // (heavy assembly, setMotion) and at the coarse level of detail: without them the whole assembly vanished from the
+    // view during each camera move (bug 24). Shown for this render, except those of the small parts hidden while moving.
+    const shown: THREE.LineSegments[] = [];
+    if (wire)
+      for (const g of this.geometries.values()) {
+        const lines = g.batch?.lines;
+        if (!lines || lines.visible || (lines.geometry as THREE.InstancedBufferGeometry).instanceCount === 0 || this.isSmallAt(g, this.smallBelow)) continue;
+        lines.visible = true;
+        shown.push(lines);
+      }
     const hide: THREE.Object3D[] = [];
     const lines: THREE.LineBasicMaterial[] = [];
     this.root.traverseVisible((o) => {
       if (o.userData.edges) {
-        if (!wire) hide.push(o);
+        // Wire reference body (skeleton): its edges are all there is to see.
+        if (!wire && o.parent?.userData.reference !== "wire") hide.push(o);
         else lines.push((o as THREE.LineSegments).material as THREE.LineBasicMaterial);
       } else if (wire && (o as THREE.Mesh).isMesh) hide.push(o);
     });
@@ -215,6 +259,7 @@ export class AssemblyLayer {
       }
     return () => {
       for (const o of hide) o.visible = true;
+      for (const l of shown) l.visible = false;
       for (const [m, depth, color] of saved) {
         m.depthTest = depth;
         m.color.setHex(color);
@@ -237,7 +282,7 @@ export class AssemblyLayer {
     this.root.updateMatrixWorld(true);
     const out: RenderSource[] = [];
     for (const b of this.items.values()) {
-      if (!b.group.visible || !b.mesh) continue;
+      if (!b.group.visible || !b.mesh || b.reference) continue;
       out.push({ geometry: b.mesh.geometry, payload: b.source, matrixWorld: b.mesh.matrixWorld.clone(), material: b.material, finish: b.finish, colors: b.paintKey ? b.faceColors : undefined, opacity: b.opacity });
     }
     return out;
@@ -326,7 +371,7 @@ export class AssemblyLayer {
     }
     for (const it of items ?? []) {
       let b = this.items.get(it.key);
-      if (b && (b.source !== it.mesh || b.lines !== it.lines)) {
+      if (b && (b.source !== it.mesh || b.lines !== it.lines || b.wire !== it.wire)) {
         // Part recomputed: the occurrence is rebuilt with the new geometry.
         this.release(b);
         b = undefined;
@@ -350,9 +395,16 @@ export class AssemblyLayer {
       b.selected = !!it.selected;
       if (b.finish !== (it.finish ?? null)) this.refinish(b, it.finish ?? null);
       b.material.color.set(it.color);
-      b.opacity = it.opacity ?? 1;
-      fade(b.material, this.seeThrough || (!!this.locating?.ghost && !this.locating.keys.has(it.key)), b.opacity);
+      b.reference = it.mesh ? (it.reference ?? null) : null;
+      b.group.userData.reference = b.reference;
+      b.opacity = b.reference === "wire" ? 0 : b.reference === "ghost" ? Math.min(it.opacity ?? REFERENCE_OPACITY, REFERENCE_OPACITY) : (it.opacity ?? 1);
+      b.pickable = !!it.pickable;
+      if (b.edges) (b.edges.material as THREE.LineBasicMaterial).color.setHex(b.reference ? REFERENCE_EDGE : EDGE);
+      const ghost = this.seeThrough || (!!this.locating?.ghost && !this.locating.keys.has(it.key));
+      fade(b.material, ghost, b.opacity);
       this.repaint(b, it.faceColors);
+      // Painted faces take the opacity of their occurrence (they would stay opaque over a transparent body).
+      if (b.paint) fade(b.paint.material as THREE.Material, ghost, b.opacity);
       this.applyEmissive(it.key, b);
       this.updateAlone(it.key, b);
       // Position, color or visibility may have changed: the batch is copied.
@@ -450,7 +502,7 @@ export class AssemblyLayer {
       const ghost = this.seeThrough || (on && !loc!.keys.has(k));
       fade(b.material, ghost, b.opacity);
       if (b.edges) fade(b.edges.material as THREE.Material, ghost);
-      if (b.paint) fade(b.paint.material as THREE.Material, ghost);
+      if (b.paint) fade(b.paint.material as THREE.Material, ghost, b.opacity);
       b.group.traverse((o) => {
         if (o !== b.edges && (o as THREE.LineSegments).isLineSegments) fade((o as THREE.LineSegments).material as THREE.Material, ghost);
       });
@@ -505,8 +557,9 @@ export class AssemblyLayer {
   /** Occurrence under the pointer (normalized coordinates), with the hit point and the face hit. */
   pick(ndc: THREE.Vector2): { key: string; point: THREE.Vector3; faceIndex: number } | null {
     this.raycaster.setFromCamera(ndc, this.camera);
-    // A transparent occurrence (stock of the CAM workbench) lets clicks through to what it contains.
-    const meshes = [...this.items.values()].filter((b) => b.group.visible && b.mesh && b.opacity >= 1).map((b) => b.mesh!);
+    // A transparent occurrence (stock of the CAM workbench) or a reference body (skeleton) lets clicks through to what it
+    // contains; one made transparent by the user (pickable) is picked like an opaque one.
+    const meshes = [...this.items.values()].filter((b) => b.group.visible && b.mesh && (b.opacity >= 1 || b.pickable) && !b.reference).map((b) => b.mesh!);
     for (const hit of this.raycaster.intersectObjects(meshes, false)) {
       const key = hit.object.parent?.userData.asmKey as string | undefined;
       if (!key || hit.faceIndex == null) continue;
@@ -570,18 +623,21 @@ export class AssemblyLayer {
     this.flush();
   }
 
-  /** Visible bodies, with their color (section fill). */
+  /** Visible bodies, with their color (section fill); reference bodies (skeleton) are not capped. */
   solids(): { key: string; mesh: THREE.Mesh; color: THREE.Color }[] {
-    return [...this.items].filter(([, b]) => b.group.visible && b.mesh).map(([key, b]) => ({ key, mesh: b.mesh!, color: b.material.color }));
+    return [...this.items].filter(([, b]) => b.group.visible && b.mesh && !b.reference).map(([key, b]) => ({ key, mesh: b.mesh!, color: b.material.color }));
   }
 
-  /** Visible parts with their source mesh and world matrix (snapping of measurement points). */
-  snapTargets(): { key: string; mesh: THREE.Mesh; payload: MeshPayload; matrix: THREE.Matrix4 }[] {
-    const out: { key: string; mesh: THREE.Mesh; payload: MeshPayload; matrix: THREE.Matrix4 }[] = [];
+  /**
+   * Visible parts with their source mesh and world matrix (snapping of measurement points, constraint picking).
+   * `reference`: body of a skeleton, picked after the parts.
+   */
+  snapTargets(): { key: string; mesh: THREE.Mesh; payload: MeshPayload; matrix: THREE.Matrix4; reference: boolean }[] {
+    const out: { key: string; mesh: THREE.Mesh; payload: MeshPayload; matrix: THREE.Matrix4; reference: boolean }[] = [];
     for (const [key, b] of this.items) {
       if (!b.group.visible || !b.mesh || !b.source) continue;
       b.mesh.updateWorldMatrix(true, false);
-      out.push({ key, mesh: b.mesh, payload: b.source, matrix: b.mesh.matrixWorld.clone() });
+      out.push({ key, mesh: b.mesh, payload: b.source, matrix: b.mesh.matrixWorld.clone(), reference: !!b.reference });
     }
     return out;
   }
@@ -814,7 +870,8 @@ export class AssemblyLayer {
       const line = o as THREE.LineSegments;
       if (!line.isLineSegments) return;
       (line.material as THREE.Material).dispose();
-      if (b.lines && line.geometry.getAttribute("position")?.array === b.lines) line.geometry.dispose();
+      const array = line.geometry.getAttribute("position")?.array;
+      if ((b.lines && array === b.lines) || (b.wire && array === b.wire)) line.geometry.dispose();
     });
     b.material.dispose();
     const g = b.source ? this.geometries.get(b.source) : undefined;
@@ -862,9 +919,16 @@ export class AssemblyLayer {
       l.renderOrder = 2;
       group.add(l);
     }
+    if (it.wire?.length) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.BufferAttribute(it.wire, 3));
+      const l = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: REFERENCE_EDGE }));
+      l.raycast = () => {};
+      group.add(l);
+    }
     const finish = it.finish ?? null;
     const material = this.materialOf(finish, it.color);
-    const base = { group, material, finish, source: it.mesh, lines: it.lines, selected: !!it.selected, alone: true, paint: null, paintKey: "", opacity: 1, wantVisible: !it.hidden, inst: null };
+    const base = { group, material, finish, source: it.mesh, lines: it.lines, wire: it.wire, selected: !!it.selected, alone: true, paint: null, paintKey: "", opacity: 1, pickable: false, reference: null, wantVisible: !it.hidden, inst: null };
     if (!it.mesh) return { ...base, mesh: null, edges: null };
     const { geo, edges } = this.shared(it.mesh);
     const mesh = new THREE.Mesh(geo, material);

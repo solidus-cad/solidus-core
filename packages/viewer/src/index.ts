@@ -1,4 +1,4 @@
-export { Viewer, type TrackPicking, type CameraState, type DatumPlaneView, type DisplayMode, type FacePick, type SketchRegion, type StandardView, type ViewerEvents } from "./viewer.ts";
+export { Viewer, type TrackPicking, type CameraState, type DatumPlaneView, type DisplayMode, type EdgePick, type FacePick, type SketchRegion, type StandardView, type ViewerEvents } from "./viewer.ts";
 export type { ViewCubeLabels } from "./viewcube.ts";
 export type { AsmItem } from "./assembly-layer.ts";
 export { faceColorsOf } from "./paint.ts";
@@ -8,8 +8,8 @@ export { isExcluded, sectionPlane, type SectionSettings } from "./section.ts";
 export type { CirclePick, DirectionPick, SnapKind, SnapPoint } from "./snap.ts";
 export { circlePoints } from "./snap.ts";
 export { threadHelix } from "./threads.ts";
-export { edgeGeom, faceGeom, type MateGeom, type MatePick, type MatePickOptions } from "./mate-pick.ts";
-export { locateMateRef, remapMateRef, resolveNamed, type RemapRef } from "./remap.ts";
+export { edgeGeom, faceGeom, type MateAccept, type MateGeom, type MatePick, type MatePickOptions } from "./mate-pick.ts";
+export { locateMateRef, locateNamed, remapMateRef, resolveNamed, type RemapRef } from "./remap.ts";
 export type { GhostFace, GhostItem } from "./ghost-layer.ts";
 export { edgePoints } from "./mate-pick.ts";
 export type { InstanceSpec } from "./instance-layer.ts";

@@ -52,6 +52,9 @@ aes-gcm = { version = "0.11", optional = true }
 getrandom = { version = "0.4", optional = true }
 
 [features]
+# Microsoft Store edition (MSIX, src/store.rs): Store updates, settings in the settings folder. A package identity at
+# run time has the same effect; the feature also covers an unpackaged test run.
+store = []
 official = ["dep:tauri-plugin-updater", "dep:sha2", "dep:base64", "dep:windows", "dep:p256", "dep:aes-gcm", "dep:getrandom"]
 
 [profile.release]

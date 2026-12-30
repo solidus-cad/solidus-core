@@ -9,6 +9,7 @@ import { closeMeasure } from "../measure.ts";
 import { closeModuleOverlays } from "../host.ts";
 import { ExampleCards } from "../components/ExampleCards.tsx";
 import { docFs } from "../docfiles/fs.ts";
+import { revealTools, targetToolId } from "../components/ribbonLayout.ts";
 
 /**
  * Guided tour "first part": a plate drawn as a rectangle in a sketch, then extruded.
@@ -147,6 +148,12 @@ export function FirstPartTour() {
     return (STEPS as string[]).includes(c) ? (c as Step) : null;
   };
   const view = () => (step() ? VIEWS[step()!] : null);
+
+  // Target tool hidden by the user (customised ribbon): shown again in its default group for the step.
+  createEffect(() => {
+    const id = stage() === "run" ? targetToolId(view()?.target) : null;
+    if (id) onCleanup(revealTools([id]));
+  });
 
   // Positions follow the layout (ribbon wrapping, panels opening): measured on each frame while the tour is shown.
   const [target, setTarget] = createSignal<Box | null>(null);

@@ -11,12 +11,19 @@
 //   - slot on line L: ends "slot(L.a<k>)", "slot(L.b<k>)", straight part "slot(L.s<k>)".
 #include "part/features.hpp"
 
+#include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepTools.hxx>
+#include <BRepTools_WireExplorer.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
+#include <BRepCheck_Analyzer.hxx>
+#include <BRepGProp.hxx>
 #include <BRepOffsetAPI_MakePipe.hxx>
+#include <BRepOffsetAPI_MakePipeShell.hxx>
+#include <GProp_GProps.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepPrimAPI_MakeRevol.hxx>
 #include <ShapeFix_Face.hxx>
@@ -235,6 +242,86 @@ TopoDS_Face sectionFace(const Json& section, const gp_Pnt& o, const gp_Dir& u, c
   return fix.Face();
 }
 
+/// Volume of a shape (signed: negative when its faces point inwards).
+double signedVolume(const TopoDS_Shape& shape) {
+  GProp_GProps props;
+  BRepGProp::VolumeProperties(shape, props);
+  return props.Mass();
+}
+
+/// A usable swept solid: valid and of a real volume (a pipe along a path with sharp corners may give neither).
+bool sweptSolidOk(const TopoDS_Shape& shape) {
+  if (shape.IsNull()) return false;
+  try {
+    return std::abs(signedVolume(shape)) > 1e-9 && BRepCheck_Analyzer(shape, true).IsValid();
+  } catch (const Standard_Failure&) {
+    return false;
+  }
+}
+
+/// True when two consecutive edges of the wire meet at an angle (not tangent): MakePipe cannot follow such a corner.
+bool hasSharpCorner(const TopoDS_Wire& w) {
+  bool first = true;
+  gp_Vec previous;
+  for (BRepTools_WireExplorer ex(w); ex.More(); ex.Next()) {
+    BRepAdaptor_Curve c(ex.Current());
+    const bool reversed = ex.Current().Orientation() == TopAbs_REVERSED;
+    gp_Pnt p;
+    gp_Vec start, end;
+    c.D1(reversed ? c.LastParameter() : c.FirstParameter(), p, start);
+    c.D1(reversed ? c.FirstParameter() : c.LastParameter(), p, end);
+    if (reversed) {
+      start.Reverse();
+      end.Reverse();
+    }
+    if (!first && previous.Magnitude() > 1e-12 && start.Magnitude() > 1e-12 && previous.Angle(start) > 1e-3) return true;
+    previous = end;
+    first = false;
+  }
+  return false;
+}
+
+/// Solid swept by a closed section wire along the spine, sharp corners of the spine mitred (right corner).
+TopoDS_Shape pipeShellSolid(const TopoDS_Wire& spine, const TopoDS_Wire& section) {
+  BRepOffsetAPI_MakePipeShell mk(spine);
+  mk.SetMode(false);  // corrected Frenet: no twist on planar or nearly planar paths
+  mk.SetTransitionMode(BRepBuilderAPI_RightCorner);
+  mk.Add(section, false, false);
+  mk.Build();
+  if (!mk.IsDone() || !mk.MakeSolid()) throw FeatureError("Le balayage a échoué (rayon de courbure du chemin trop petit ?)");
+  TopoDS_Shape shape = mk.Shape();
+  if (signedVolume(shape) < 0) shape.Reverse();
+  return shape;
+}
+
+/**
+ * Sweep along a path whose sharp corners defeat BRepOffsetAPI_MakePipe (zero volume or invalid solid, e.g. a
+ * polyline): each profile face is swept by its outer wire with mitred corners, its holes swept the same way and cut
+ * out. Faces are named by rank ("side(k)"), the path history of MakePipeShell not being kept per profile edge.
+ */
+Body mitredSweep(const BuildContext& ctx, const TopoDS_Wire& spine, const TopoDS_Shape& profile) {
+  std::vector<TopoDS_Shape> solids;
+  for (TopExp_Explorer fx(profile, TopAbs_FACE); fx.More(); fx.Next()) {
+    const TopoDS_Face& face = TopoDS::Face(fx.Current());
+    const TopoDS_Wire outer = BRepTools::OuterWire(face);
+    TopoDS_Shape solid = pipeShellSolid(spine, outer);
+    for (TopExp_Explorer wx(face, TopAbs_WIRE); wx.More(); wx.Next()) {
+      if (wx.Current().IsSame(outer)) continue;
+      BRepAlgoAPI_Cut cut(solid, pipeShellSolid(spine, TopoDS::Wire(wx.Current())));
+      if (!cut.IsDone()) throw FeatureError("Le balayage a échoué (contour intérieur de la section)");
+      solid = cut.Shape();
+    }
+    solids.push_back(solid);
+  }
+  if (solids.empty()) throw FeatureError("L'esquisse de section ne contient aucun contour fermé");
+  Body tool;
+  tool.shape = compoundOf(solids);
+  if (!sweptSolidOk(tool.shape))
+    throw FeatureError("Le balayage donne un volume nul ou invalide (angles vifs du chemin trop serrés pour la section ? arrondir les angles par des arcs)");
+  nameRest(ctx, tool, "side(");
+  return tool;
+}
+
 /// Sweeps a section (circle or sketch) along a sketch path.
 FeatureOutput buildSweep(const BuildContext& ctx) {
   const SketchProfile& path = ctx.sketch("path");
@@ -253,8 +340,11 @@ FeatureOutput buildSweep(const BuildContext& ctx) {
     const auto [p, t] = chainStart(path);
     profile = circleFace(p, t, d, di);
   }
+  // Path with sharp corners (polyline): MakePipe gives a partial, zero or invalid solid without failing; mitred.
+  if (hasSharpCorner(path.wires.front())) return combine(ctx, mitredSweep(ctx, path.wires.front(), profile.shape));
   BRepOffsetAPI_MakePipe mk(path.wires.front(), profile.shape);
   if (!mk.IsDone()) throw FeatureError("Le balayage a échoué (rayon de courbure du chemin trop petit ?)");
+  if (!sweptSolidOk(mk.Shape())) return combine(ctx, mitredSweep(ctx, path.wires.front(), profile.shape));
   Body tool;
   tool.shape = mk.Shape();
   tool.names = pipeNames(ctx, mk, path, profile);

@@ -159,6 +159,17 @@ TEST_CASE("solid sweep: a 3D sketch as the path of a tube", "[loft]") {
   CHECK(has(r.faceNames, "sw/side(k1|outer)"));
 }
 
+TEST_CASE("solid sweep along a polyline with sharp corners: a real volume (mitred corners), not zero", "[loft]") {
+  Engine e;
+  // Elbow of two segments of 40 and 30 at 90°, tube Ø10/Ø6: about π (25 - 9) × 70, a little less at the mitred corner.
+  Json sweep = feature("sw", "sweep", {{"path", "p3"}, {"profile", "circle"}, {"diameter", 10.0}, {"inner", 6.0}, {"profileSketch", ""}, {"op", "add"}});
+  const RecomputeOutput r = e.recompute(document({elbowPath(), sweep}));
+  INFO(errorOf(r, "sw"));
+  REQUIRE(allOk(r));
+  REQUIRE(r.mass);
+  CHECK_THAT(r.mass->volume, WithinRel(std::numbers::pi * 16 * 70, 0.05));
+}
+
 TEST_CASE("solid loft of three equal squares: the volume of a prism, end faces named", "[loft]") {
   Engine e;
   const RecomputeOutput r = e.recompute(document({square("s0", 0), square("s1", 20), square("s2", 40), loft("loft", "s0,s1,s2")}));

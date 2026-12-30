@@ -6,6 +6,12 @@
 //   - "brep": OCCT BRep, text or binary (the shapes of a FreeCAD .FCStd file), already in mm.
 // Op "new": a new body instead of an addition to the previous one.
 // Naming: the k-th face of the file (TopExp::MapShapes order) is "<id>/face(k)".
+//
+// deriveBody: bodies of another part (derive feature in body mode), BRep already placed in the frame of the part by the
+// client. `imported`: { hash, bodies: [{ iface, op: "new" | "add" | "cut" | "intersect", data (base64 BRep), names }] }.
+// The faces keep the names they had in the source ("<id>/drv(<iface>,<source name>)", `names` in MapShapes order):
+// a feature placed on them follows the source when it changes upstream. The "new" bodies (fused together) become a
+// new body; the others are added to, removed from or intersected with it, or with the target body when there is none.
 #include "part/features.hpp"
 #include "part/import.hpp"
 
@@ -36,6 +42,7 @@
 #include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <sstream>
 
 namespace cad {
@@ -181,6 +188,59 @@ FeatureOutput buildImportStep(const BuildContext& ctx) {
   // Always an addition, except op "new": each object of a FreeCAD file stays its own body.
   if (ctx.str("op") == "new") return combine(ctx, std::move(tool));
   return combine(ctx, std::move(tool), false);
+}
+
+FeatureOutput buildDeriveBody(const BuildContext& ctx) {
+  const Json& imported = ctx.feature().imported;
+  const auto list = imported.find("bodies");
+  if (list == imported.end() || !list->is_array() || list->empty()) throw FeatureError("Corps dérivé manquant : mettez à jour la fonction");
+  struct Item {
+    std::string op;
+    Body tool;
+  };
+  std::vector<Item> items;
+  for (const Json& b : *list) {
+    const std::string data = b.value("data", "");
+    if (data.empty()) throw FeatureError("Corps dérivé manquant : mettez à jour la fonction");
+    Item it{b.value("op", "new"), {}};
+    it.tool.shape = readBrep(fromBase64(data));
+    if (it.tool.shape.IsNull()) throw FeatureError("Le corps dérivé ne contient aucune forme");
+    const std::string iface = b.value("iface", "");
+    const Json names = b.value("names", Json::array());
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(it.tool.shape, TopAbs_FACE, faces);
+    for (int i = 1; i <= faces.Extent(); i++) {
+      const size_t k = size_t(i - 1);
+      const std::string src = k < names.size() && names[k].is_string() && !names[k].get_ref<const std::string&>().empty()
+                                  ? names[k].get<std::string>()
+                                  : "face(" + std::to_string(i) + ")";
+      it.tool.names.set(faces(i), ctx.name("drv(" + iface + "," + src + ")"));
+    }
+    items.push_back(std::move(it));
+  }
+  // One step of the combination: `op` applied with `tool` on `target` (nullptr: no body yet), through combine().
+  FeatureInput step = ctx.feature();
+  step.imported = Json();
+  auto apply = [&](const Body* target, const std::string& op, Body tool) {
+    step.params.exprs["op"] = op;
+    const BuildContext sub(step, target, [](std::string_view) -> const SketchProfile* { return nullptr; });
+    return combine(sub, std::move(tool));
+  };
+  std::optional<Body> base;
+  for (Item& it : items)
+    if (it.op == "new") base = base ? apply(&*base, "add", std::move(it.tool)) : std::move(it.tool);
+  const bool created = base.has_value();
+  const Body* prev = ctx.prev();
+  for (Item& it : items) {
+    if (it.op == "new") continue;
+    const std::string op = it.op == "cut" || it.op == "intersect" ? it.op : "add";
+    const Body* target = base ? &*base : prev;
+    base = apply(target, op, std::move(it.tool));
+  }
+  Body out = std::move(*base);
+  out.created = created && prev != nullptr;
+  if (created) out.tool.reset();
+  return out;
 }
 
 }  // namespace cad

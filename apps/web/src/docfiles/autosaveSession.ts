@@ -3,7 +3,7 @@ import { canonical, docContent, isDirty, markUnsaved, ws } from "../workspace.ts
 import { setMessage } from "../store.ts";
 import { t } from "../i18n.ts";
 import { ask } from "../components/Dialog.tsx";
-import { isFileDoc, onDocWritten, restoreBytes, setOpenHook } from "./documents.ts";
+import { isFileKind, onDocWritten, restoreBytes, setOpenHook } from "./documents.ts";
 import { docFile } from "./fs.ts";
 import { basename } from "./path.ts";
 import { idbStorage } from "./recovery.ts";
@@ -50,7 +50,7 @@ const host: AutosaveHost = {
     const out: AutosaveDoc[] = [];
     for (const e of ws.entries) {
       const path = docFile(e.id);
-      if (!path || !isFileDoc(e.id) || skip.has(e.id)) continue;
+      if (!path || !isFileKind(e.kind) || skip.has(e.id)) continue;
       out.push({ id: e.id, kind: e.kind, name: e.name, path, dirty: isDirty(e.id) });
     }
     return out;

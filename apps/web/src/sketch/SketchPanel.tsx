@@ -1,7 +1,7 @@
 import { createEffect, For, on, Show } from "solid-js";
-import type { BasePlane } from "@solidus-cad/sdk";
+import { derivedSketches, type BasePlane } from "@solidus-cad/sdk";
 import { t } from "../i18n.ts";
-import { cancelEdit, confirmEdit, editingFeature, setFeatureName, state, updateSketch } from "../store.ts";
+import { cancelEdit, confirmEdit, editingFeature, planesBefore, setFeatureName, state, updateSketch } from "../store.ts";
 import { preview } from "../components/FeatureTree.tsx";
 import { Stepper } from "../components/Stepper.tsx";
 import { LengthInput } from "../components/LengthInput.tsx";
@@ -25,11 +25,7 @@ export function SketchPanel() {
   const f = () => editingFeature()!;
   const sk = () => sketch()!;
   /** Reference planes placed before the sketch (possible planes for the sketch). */
-  const datumsBefore = () => {
-    const all = state.doc.features;
-    const idx = all.findIndex((x) => x.id === f().id);
-    return all.slice(0, idx < 0 ? all.length : idx).filter((x) => x.type === "plane" && !x.suppressed);
-  };
+  const datumsBefore = () => planesBefore(f().id);
 
   // New session for each sketch opened.
   createEffect(on(() => state.editing?.featureId, () => startSession()));
@@ -46,7 +42,10 @@ export function SketchPanel() {
   const previousSketches = () => {
     const all = state.doc.features;
     const i = all.findIndex((x) => x.id === f().id);
-    return all.slice(0, i < 0 ? all.length : i).filter((x) => x.type === "sketch" && !x.suppressed);
+    // Sketches, and the derived sketches, axes and points (interfaces of another part, "derive" features).
+    return all.slice(0, i < 0 ? all.length : i).flatMap((x): { id: string; name: string }[] =>
+      x.suppressed ? [] : x.type === "sketch" ? [{ id: x.id, name: x.name }] : x.type === "derive" ? derivedSketches(x).map((d) => ({ id: d.id, name: `${x.name} › ${d.name}` })) : [],
+    );
   };
   const [skeleton, setSkeleton] = createSignal("");
 

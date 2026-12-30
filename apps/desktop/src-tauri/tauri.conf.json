@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Solidus",
+  "productName": "cadycam",
   "version": "../package.json",
   "identifier": "com.solidus-cad.solidus",
   "build": {

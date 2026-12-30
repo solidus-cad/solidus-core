@@ -16,10 +16,12 @@ import {
   setRefGroup,
   setRefChoice,
   setRefPreview,
+  planesBefore,
   state,
   updateDatum,
 } from "../store.ts";
 import { DatumPanel } from "./DatumPanel.tsx";
+import { DerivePanel } from "./DerivePanel.tsx";
 import { TableField } from "./TableField.tsx";
 import { Stepper } from "./Stepper.tsx";
 import { LengthInput } from "./LengthInput.tsx";
@@ -31,7 +33,7 @@ import { setTrackFollow, trackable, trackFollow } from "../extrudeTrack.ts";
 const UNITS: Record<string, () => string> = { length: unitLabel, angle: () => "°", number: () => "" };
 
 /** Features whose volume can be repeated (mirror, patterns). */
-export const TOOL_FEATURES = new Set(["box", "cylinder", "extrude", "twistExtrude", "thinExtrude", "revolve", "rib", "pull", "sweep", "loft", "hole", "slot", "profile"]);
+export const TOOL_FEATURES = new Set(["box", "cylinder", "extrude", "twistExtrude", "thinExtrude", "revolve", "rib", "pull", "sweep", "helixSweep", "spring", "loft", "hole", "slot", "profile"]);
 
 /** Properties panel of the feature being edited, with live preview. */
 export function PropertyPanel() {
@@ -56,14 +58,10 @@ export function PropertyPanel() {
   };
 
   /** Reference planes placed before the edited feature. */
-  const datumsBefore = () => {
-    const all = state.doc.features;
-    const idx = all.findIndex((f) => f.id === feature()?.id);
-    return all.slice(0, idx < 0 ? all.length : idx).filter((f) => f.type === "plane" && !f.suppressed);
-  };
+  const datumsBefore = () => planesBefore(feature()?.id);
 
   const Field = (p: { spec: ParamSpec }) => {
-    const value = () => feature()?.params[p.spec.key] ?? p.spec.default;
+    const value = () => feature()?.params[p.spec.key] ?? p.spec.absent ?? p.spec.default;
     if (p.spec.kind === "plane") {
       const spec = p.spec;
       return (
@@ -283,13 +281,14 @@ export function PropertyPanel() {
           slot={state.datumSlot}
           onSlot={setDatumSlot}
           onChange={updateDatum}
-          datums={datumsBefore().map((f) => ({ id: f.id, name: f.name }))}
+          datums={datumsBefore()}
           evalExpr={preview}
           onOk={confirmEdit}
           onCancel={cancelEdit}
         />
       }
     >
+    <Show when={feature()?.type !== "derive" || !feature()?.derive} fallback={<DerivePanel feature={feature()!} icon={def()?.icon ?? ""} error={error()} />}>
     <Show when={feature() && def()}>
       <div class="property-panel">
         <div class="panel-header">
@@ -415,6 +414,7 @@ export function PropertyPanel() {
           </Show>
         </Show>
       </div>
+    </Show>
     </Show>
     </Show>
   );

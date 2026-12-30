@@ -11,6 +11,7 @@ import { MotionRibbon } from "./ui/MotionRibbon.tsx";
 import { finishMotion, startMotion } from "./ui/session.ts";
 import { Timeline } from "./ui/Timeline.tsx";
 import { VideoDialog } from "./ui/VideoDialog.tsx";
+import { ViewerMotion } from "./ui/ViewerMotion.tsx";
 import { motionAiTools, safeRun } from "./ui/ai-tools.ts";
 
 /**
@@ -54,6 +55,16 @@ export default defineExtension({
     contribute("centerFooters", { id: "motion.timeline", when: () => activeKind() === "assembly" && !!ws.motion, component: Timeline });
     contribute("classes", { id: "motion.with-timeline", target: "center", name: "with-timeline", when: () => activeKind() === "assembly" && !!ws.motion });
     contribute("dialogs", { id: "motion.video", component: VideoDialog });
+
+    // Viewer mode (phone, viewer.cadycam.com): the studies replayed read-only, from the bottom bar.
+    contribute("viewerTabs", {
+      id: "motion",
+      order: 40,
+      icon: '<circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4z"/>',
+      label: () => t("mot.vwTab"),
+      when: () => activeKind() === "assembly" && !!ws.asm?.motion?.length,
+      component: ViewerMotion,
+    });
 
     // Tools of the AI assistants (AI tab chat, MCP server): studies, tracks, simulation.
     for (const tool of motionAiTools) contribute("aiTools", { id: tool.spec.name, spec: tool.spec, run: safeRun(tool) });

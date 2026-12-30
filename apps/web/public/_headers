@@ -21,3 +21,9 @@
   Cache-Control: no-cache
 /index.html
   Cache-Control: no-cache
+
+# Viewer (viewer.cadycam.com, src/viewer/pwa.ts): service worker and manifest always revalidated.
+/viewer-sw.js
+  Cache-Control: no-cache
+/viewer.webmanifest
+  Cache-Control: no-cache

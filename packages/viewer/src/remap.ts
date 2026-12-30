@@ -154,6 +154,18 @@ export function resolveNamed(ref: RemapRef, m: MeshPayload): RemapRef | null | u
 }
 
 /**
+ * Element of a mesh carrying a topological name, whatever its constraint kind (published interfaces): its constraint
+ * geometry (plane or axis of a face, axis or center of an edge, vertex point) and its index; null if no element of
+ * the mesh has this name, or if the element gives no constraint geometry (e.g. a spherical face); undefined when the
+ * mesh carries no names (kernel without naming).
+ */
+export function locateNamed(topo: MateTopo, m: MeshPayload): { element: "face" | "edge" | "vertex"; index: number; kind: MateRefKind; p: V3; d: V3 } | null | undefined {
+  if (!m.names) return undefined;
+  const c = candidates(m).find((x) => sameTopo(topo, x.topo));
+  return c ? { element: c.element, index: c.element === "vertex" ? -1 : c.index, kind: c.kind, p: [...c.p], d: [...c.d] } : null;
+}
+
+/**
  * Element of the new mesh matching `ref` (taken from `oldMesh`), or null if there is none.
  * The original direction is kept (axis direction unchanged).
  */

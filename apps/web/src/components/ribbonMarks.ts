@@ -2,7 +2,7 @@ import { createEffect, createRoot, createSignal } from "solid-js";
 import { t, type TKey } from "../i18n.ts";
 import { hasFeature } from "../license.ts";
 import { catalogSource } from "../plugins/settings.ts";
-import { openContextMenu } from "./ContextMenu.tsx";
+import { openContextMenu, type MenuItem } from "./ContextMenu.tsx";
 
 /**
  * Colour marks on the ribbon: right-click on a tab or a tool button to highlight it (tinted background),
@@ -112,15 +112,25 @@ function applyAll(): void {
   root?.querySelectorAll<HTMLElement>(TARGETS).forEach(apply);
 }
 
-function onContextMenu(ev: MouseEvent): void {
-  const el = (ev.target as Element | null)?.closest?.(TARGETS);
-  if (!el || !root?.contains(el)) return;
+/** Other entries of the ribbon context menu (customisation, RibbonEditable.tsx), after the colour marks. */
+type MenuProvider = (target: Element) => MenuItem[];
+const providers: MenuProvider[] = [];
+
+export function addRibbonMenuProvider(p: MenuProvider): () => void {
+  providers.push(p);
+  return () => {
+    const k = providers.indexOf(p);
+    if (k >= 0) providers.splice(k, 1);
+  };
+}
+
+/** Colour mark entries of a tab or a button. */
+function markItems(el: Element): MenuItem[] {
   const key = markKey(el);
-  if (!key) return;
+  if (!key) return [];
   if (!allowed()) {
     const src = catalogSource()!;
-    openContextMenu(ev, [{ label: t("mark.signIn"), run: () => src.signIn(applyAll) }]);
-    return;
+    return [{ label: t("mark.signIn"), run: () => src.signIn(applyAll) }];
   }
   const cur = marks()[key];
   const row = ({ style, label }: (typeof STYLES)[number]) => ({
@@ -133,7 +143,18 @@ function onContextMenu(ev: MouseEvent): void {
       run: () => setMark(key, { color: c.color, style }),
     })),
   });
-  openContextMenu(ev, [...STYLES.map(row), ...(cur ? [{ label: t("mark.clear"), run: () => setMark(key, null) }] : [])]);
+  return [...STYLES.map(row), ...(cur ? [{ label: t("mark.clear"), run: () => setMark(key, null) }] : [])];
+}
+
+function onContextMenu(ev: MouseEvent): void {
+  const target = ev.target as Element | null;
+  if (!target?.closest || !root?.contains(target)) return;
+  const el = target.closest(TARGETS);
+  const marked = el && root?.contains(el) ? markItems(el) : [];
+  const extra = providers.flatMap((p) => p(target));
+  if (marked.length && extra.length) extra[0] = { ...extra[0]!, separator: true };
+  const items = [...marked, ...extra];
+  if (items.length) openContextMenu(ev, items);
 }
 
 /** Watches the ribbon (called once it is mounted). */

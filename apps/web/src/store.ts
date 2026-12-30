@@ -9,6 +9,10 @@ import {
   activeFeatures,
   createPartDocument,
   defaultDatumPlane,
+  DERIVE_LATEST,
+  derivedPlaneId,
+  derivedPlanes,
+  type DeriveDef,
   effectiveParameters,
   emptySketch,
   featureOfFaceName,
@@ -49,6 +53,7 @@ import {
   sketchFits,
   acceptsBody,
   paramShown,
+  normOpacity,
   type MassProperties,
   type MeshBody,
   type MeshPayload,
@@ -57,9 +62,10 @@ import {
 } from "@solidus-cad/sdk";
 import { createKernel, createMeshKernels } from "./kernel.ts";
 import { objectsTo3mf, placeTriangles, readTriangles, stlToObj, trianglesToObj, trianglesToStl, type PrintObject } from "./obj.ts";
-import { faceColorsOf, hideBodies, type DisplayMode, type FacePick, type Viewer } from "@solidus-cad/viewer";
+import { faceColorsOf, hideBodies, type DisplayMode, type EdgePick, type FacePick, type Viewer } from "@solidus-cad/viewer";
 import { t, tx } from "./i18n.ts";
 import { isSecondaryWindow } from "./desktop.ts";
+import { viewerMode } from "./viewer/mode.ts";
 import { hasRecoveryMarker } from "./docfiles/recoveryKey.ts";
 import { unpackHistory, type History } from "./history.ts";
 import { assignRef } from "./datum.ts";
@@ -108,6 +114,11 @@ interface AppState {
   message: string;
   hover: FacePick | null;
   selection: FacePick[];
+  /**
+   * Edges selected in the part view (outside feature editing), next to the faces of `selection`: the consumers of
+   * `selection` see faces only.
+   */
+  edgeSelection: EdgePick[];
   displayMode: DisplayMode;
   /** During the picking of edges/faces: show the result rather than the original body. */
   refPreview: boolean;
@@ -151,7 +162,8 @@ export function loadAutosave(): PartDocument | null {
 // Recovery base holding this window's documents (docfiles/recovery.ts): they are reopened once the kernel is ready,
 // the autosave serving only as a fallback; the window starts on a blank part meanwhile.
 const recoveryPending = hasRecoveryMarker();
-const recovered = isSecondaryWindow || recoveryPending ? null : loadAutosave();
+// Viewer mode (viewer/mode.ts): read-only documents, nothing restored nor kept on the device.
+const recovered = isSecondaryWindow || recoveryPending || viewerMode() ? null : loadAutosave();
 /** The starting document comes from the autosave. */
 export const startedFromAutosave = recovered !== null;
 /** Unsaved work is brought back at startup (autosave, or documents of the recovery base). */
@@ -176,6 +188,7 @@ export const [state, setState] = createStore<AppState>({
   message: recovered ? t("status.recovered") : "",
   hover: null,
   selection: [],
+  edgeSelection: [],
   displayMode: "shadedEdges",
   refPreview: false,
   refGroup: null,
@@ -220,6 +233,7 @@ export function attachViewer(v: Viewer | null): void {
     v.setGridVisible(state.gridVisible);
     v.setRealistic(state.realistic);
     v.setFinish(state.doc.appearance.finish ?? null);
+    v.setOpacity(state.doc.appearance.opacity ?? 1);
     recompute();
   }
 }
@@ -521,7 +535,16 @@ export const lastPartResult = (): RecomputeResult | null => lastResult;
 /** Displays the part mesh, without its hidden bodies, with the colours of the faces, features and bodies. */
 /** Hidden body: the user's choice, otherwise hidden if it is consumed (like a used sketch). */
 export function bodyHidden(id: string): boolean {
-  return state.doc.bodies?.[id]?.hidden ?? state.consumedBodies.includes(id);
+  return viewBodies().get(id) ?? state.doc.bodies?.[id]?.hidden ?? state.consumedBodies.includes(id);
+}
+
+/** Body visibility chosen in the viewer mode (body id → hidden), for the session only (never written into the part). */
+const [viewBodies, setViewBodiesSignal] = createSignal<ReadonlyMap<string, boolean>>(new Map());
+
+/** Replaces the body visibility of the viewer mode (empty map: back to the part's own) and redraws the part. */
+export function setViewBodyVisibility(next: ReadonlyMap<string, boolean>): void {
+  setViewBodiesSignal(new Map(next));
+  if (lastResult && partMeshVisible) showPartMesh(lastResult);
 }
 
 /** Shows or hides a body; the setting is kept only if it differs from the default visibility. */
@@ -606,6 +629,7 @@ function showPartMesh(r: RecomputeResult): void {
   const mesh = r.mesh && hideBodies(r.mesh, hidden);
   viewer?.setMesh(mesh);
   shownMesh = mesh ?? null;
+  setShownMeshSignal(shownMesh);
   shownOwners = [];
   if (!mesh) return viewer?.setFaceColors([]);
   // Filtered mesh: face indices shifted; the original feature is read back from the names (identifiers unchanged).
@@ -624,6 +648,9 @@ export { treeHover };
 /** Mesh displayed in the view and feature that created each of its faces (index k into `faceGroups`). */
 let shownMesh: NonNullable<RecomputeResult["mesh"]> | null = null;
 let shownOwners: (string | null | undefined)[] = [];
+const [shownMeshSignal, setShownMeshSignal] = createSignal<NonNullable<RecomputeResult["mesh"]> | null>(null, { equals: false });
+/** Mesh of the part displayed in the view (indices of `state.selection`), reactive: the status bar measures its faces. */
+export const shownPartMesh = shownMeshSignal;
 
 /** Pointer over a node of the part tree (null: left): the faces it produced are highlighted in the view. */
 export function hoverTreeNode(h: TreeHover | null): void {
@@ -789,7 +816,7 @@ function syncHistoryFlags(): void {
 
 let autosaveTimer = 0;
 function autosave(): void {
-  if (isSecondaryWindow) return;
+  if (isSecondaryWindow || viewerMode()) return;
   clearTimeout(autosaveTimer);
   autosaveTimer = window.setTimeout(() => {
     try {
@@ -841,6 +868,7 @@ function replaceDoc(doc: PartDocument): void {
   setState("doc", reconcile(doc));
   viewer?.setColor(doc.appearance.color);
   viewer?.setFinish(doc.appearance.finish ?? null);
+  viewer?.setOpacity(doc.appearance.opacity ?? 1);
   autosave();
   recompute();
 }
@@ -896,7 +924,7 @@ export function loadDocument(doc: PartDocument): void {
 function defaultParam(spec: ParamSpec): string {
   const active = state.doc.features.slice(0, state.doc.rollback);
   if (spec.kind === "feature") {
-    const tools = ["box", "cylinder", "extrude", "twistExtrude", "thinExtrude", "revolve", "pull", "sweep", "loft", "hole", "slot", "profile"];
+    const tools = ["box", "cylinder", "extrude", "twistExtrude", "thinExtrude", "revolve", "pull", "sweep", "helixSweep", "spring", "loft", "hole", "slot", "profile"];
     return [...active].reverse().find((f) => tools.includes(f.type) && !f.suppressed)?.id ?? spec.default;
   }
   if (spec.kind !== "sketch") return spec.default;
@@ -983,6 +1011,18 @@ export function beginFeature(type: string): void {
       feature.refs = [{ ...ref, group: "face" }];
     }
   }
+  // Fillet, chamfer…: the edges selected before the command become its elements (default group, accepted edges).
+  const edgeTarget = refTarget(feature);
+  if (edgeTarget?.kind === "edge" && !edgeTarget.group && state.edgeSelection.length && viewer) {
+    const refs = state.edgeSelection.filter((e) => viewer!.edgeAccepts(e.index, edgeTarget.filter)).map((e) => viewer!.edgeRefOf(e.index)).filter((r): r is GeomRef => !!r);
+    // A single-group feature acts on one body (as toggleRef): that of the first edge.
+    const body = refs[0]?.body;
+    if (refs.length) {
+      if (body && body !== feature.body) feature.body = body;
+      feature.refs = clone(refs.filter((r) => !body || !r.body || r.body === body));
+    }
+  }
+  if (type === "derive") feature.derive = { source: "", version: DERIVE_LATEST, ifaces: [] };
   if (type === "plane") {
     // First element: the selected flat face, or the selected plane (base or reference).
     const first: DatumRef | null = face
@@ -1083,6 +1123,36 @@ export function updateDatum(mutate: (d: DatumPlaneDef) => void): void {
     const f = d.features.find((x) => x.id === id);
     if (f?.datum) mutate(f.datum);
   });
+}
+
+/** Modifies the derive feature being edited (preview). */
+export function updateDerive(mutate: (d: DeriveDef) => void): void {
+  const id = state.editing?.featureId;
+  if (!id) return;
+  preview((d) => {
+    const f = d.features.find((x) => x.id === id);
+    if (f?.derive) mutate(f.derive);
+  });
+}
+
+/**
+ * Reference planes of the active part placed before feature `before` (all if absent): "plane" features and planes of
+ * the derive features, with their label (sketch plane, mirror plane, datum constructions).
+ */
+export function planesBefore(before?: string): { id: string; name: string }[] {
+  const all = state.doc.features;
+  const idx = before ? all.findIndex((f) => f.id === before) : -1;
+  const out: { id: string; name: string }[] = [];
+  for (const f of all.slice(0, idx < 0 ? all.length : idx)) {
+    if (f.suppressed) continue;
+    if (f.type === "plane") out.push({ id: f.id, name: f.name });
+    else if (f.type === "derive")
+      for (const [id] of derivedPlanes(f)) {
+        const it = f.derive?.snapshot?.items.find((x) => derivedPlaneId(f.id, x.id) === id);
+        out.push({ id, name: `${f.name} › ${it?.name ?? "?"}` });
+      }
+  }
+  return out;
 }
 
 /** Slot of the plane being edited that receives the elements picked in the view (null: none). */
@@ -1336,6 +1406,20 @@ export function setColor(color: string): void {
     d.appearance.color = color;
   });
   viewer?.setColor(color);
+}
+
+/**
+ * Opacity of the part (fraction, see `normOpacity`; 1 or null: opaque), display only; one history entry, none if
+ * nothing changes. Its occurrences in the assemblies inherit it unless they set their own.
+ */
+export function setOpacity(opacity: number | null): void {
+  const o = opacity == null ? undefined : normOpacity(opacity);
+  if (state.doc.appearance.opacity === o) return;
+  commitAnnotation((d) => {
+    if (o === undefined) delete d.appearance.opacity;
+    else d.appearance.opacity = o;
+  });
+  viewer?.setOpacity(o ?? 1);
 }
 
 /** Colour of the faces created by a feature (null: that of the part). */

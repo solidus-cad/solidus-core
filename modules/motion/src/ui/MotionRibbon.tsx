@@ -1,7 +1,8 @@
-import { createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import { t, type TKey } from "../texts.ts";
 import { previewUrl } from "@app/components/HoverPreview.tsx";
-import { contributions, type Slots } from "@app/host.ts";
+import { contributions, type RibbonGroupSpec, type RibbonItemSpec, type Slots } from "@app/host.ts";
+import { RibbonEditable } from "@app/components/RibbonEditable.tsx";
 import { hasFeature, requireFeature } from "@app/license.ts";
 import { shortcutTitle } from "@app/keymap/keymap.ts";
 import { registerActions, type ShortcutAction } from "@app/keymap/registry.ts";
@@ -51,8 +52,9 @@ const keyHere = () => {
   else if (ms.track) addKey(ms.track);
 };
 
-const GROUPS: { label: TKey; buttons: Btn[]; stacked?: boolean }[] = [
+const GROUPS: { id: string; label: TKey; buttons: Btn[]; stacked?: boolean }[] = [
   {
+    id: "study",
     label: "mot.g.study",
     stacked: true,
     buttons: [
@@ -62,6 +64,7 @@ const GROUPS: { label: TKey; buttons: Btn[]; stacked?: boolean }[] = [
     ],
   },
   {
+    id: "drivers",
     label: "mot.g.drivers",
     stacked: true,
     buttons: [
@@ -82,6 +85,7 @@ const GROUPS: { label: TKey; buttons: Btn[]; stacked?: boolean }[] = [
     ],
   },
   {
+    id: "keys",
     label: "mot.g.keys",
     stacked: true,
     buttons: [
@@ -90,6 +94,7 @@ const GROUPS: { label: TKey; buttons: Btn[]; stacked?: boolean }[] = [
     ],
   },
   {
+    id: "playback",
     label: "mot.g.playback",
     stacked: true,
     buttons: [
@@ -105,6 +110,7 @@ const GROUPS: { label: TKey; buttons: Btn[]; stacked?: boolean }[] = [
     ],
   },
   {
+    id: "camera",
     label: "mot.g.camera",
     stacked: true,
     buttons: [
@@ -113,6 +119,7 @@ const GROUPS: { label: TKey; buttons: Btn[]; stacked?: boolean }[] = [
     ],
   },
   {
+    id: "analysis",
     label: "mot.g.analysis",
     stacked: true,
     buttons: [
@@ -171,10 +178,10 @@ registerActions([
 type MotionTool = Slots["motionTools"];
 
 /** Buttons contributed by other modules (photorealistic render…), by group, in order. */
-function contributedGroups(): { label: () => string; tools: MotionTool[] }[] {
-  const out = new Map<string, { label: () => string; tools: MotionTool[] }>();
+function contributedGroups(): { group: string; label: () => string; tools: MotionTool[] }[] {
+  const out = new Map<string, { group: string; label: () => string; tools: MotionTool[] }>();
   for (const tool of contributions("motionTools")) {
-    const g = out.get(tool.group) ?? { label: tool.groupLabel, tools: [] };
+    const g = out.get(tool.group) ?? { group: tool.group, label: tool.groupLabel, tools: [] };
     g.tools.push(tool);
     out.set(tool.group, g);
   }
@@ -182,94 +189,88 @@ function contributedGroups(): { label: () => string; tools: MotionTool[] }[] {
   return [...out.values()];
 }
 
-/** Button of another module: license checked by the core, lock without it. */
-function ContributedButton(props: { tool: MotionTool }) {
-  const locked = () => !!props.tool.needs && !hasFeature(props.tool.needs);
+/** Button of another module: license checked by the core, lock without it. Stable id `tool.<id>`. */
+function contributedItem(tool: MotionTool): RibbonItemSpec {
+  const locked = () => !!tool.needs && !hasFeature(tool.needs);
+  return {
+    id: `tool.${tool.id}`,
+    label: tool.label,
+    icon: tool.icon,
+    run: () => (tool.needs ? requireFeature(tool.needs, tool.run) : tool.run()),
+    title: () => tool.title?.(),
+    pressed: () => !!tool.pressed?.(),
+    disabled: () => !(tool.enabled?.() ?? true),
+    classes: () => ({ locked: locked() }),
+    labelSuffix: () => <Show when={locked()}> 🔒</Show>,
+  };
+}
+
+/* Replay of a named exploded view of the assembly (steps one after the other, or backwards: the assembly order). */
+const explodeViews = () => ws.asm?.explodedViews ?? [];
+const [chosenView, setChosenView] = createSignal<string | null>(null);
+const replayId = () => [chosenView(), explodeViewId()].find((x) => x && explodeViews().some((v) => v.id === x)) ?? explodeViews()[0]?.id;
+const replayBusy = () => explodePlayingStep() > 0;
+
+function ExplodeSelect() {
   return (
-    <button
-      class="ribbon-btn"
-      classList={{ pressed: !!props.tool.pressed?.(), locked: locked() }}
-      disabled={!(props.tool.enabled?.() ?? true)}
-      title={props.tool.title?.()}
-      onClick={() => (props.tool.needs ? requireFeature(props.tool.needs, props.tool.run) : props.tool.run())}
-    >
-      <span class="icon" innerHTML={props.tool.icon} />
-      <span>
-        {props.tool.label()}
-        <Show when={locked()}> 🔒</Show>
-      </span>
-    </button>
+    <select class="motion-explode-view" aria-label={t("mot.explodeView")} value={replayId() ?? ""} onChange={(e) => setChosenView(e.currentTarget.value)}>
+      <For each={explodeViews()}>{(v) => <option value={v.id}>{v.name}</option>}</For>
+    </select>
   );
 }
 
-/** Replay of a named exploded view of the assembly (steps one after the other, or backwards: the assembly order). */
-function ExplodeReplay() {
-  const views = () => ws.asm?.explodedViews ?? [];
-  const [chosen, setChosen] = createSignal<string | null>(null);
-  const id = () => [chosen(), explodeViewId()].find((x) => x && views().some((v) => v.id === x)) ?? views()[0]?.id;
-  const busy = () => explodePlayingStep() > 0;
-  return (
-    <Show when={views().length}>
-      <div class="ribbon-group">
-        <div class="ribbon-buttons stacked">
-          <select class="motion-explode-view" aria-label={t("mot.explodeView")} value={id() ?? ""} onChange={(e) => setChosen(e.currentTarget.value)}>
-            <For each={views()}>{(v) => <option value={v.id}>{v.name}</option>}</For>
-          </select>
-          <button class="ribbon-btn" disabled={busy()} onClick={() => void playExplodeView(id())}>
-            <span class="icon" innerHTML={svg('<rect x="9" y="9" width="6" height="6"/><path d="M4 4l3 3M20 4l-3 3M4 20l3-3M20 20l-3-3"/>')} />
-            <span>{t("mot.explodePlay")}</span>
-          </button>
-          <button class="ribbon-btn" disabled={busy()} onClick={() => void playExplodeView(id(), true)}>
-            <span class="icon" innerHTML={svg('<rect x="9" y="9" width="6" height="6"/><path d="M7 7 4 4M17 7l3-3M7 17l-3 3M17 17l3 3"/>')} />
-            <span>{t("mot.explodeAssemble")}</span>
-          </button>
-        </div>
-        <div class="ribbon-group-label">{t("mot.g.explode")}</div>
-      </div>
-    </Show>
-  );
+const EXPLODE_GROUP: RibbonGroupSpec = {
+  id: "explode",
+  label: () => t("mot.g.explode"),
+  stacked: true,
+  visible: () => explodeViews().length > 0,
+  lead: ExplodeSelect,
+  items: [
+    {
+      id: "motion.explodePlay",
+      label: () => t("mot.explodePlay"),
+      icon: svg('<rect x="9" y="9" width="6" height="6"/><path d="M4 4l3 3M20 4l-3 3M4 20l3-3M20 20l-3-3"/>'),
+      run: () => void playExplodeView(replayId()),
+      disabled: replayBusy,
+      title: () => undefined,
+    },
+    {
+      id: "motion.explodeAssemble",
+      label: () => t("mot.explodeAssemble"),
+      icon: svg('<rect x="9" y="9" width="6" height="6"/><path d="M7 7 4 4M17 7l3-3M7 17l-3 3M17 17l3 3"/>'),
+      run: () => void playExplodeView(replayId(), true),
+      disabled: replayBusy,
+      title: () => undefined,
+    },
+  ],
+};
+
+/** Groups of the Motion ribbon for the shared editable ribbon (user layout "motion"); ids: shortcut actions. */
+const OWN_GROUPS: RibbonGroupSpec[] = GROUPS.map((g) => ({
+  id: g.id,
+  label: () => t(g.label),
+  stacked: !!g.stacked,
+  items: g.buttons.map((b) => ({
+    id: b.action!,
+    label: () => t(label(b)),
+    icon: b.icon,
+    run: b.run,
+    pressed: b.active,
+    disabled: () => !(b.enabled?.() ?? true),
+    title: () => shortcutTitle(t(label(b)), b.action),
+    preview: b.action ? previewUrl(b.action) : undefined,
+  })),
+}));
+
+export function motionSpecs(): RibbonGroupSpec[] {
+  return [
+    ...OWN_GROUPS,
+    EXPLODE_GROUP,
+    ...contributedGroups().map((g): RibbonGroupSpec => ({ id: `mod:${g.group}`, label: g.label, items: g.tools.map(contributedItem) })),
+  ];
 }
 
 export function MotionRibbon() {
-  return (
-    <div class="ribbon-body">
-      <For each={GROUPS}>
-        {(g) => (
-          <div class="ribbon-group">
-            <div class="ribbon-buttons" classList={{ stacked: !!g.stacked }}>
-              <For each={g.buttons}>
-                {(b) => (
-                  <button
-                    class="ribbon-btn"
-                    classList={{ pressed: b.active?.() ?? false }}
-                    disabled={!(b.enabled?.() ?? true)}
-                    // With a video preview, the native tooltip would duplicate it.
-                    title={b.action && previewUrl(b.action) ? undefined : shortcutTitle(t(label(b)), b.action)}
-                    data-preview={b.action ? previewUrl(b.action) : undefined}
-                    data-preview-label={shortcutTitle(t(label(b)), b.action)}
-                    onClick={b.run}
-                  >
-                    <span class="icon" innerHTML={b.icon} />
-                    <span>{t(label(b))}</span>
-                  </button>
-                )}
-              </For>
-            </div>
-            <div class="ribbon-group-label">{t(g.label)}</div>
-          </div>
-        )}
-      </For>
-      <ExplodeReplay />
-      <For each={contributedGroups()}>
-        {(g) => (
-          <div class="ribbon-group">
-            <div class="ribbon-buttons">
-              <For each={g.tools}>{(tool) => <ContributedButton tool={tool} />}</For>
-            </div>
-            <div class="ribbon-group-label">{g.label()}</div>
-          </div>
-        )}
-      </For>
-    </div>
-  );
+  const specs = createMemo(motionSpecs);
+  return <RibbonEditable bench="motion" groups={specs()} />;
 }

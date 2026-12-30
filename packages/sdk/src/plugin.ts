@@ -55,8 +55,11 @@ export interface PluginTab {
   label: I18nText;
   /** Documents on which the tab is displayed (default: part). */
   docKinds?: PluginDocKind[];
-  /** Button groups: local identifiers of commands registered by the plugin. */
-  groups: { label?: I18nText; commands: string[]; stacked?: boolean }[];
+  /**
+   * Button groups: local identifiers of commands registered by the plugin. `id`: stable id of the group in the user
+   * ribbon layout (derived from the English label if omitted).
+   */
+  groups: { id?: string; label?: I18nText; commands: string[]; stacked?: boolean }[];
 }
 
 /**

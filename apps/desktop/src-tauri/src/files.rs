@@ -22,7 +22,25 @@ fn checked_among(path: &str, allowed: &[&str]) -> Result<PathBuf, String> {
     Ok(p)
 }
 
+/// Files of a project kept alongside the documents: project data (`.cadycam/`), unfolded documents
+/// (`Name.vpart.d/`, see modules/project/src/engine/unfold.ts) and the git files of the project root.
+fn project_file(path: &str) -> Option<PathBuf> {
+    let p = PathBuf::from(path);
+    if !p.is_absolute() || p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return None;
+    }
+    let names: Vec<String> = p.components().filter_map(|c| c.as_os_str().to_str().map(str::to_ascii_lowercase)).collect();
+    let name = names.last()?;
+    let inside = names[..names.len() - 1].iter().any(|n| n == ".cadycam" || [".vpart.d", ".vasm.d", ".vdrw.d", ".vcam.d"].iter().any(|e| n.ends_with(e)));
+    (inside || name == ".gitattributes" || name == ".gitignore").then_some(p)
+}
+
 fn checked(path: &str) -> Result<PathBuf, String> {
+    checked_among(path, &EXTENSIONS).or_else(|e| project_file(path).ok_or(e))
+}
+
+/// Documents only (command line, file associations).
+fn checked_document(path: &str) -> Result<PathBuf, String> {
     checked_among(path, &EXTENSIONS)
 }
 
@@ -67,19 +85,62 @@ pub async fn fs_write(request: Request<'_>) -> Result<(), String> {
     };
     let header = request.headers().get("x-path").ok_or("missing x-path header")?.to_str().map_err(|e| e.to_string())?;
     let path = percent_decode(header)?;
-    let p = checked_among(&path, &WRITABLE)?;
+    let p = checked_among(&path, &WRITABLE).or_else(|e| project_file(&path).ok_or(e))?;
+    if !no_link_below_project(&p) {
+        return Err(format!("path refused: {path}"));
+    }
     let data = data.clone();
     tauri::async_runtime::spawn_blocking(move || -> std::io::Result<()> {
         if let Some(dir) = p.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let tmp = p.with_extension("tmp-solidus");
+        let mut tmp = p.clone().into_os_string();
+        tmp.push(".tmp-solidus");
+        let tmp = PathBuf::from(tmp);
         std::fs::write(&tmp, &data)?;
         std::fs::rename(&tmp, &p)
     })
     .await
     .map_err(|e| e.to_string())?
     .map_err(|e| format!("{path} : {e}"))
+}
+
+/// Files that can be removed: those of an unfolded document (`Name.vpart.d/…`, a feature deleted from the document
+/// leaves no stale file behind) and those of the project cache (`.cadycam/cache/…`, kept under its size cap).
+fn removable(p: &Path) -> bool {
+    let dirs: Vec<String> = p.parent().into_iter().flat_map(|d| d.components()).filter_map(|c| c.as_os_str().to_str().map(str::to_ascii_lowercase)).collect();
+    let in_unfolded = dirs.iter().any(|n| [".vpart.d", ".vasm.d", ".vdrw.d", ".vcam.d"].iter().any(|e| n.ends_with(e)));
+    let in_cache = dirs.windows(2).any(|w| w[0] == ".cadycam" && w[1] == "cache");
+    in_unfolded || in_cache
+}
+
+/// No symbolic link from the first project folder of the path (`.cadycam`, `Name.vpart.d`) down: a link checked out
+/// from a repository must not lead a write or a removal elsewhere on the disk.
+fn no_link_below_project(p: &Path) -> bool {
+    let mut cur = PathBuf::new();
+    let mut inside = false;
+    for c in p.components() {
+        cur.push(c);
+        let n = c.as_os_str().to_str().map(str::to_ascii_lowercase).unwrap_or_default();
+        inside = inside || n == ".cadycam" || [".vpart.d", ".vasm.d", ".vdrw.d", ".vcam.d"].iter().any(|e| n.ends_with(e));
+        if inside && std::fs::symlink_metadata(&cur).is_ok_and(|m| m.file_type().is_symlink()) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Removes a file of an unfolded document or of the project cache (`removable`). Nothing else can be removed.
+#[tauri::command]
+pub fn fs_remove(path: String) -> Result<(), String> {
+    let p = project_file(&path).ok_or_else(|| format!("path refused: {path}"))?;
+    if !removable(&p) || !no_link_below_project(&p) {
+        return Err(format!("path refused: {path}"));
+    }
+    match std::fs::remove_file(&p) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{path} : {e}")),
+        _ => Ok(()),
+    }
 }
 
 #[tauri::command]
@@ -134,6 +195,15 @@ pub async fn fs_pick_dir(app: AppHandle, window: WebviewWindow) -> Option<String
     rx.await.ok().flatten().and_then(|p| p.into_path().ok()).map(shown)
 }
 
+/// Default folder of the team projects: `<Documents>/cadycam/Projets` (opening or joining a project needs no picker).
+/// Only the path is returned; the folder is created by the first write in it.
+#[tauri::command]
+pub fn fs_projects_dir(app: AppHandle) -> Option<String> {
+    use tauri::Manager;
+    let docs = app.path().document_dir().ok().or_else(|| app.path().home_dir().ok())?;
+    Some(shown(docs.join("cadycam").join("Projets")))
+}
+
 /// Documents passed on the command line: double-click in the file manager (file associations of tauri.conf.json,
 /// `cad-desktop "C:\…\a.vpart"` on Windows, `cad-desktop %F` on Linux), or a second launch forwarded by the
 /// single-instance plugin (main.rs). Relative paths are resolved against `cwd`; anything else is ignored.
@@ -150,7 +220,7 @@ pub fn documents_in(args: impl IntoIterator<Item = String>, cwd: &Path) -> Vec<S
         let p = PathBuf::from(a);
         let p = if p.is_absolute() { p } else { cwd.join(p) };
         if p.is_file() {
-            if let Ok(c) = checked(&p.to_string_lossy()) {
+            if let Ok(c) = checked_document(&p.to_string_lossy()) {
                 out.push(shown(c));
             }
         }
@@ -198,6 +268,17 @@ mod tests {
         let found = documents_in([format!("cadycam://model/{}/", id.to_uppercase()), "cadycam://model/../x".into(), "cadycam://other".into()], &dir);
         assert_eq!(found, vec![format!("cadycam://model/{id}")]);
         assert_eq!(file_url_path("file:///home/a%20b/c.vpart").as_deref(), Some("/home/a b/c.vpart"));
+        assert!(project_file("/p/.cadycam/project.json").is_some());
+        assert!(project_file("/p/a.vpart.d/features/x.json").is_some());
+        assert!(project_file("/p/.gitignore").is_some());
+        assert!(project_file("/p/.cadycam/../../etc/passwd").is_none());
+        assert!(project_file("/p/a.vpart.d").is_none());
+        assert!(project_file("relative/.cadycam/x.json").is_none());
+        assert!(removable(Path::new("/p/a.vpart.d/features/x.json")));
+        assert!(removable(Path::new("/p/.cadycam/cache/derived/ab/x.bin")));
+        assert!(!removable(Path::new("/p/.cadycam/project.json")));
+        assert!(!removable(Path::new("/p/.cadycam/versions/d/x.json")));
+        assert!(!removable(Path::new("/p/cache/x.json")));
         assert_eq!(file_url_path("file:///C:/x/y.vasm").as_deref(), Some("C:/x/y.vasm"));
         assert_eq!(file_url_path("/plain"), None);
     }
@@ -220,6 +301,17 @@ mod tests {
         assert!(checked_among(&pack, &WRITABLE).is_ok());
         assert!(checked(&format!("{DIR}a.exe")).is_err());
         assert!(checked("a.vpart").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_write_through_a_linked_project_folder() {
+        let dir = std::env::temp_dir().join(format!("solidus-link-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(dir.join("elsewhere"), dir.join("a.vpart.d")).unwrap();
+        assert!(!no_link_below_project(&dir.join("a.vpart.d/features/x.json")));
+        assert!(no_link_below_project(&dir.join("b.vpart.d/features/x.json")));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

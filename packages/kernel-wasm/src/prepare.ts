@@ -1,5 +1,9 @@
 import {
   bsplineKnots,
+  deriveError,
+  derivedBodies,
+  derivedPlanes,
+  derivedSketches,
   effectiveParameters,
   evalDatum,
   evaluate,
@@ -18,6 +22,7 @@ import {
   type DatumOutcome,
   type Feature,
   type GeomRef,
+  type DerivedBodiesInput,
   type ImportedBody,
   type MemberLayout,
   type PartDocument,
@@ -106,8 +111,8 @@ export interface PreparedFeature {
   refs?: GeomRef[];
   /** Computed data for the constructor (`FeatureInput::prepared`). */
   prepared?: Prepared;
-  /** Imported file (importStep) or mesh (importMesh). */
-  imported?: ImportedBody;
+  /** Imported file (importStep), mesh (importMesh) or derived bodies (deriveBody). */
+  imported?: ImportedBody | DerivedBodiesInput;
   /** Deferred preparation: completed by the client at construction time (`edges`: projected edges to resolve). */
   /**
    * `inputs`: fingerprint of what the completion depends on besides the body (sketch geometry, constraints,
@@ -125,6 +130,7 @@ export interface PreparedFeature {
 export type Prepared =
   | PreparedThin
   | { frame: { origin: V3; normal: V3; xDir: V3; yDir: V3 } } // reference plane, mirror
+  | { derive: string } // derive feature: fingerprint of its copy (cache key only)
   | { iso: (typeof ISO_HOLES)[string] } // hole, slot with screw clearance
   | { section: Section } // structural section profile
   | { error: string }
@@ -658,6 +664,24 @@ export function prepareDocument(doc: PartDocument, sketches: SketchPreparer, opt
       return out;
     }
     switch (f.type) {
+      case "derive": {
+        // Interfaces of another part (copy kept in the feature): reference planes and skeleton sketches for the
+        // features below; for cad-core a reference plane (no shape), whose copy enters the cache key.
+        for (const [id, r] of derivedPlanes(f)) datums.set(id, r);
+        for (const s of derivedSketches(f)) solved.set(s.id, { frame: s.frame, geometry: s.geometry, chains: [] });
+        out.type = "plane";
+        const err = deriveError(f, doc.parameters);
+        if (err) out.error = err;
+        out.prepared = { derive: f.derive?.snapshot?.hash ?? "" };
+        // Body mode: the derived bodies (BRep placed in the part) become a body of the part, or are added, removed or
+        // intersected (core/part/import.cpp, buildDeriveBody); their faces keep their names in the source.
+        const bodies = derivedBodies(f);
+        if (bodies) {
+          out.type = "deriveBody";
+          out.imported = bodies;
+        }
+        break;
+      }
       case "plane": {
         const r = evalDatum(f.datum, datumCtx);
         datums.set(f.id, r);
@@ -758,6 +782,8 @@ export function prepareDocument(doc: PartDocument, sketches: SketchPreparer, opt
         break;
       }
       case "mirror":
+      case "helixSweep":
+      case "spring":
       case "splitBody":
       case "meshPlaneCut":
       case "trimSurface":

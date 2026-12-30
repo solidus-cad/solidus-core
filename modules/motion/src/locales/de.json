@@ -91,5 +91,9 @@
  "mot.g.explode": "Explosion",
  "mot.explodeView": "Explosionsansicht",
  "mot.explodePlay": "Explosion abspielen",
- "mot.explodeAssemble": "Zusammenbauen"
+ "mot.explodeAssemble": "Zusammenbauen",
+ "mot.vwTab": "Motion",
+ "mot.vwComputing": "Bilder werden berechnet… {n}/{total}",
+ "mot.vwNone": "Diese Baugruppe hat keine Bewegungsstudie.",
+ "mot.vwReadOnly": "Nur Lesen: Studien werden in cadycam bearbeitet."
 }

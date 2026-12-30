@@ -2,18 +2,18 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree, type MeshBVH } from "three-mesh-bvh";
-import type { DatumRef, DatumRole, Finish, GeomRef, MateRefKind, MeshPayload, PlaneFrame } from "@solidus-cad/sdk";
+import type { DatumRef, DatumRole, Finish, GeomRef, MeshPayload, PlaneFrame } from "@solidus-cad/sdk";
 import { pickDatumRef } from "./datum-pick.ts";
 import { acceptsRef, cylinderOfFace, edgeRef, faceBodyKind, faceOfTriangle, faceRef, matchRef, meshRegionPlane, pickEdge, planarFace, vertexRef, type RefFilter } from "./refpick.ts";
 import { disposePaint, paintMesh, tintBackFaces } from "./paint.ts";
 import { createFinishMaterial, disposeFinishTextures } from "./finish.ts";
 import { freeEdgeLines } from "./bodies.ts";
 import { ViewCube, type ViewCubeLabels } from "./viewcube.ts";
-import { AssemblyLayer, type AsmItem } from "./assembly-layer.ts";
+import { AssemblyLayer, preferredHit, type AsmItem } from "./assembly-layer.ts";
 import { GhostLayer, type GhostFace, type GhostItem } from "./ghost-layer.ts";
 import { inLamp, isExcluded, LAMP_SIDES, lampPlanes, SectionCaps, sectionPlane, type SectionSettings } from "./section.ts";
 import { circleAt, circlePoints, directionAt, snapAt, type CirclePick, type DirectionPick, type SnapPoint, type SnapTarget } from "./snap.ts";
-import { edgePoints, mateEntityAt, type MatePick, type MatePickOptions } from "./mate-pick.ts";
+import { edgePoints, mateEntityAt, type MateAccept, type MatePick, type MatePickOptions } from "./mate-pick.ts";
 import { locateMateRef, type RemapRef } from "./remap.ts";
 import { buildAnalysis, disposeObject, moveParticles, type AnalysisOverlay } from "./analysis-layer.ts";
 import { buildInstances, moveInstances, type InstanceSpec } from "./instance-layer.ts";
@@ -61,12 +61,22 @@ export interface FacePick {
   id: number;
 }
 
+/** Edge selected in the part view (outside feature editing). */
+export interface EdgePick {
+  /** Index of the edge in the current mesh (`edgeGroups`). */
+  index: number;
+  /** Identifier provided by the kernel. */
+  id: number;
+}
+
 /** Viewers alive (split view: several at once). */
 let liveViewers = 0;
 
 export interface ViewerEvents {
   hover?(face: FacePick | null): void;
   select?(faces: FacePick[]): void;
+  /** Edges selected in the part view (outside feature editing); faces keep coming through `select`. */
+  edgeSelect?(edges: EdgePick[]): void;
   /** Click on a reference plane (when no face is under the pointer). */
   planePick?(plane: string): void;
   /** Click on empty space (no part, no plane) while assembly elements are being picked. */
@@ -190,6 +200,8 @@ export class Viewer {
   /** Free rotation of the camera about the screen's vertical ("up") or horizontal ("right") axis. */
   private turn: (angle: number, about: "up" | "right") => void = () => {};
   private seeThroughOn = false;
+  /** Opacity of the part (display only, see `setOpacity`). */
+  private partOpacity = 1;
   private readonly seeThroughSaved = new Map<THREE.Material, { opacity: number; transparent: boolean; depthWrite: boolean }>();
   private down: { x: number; y: number } | null = null;
   private pickingEnabled = true;
@@ -206,6 +218,9 @@ export class Viewer {
   private markedRefs: GeomRef[] = [];
   private hoverEdge = -1;
   private edgeOverlay: THREE.LineSegments | null = null;
+  /** Edges selected in the part view (indices into `edgeGroups`), drawn in the selection color. */
+  private selectedEdges: number[] = [];
+  private edgeSelectOverlay: THREE.LineSegments | null = null;
   private markOverlay: THREE.Object3D | null = null;
   private sketchLines: THREE.LineSegments | null = null;
   private sketchRegions: THREE.Group | null = null;
@@ -239,7 +254,7 @@ export class Viewer {
   private datumPick: { role: DatumRole; onPick: (ref: DatumRef) => void } | null = null;
   private datumMarks: THREE.Object3D | null = null;
   /** Assembly constraint in progress: pickable elements, hovered element and elements already chosen. */
-  private matePick: { accept: (key: string, kind: MateRefKind) => boolean; onPick: (p: MatePick) => void; opts?: MatePickOptions } | null = null;
+  private matePick: { accept: MateAccept; onPick: (p: MatePick) => void; opts?: MatePickOptions } | null = null;
   private mateHover: { pick: MatePick; obj: THREE.Object3D } | null = null;
   private mateMarks: MatePick[] = [];
   private mateMarkObj: THREE.Object3D | null = null;
@@ -344,10 +359,17 @@ export class Viewer {
     el.addEventListener("pointermove", this.onPointerMove);
     el.addEventListener("pointerdown", this.onPointerDown);
     el.addEventListener("pointerup", this.onPointerUp);
+    window.addEventListener("keydown", this.onAltKey);
+    window.addEventListener("keyup", this.onAltKey);
     el.addEventListener("pointerleave", () => {
+      this.lastPointer = null;
       if (this.viewCube.hover(null, el)) this.requestRender();
       this.setHover(null);
       this.assembly.setHover(null);
+      if (!this.refMode && !this.trackPick && this.hoverEdge >= 0) {
+        this.hoverEdge = -1;
+        this.refreshEdgeOverlay();
+      }
     });
 
 
@@ -396,6 +418,10 @@ export class Viewer {
     if (this.selected.length) {
       this.selected = [];
       this.events.select?.([]);
+    }
+    if (this.selectedEdges.length) {
+      this.selectedEdges = [];
+      this.events.edgeSelect?.([]);
     }
     this.applyMode();
     this.refreshMarks();
@@ -567,7 +593,13 @@ export class Viewer {
   /** Enables or disables face preselection and selection (disabled during sketch editing). */
   setPickingEnabled(enabled: boolean): void {
     this.pickingEnabled = enabled;
-    if (!enabled) this.setHover(null);
+    if (!enabled) {
+      this.setHover(null);
+      if (!this.refMode && !this.trackPick && this.hoverEdge >= 0) {
+        this.hoverEdge = -1;
+        this.refreshEdgeOverlay();
+      }
+    }
   }
 
   /** Displayed reference planes (and selected plane, highlighted). */
@@ -658,7 +690,7 @@ export class Viewer {
    * Picking of the elements of an assembly constraint (vertex, edge, face): only those accepted by `accept`
    * are highlighted on hover and pickable. null: exits the mode.
    */
-  setMatePicking(accept: ((key: string, kind: MateRefKind) => boolean) | null, onPick?: (p: MatePick) => void, opts?: MatePickOptions): void {
+  setMatePicking(accept: MateAccept | null, onPick?: (p: MatePick) => void, opts?: MatePickOptions): void {
     this.matePick = accept && onPick ? { accept, onPick, ...(opts ? { opts } : {}) } : null;
     this.setMateHover(null);
     this.assembly.setHover(null);
@@ -771,9 +803,12 @@ export class Viewer {
     });
   }
 
-  /** Constraint element under the pointer. */
-  private mateEv(ev: { clientX: number; clientY: number }): MatePick | null {
-    const c = this.matePick ? this.measureContext(ev) : null;
+  /**
+   * Constraint element under the pointer. Alt held (`altKey`): the reference bodies (skeleton) come before the parts,
+   * to reach a skeleton face with a part behind it.
+   */
+  private mateEv(ev: { clientX: number; clientY: number; altKey?: boolean }): MatePick | null {
+    const c = this.matePick ? this.measureContext(ev, !!ev.altKey) : null;
     if (!c || !this.matePick) return null;
     const targets = c.targets.filter((t): t is SnapTarget & { key: string } => t.key !== null);
     const hit = c.hit && c.hit.key !== null ? { key: c.hit.key, point: c.hit.point, triangle: c.hit.triangle } : null;
@@ -846,7 +881,7 @@ export class Viewer {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const sx = ev.clientX - rect.left;
     const sy = ev.clientY - rect.top;
-    const targets: (SnapTarget & { mesh: THREE.Mesh })[] = this.assembly.active
+    const targets: (SnapTarget & { mesh: THREE.Mesh; reference?: boolean })[] = this.assembly.active
       ? this.assembly.snapTargets()
       : this.mesh?.visible && this.payload
         ? [{ key: null, mesh: this.mesh, payload: this.payload, matrix: new THREE.Matrix4() }]
@@ -854,9 +889,7 @@ export class Viewer {
     this.raycaster.setFromCamera(new THREE.Vector2((sx / rect.width) * 2 - 1, -(sy / rect.height) * 2 + 1), this.camera);
     this.raycaster.firstHitOnly = false;
     const byMesh = new Map(targets.map((t) => [t.mesh as THREE.Object3D, t.key]));
-    const h = targets.length
-      ? this.raycaster.intersectObjects(targets.map((t) => t.mesh), false).find((x) => byMesh.has(x.object) && this.keeps(byMesh.get(x.object)!, x.point))
-      : undefined;
+    const h = targets.length ? this.firstTargetHit(targets, byMesh) : undefined;
     const hit = h && h.faceIndex != null ? { key: byMesh.get(h.object)!, point: h.point, triangle: h.faceIndex } : null;
     const sphere = this.assembly.boundingSphere() ?? this.mesh?.geometry.boundingSphere;
     const slack = Math.max((sphere?.radius ?? 100) * 2e-3, 1e-3) + 3 * this.pixelSize();
@@ -1274,7 +1307,7 @@ export class Viewer {
     else if (this.mesh && this.bodyVisible) {
       this.mesh.updateMatrixWorld(true);
       const material = this.finish?.material ?? this.material;
-      sources.push({ geometry: this.mesh.geometry, payload: this.payload, matrixWorld: this.mesh.matrixWorld.clone(), material, finish: this.finish?.kind ?? null, colors: this.faceColors });
+      sources.push({ geometry: this.mesh.geometry, payload: this.payload, matrixWorld: this.mesh.matrixWorld.clone(), material, finish: this.finish?.kind ?? null, colors: this.faceColors, opacity: this.partOpacity });
     }
     const objects = new THREE.Group();
     for (const s of sources) objects.add(...renderMeshes(s));
@@ -1432,6 +1465,15 @@ export class Viewer {
       m.needsUpdate = true;
     }
     this.seeThroughSaved.clear();
+    // Opacity of the part: its body (plain or finish) and its painted faces; the see-through view fades them further.
+    const o = this.partOpacity;
+    for (const m of [this.material, this.finish?.material, this.paint?.material as THREE.Material | undefined]) {
+      if (!m || (m.opacity === o && m.transparent === o < 1 && m.depthWrite === o >= 1)) continue;
+      m.opacity = o;
+      m.transparent = o < 1;
+      m.depthWrite = o >= 1;
+      m.needsUpdate = true;
+    }
     if (this.seeThroughOn) {
       for (const o of [this.mesh, this.paint, this.edges, this.freeEdges]) {
         const mat = o?.material;
@@ -1499,6 +1541,23 @@ export class Viewer {
     this.finish?.material.color.set(color);
     this.sectionDirty = true;
     this.requestRender();
+  }
+
+  /**
+   * Opacity of the part (0 < o ≤ 1; 1: opaque), display only: body, finish and painted faces. The transparent part
+   * stays pickable; captures and the offline render keep it (`renderSnapshot`).
+   */
+  setOpacity(o: number): void {
+    const v = Number.isFinite(o) ? Math.min(1, Math.max(0.01, o)) : 1;
+    if (v === this.partOpacity) return;
+    this.partOpacity = v;
+    this.applySeeThrough();
+    this.sectionDirty = true;
+  }
+
+  /** Opacity of the part (see `setOpacity`). */
+  get opacity(): number {
+    return this.partOpacity;
   }
 
   /** Own color of each face of the current mesh (index k into `faceGroups`), null: color of the part. */
@@ -1666,6 +1725,11 @@ export class Viewer {
   clearSelection(): void {
     this.selected = [];
     this.refreshSelection();
+    if (this.selectedEdges.length) {
+      this.selectedEdges = [];
+      this.refreshEdgeSelection();
+      this.events.edgeSelect?.([]);
+    }
     if (this.ghostSelected) {
       this.ghosts.select(null);
       this.ghostSelected = false;
@@ -1676,6 +1740,8 @@ export class Viewer {
 
   dispose(): void {
     cancelAnimationFrame(this.frame);
+    window.removeEventListener("keydown", this.onAltKey);
+    window.removeEventListener("keyup", this.onAltKey);
     this.resizeObserver.disconnect();
     this.clearMesh();
     this.material.dispose();
@@ -2054,6 +2120,8 @@ export class Viewer {
     this.hovered = null;
     this.hoverEdge = -1;
     this.refreshEdgeOverlay();
+    this.disposeObject(this.edgeSelectOverlay);
+    this.edgeSelectOverlay = null;
     this.disposeObject(this.markOverlay);
     this.markOverlay = null;
   }
@@ -2084,6 +2152,22 @@ export class Viewer {
     const l = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color, depthTest: false }));
     l.renderOrder = 3;
     return l;
+  }
+
+  private refreshEdgeSelection(): void {
+    this.disposeObject(this.edgeSelectOverlay);
+    this.edgeSelectOverlay = this.edgeLines(this.selectedEdges, SELECT_COLOR);
+    if (this.edgeSelectOverlay) this.root.add(this.edgeSelectOverlay);
+    this.requestRender();
+  }
+
+  /**
+   * Part view outside feature editing: body edge within a few pixels of the pointer (-1: none). An edge wins over the
+   * face under it, as in mainstream CAD.
+   */
+  private selectableEdgeAt(ev: { clientX: number; clientY: number }): number {
+    if (!this.pickingEnabled || this.refMode || !this.bodyVisible || !this.mesh?.visible || !this.payload) return -1;
+    return this.pickEdgeAt(ev);
   }
 
   private refreshEdgeOverlay(): void {
@@ -2332,7 +2416,10 @@ export class Viewer {
   }
 
   /** Measurement targets (single part or visible occurrences) and ray hit under the pointer (the ray stays in `raycaster`). */
-  private measureContext(ev: { clientX: number; clientY: number }): {
+  private measureContext(
+    ev: { clientX: number; clientY: number },
+    referenceFirst = false,
+  ): {
     targets: SnapTarget[];
     width: number;
     height: number;
@@ -2344,7 +2431,7 @@ export class Viewer {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const sx = ev.clientX - rect.left;
     const sy = ev.clientY - rect.top;
-    const targets: (SnapTarget & { mesh: THREE.Mesh })[] = this.assembly.active
+    const targets: (SnapTarget & { mesh: THREE.Mesh; reference?: boolean })[] = this.assembly.active
       ? this.assembly.snapTargets()
       : this.mesh?.visible && this.payload
         ? [{ key: null, mesh: this.mesh, payload: this.payload, matrix: new THREE.Matrix4() }]
@@ -2353,13 +2440,23 @@ export class Viewer {
     this.raycaster.setFromCamera(new THREE.Vector2((sx / rect.width) * 2 - 1, -(sy / rect.height) * 2 + 1), this.camera);
     this.raycaster.firstHitOnly = false;
     const byMesh = new Map(targets.map((t) => [t.mesh as THREE.Object3D, t.key]));
-    const h = this.raycaster
-      .intersectObjects(targets.map((t) => t.mesh), false)
-      .find((x) => byMesh.has(x.object) && this.keeps(byMesh.get(x.object)!, x.point));
+    const h = this.firstTargetHit(targets, byMesh, referenceFirst);
     const hit = h ? { key: byMesh.get(h.object)!, point: h.point, triangle: h.faceIndex ?? 0 } : null;
     const sphere = this.assembly.boundingSphere() ?? this.mesh?.geometry.boundingSphere;
     const slack = Math.max((sphere?.radius ?? 100) * 2e-3, 1e-3) + 3 * this.pixelSize();
     return { targets, width: rect.width, height: rect.height, sx, sy, hit, slack };
+  }
+
+  /**
+   * First face of the targets under the ray (raycaster already set). Reference bodies (assembly skeleton) come after
+   * the parts: a part seen through a translucent skeleton is picked first, the skeleton where nothing lies behind it;
+   * its edges and vertices in front of the part stay within reach (depth bound of the hit). `referenceFirst` (Alt held
+   * while picking a constraint element): the other way round, the skeleton first.
+   */
+  private firstTargetHit(targets: readonly { mesh: THREE.Mesh; reference?: boolean }[], byMesh: Map<THREE.Object3D, string | null>, referenceFirst = false): THREE.Intersection | undefined {
+    const refs = new Set<THREE.Object3D>(targets.filter((t) => t.reference).map((t) => t.mesh));
+    const hits = this.raycaster.intersectObjects(targets.map((t) => t.mesh), false).filter((x) => byMesh.has(x.object) && this.keeps(byMesh.get(x.object)!, x.point));
+    return preferredHit(hits, (x) => refs.has(x.object), referenceFirst);
   }
 
   /** Face of the part under a screen point (client coordinates) and hit point, without selecting it. */
@@ -2456,7 +2553,21 @@ export class Viewer {
     return new THREE.Vector2(((ev.clientX - rect.left) / rect.width) * 2 - 1, -((ev.clientY - rect.top) / rect.height) * 2 + 1);
   }
 
+  /**
+   * Alt pressed or released while picking a constraint element: the hover follows at once (skeleton first or parts
+   * first) without waiting for the pointer to move; the key does not reach the menus of the window.
+   */
+  private onAltKey = (ev: KeyboardEvent): void => {
+    if (ev.key !== "Alt" || !this.assembly.active || !this.matePick) return;
+    ev.preventDefault();
+    if (this.lastPointer) this.setMateHover(this.mateEv({ ...this.lastPointer, altKey: ev.type === "keydown" }));
+  };
+
+  /** Last pointer position over the view (client coordinates), null once it left. */
+  private lastPointer: { clientX: number; clientY: number } | null = null;
+
   private onPointerMove = (ev: PointerEvent): void => {
+    this.lastPointer = { clientX: ev.clientX, clientY: ev.clientY };
     if (ev.buttons !== 0) return;
     const el = this.renderer.domElement;
     if (this.viewCube.hover(ev, el)) this.requestRender();
@@ -2516,6 +2627,15 @@ export class Viewer {
         this.refreshEdgeOverlay();
       }
       return;
+    }
+    if (!this.refMode) {
+      // Part view: an edge near the pointer is preselected instead of the face under it.
+      const e = this.selectableEdgeAt(ev);
+      if (e !== this.hoverEdge) {
+        this.hoverEdge = e;
+        this.refreshEdgeOverlay();
+      }
+      if (e >= 0) return this.setHover(null);
     }
     const hover = this.pick(ev);
     // Filtered face picking: no preselection on a face that cannot be picked.
@@ -2607,10 +2727,12 @@ export class Viewer {
       return;
     }
     if (!this.pickingEnabled) return;
-    const face = this.pick(ev);
+    // Edge within a few pixels of the pointer: it wins over the face under it.
+    const edge = this.selectableEdgeAt(ev);
+    const face = edge >= 0 ? null : this.pick(ev);
     this.clickedTriangle = face?.triangle ?? -1;
     // In-place edit: face of another part (linked sketch plane).
-    if (!face && this.ghosts.active) {
+    if (!face && edge < 0 && this.ghosts.active) {
       this.raycaster.setFromCamera(this.ndc(ev), this.camera);
       const g = this.ghosts.faceAt(this.raycaster);
       if (g) {
@@ -2618,6 +2740,7 @@ export class Viewer {
         this.ghostSelected = true;
         this.selected = [];
         this.refreshSelection();
+        this.setSelectedEdges([]);
         this.events.select?.([]);
         this.events.ghostPick?.(g);
         this.requestRender();
@@ -2630,7 +2753,7 @@ export class Viewer {
       this.events.ghostPick?.(null);
       this.requestRender();
     }
-    if (!face && this.planes.children.length) {
+    if (!face && edge < 0 && this.planes.children.length) {
       // No face under the pointer: a reference plane?
       this.raycaster.setFromCamera(this.ndc(ev), this.camera);
       const hit = this.raycaster.intersectObjects(this.planes.children, true).find((h) => h.object.userData.plane);
@@ -2640,14 +2763,22 @@ export class Viewer {
       }
     }
     const multi = ev.ctrlKey || ev.metaKey || ev.shiftKey;
-    if (!face) {
+    if (edge >= 0) {
+      // Edges mix with faces: Ctrl/Shift toggles the edge, a plain click selects it alone.
       if (!multi) this.selected = [];
+      this.setSelectedEdges(multi ? (this.selectedEdges.includes(edge) ? this.selectedEdges.filter((i) => i !== edge) : [...this.selectedEdges, edge]) : [edge]);
+    } else if (!face) {
+      if (!multi) {
+        this.selected = [];
+        this.setSelectedEdges([]);
+      }
     } else if (multi) {
       this.selected = this.selected.includes(face.index)
         ? this.selected.filter((i) => i !== face.index)
         : [...this.selected, face.index];
     } else {
       this.selected = [face.index];
+      this.setSelectedEdges([]);
     }
     this.replaceOverlay(this.hoverMesh);
     this.hoverMesh = null;
@@ -2656,6 +2787,25 @@ export class Viewer {
     const g = this.payload?.faceGroups;
     this.events.select?.(this.selected.map((index) => ({ index, id: g ? g[index * 3 + 2]! : 0 })));
   };
+
+  /** Replaces the selected edges (overlay and `edgeSelect` event, only when they change). */
+  private setSelectedEdges(edges: number[]): void {
+    if (edges.length === this.selectedEdges.length && edges.every((e, i) => e === this.selectedEdges[i])) return;
+    this.selectedEdges = edges;
+    this.refreshEdgeSelection();
+    const g = this.payload?.edgeGroups;
+    this.events.edgeSelect?.(edges.map((index) => ({ index, id: g ? g[index * 3 + 2]! : 0 })));
+  }
+
+  /** The edge `index` of the current mesh is accepted by `filter` (solid bodies, surfaces, free edges). */
+  edgeAccepts(index: number, filter?: RefFilter): boolean {
+    return !!this.payload && index >= 0 && index < this.payload.edgeGroups.length / 3 && acceptsRef(this.payload, "edge", index, filter);
+  }
+
+  /** Reference of an edge of the current mesh (selected edge passed on to a feature), null if out of range. */
+  edgeRefOf(index: number): GeomRef | null {
+    return this.payload && index >= 0 && index < this.payload.edgeGroups.length / 3 ? edgeRef(this.payload, index) : null;
+  }
 }
 
 /**

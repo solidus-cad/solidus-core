@@ -1,0 +1,30 @@
+{
+  "name": "@solidus-cad/project",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Versioned project of cadycam: published versions with parents, branches, forks, reservations with expiry and occurrences that follow or freeze a version. Local folder first.",
+  "license": "AGPL-3.0-only WITH AdditionRef-Solidus-Plugin-Exception",
+  "type": "module",
+  "main": "src/engine/index.ts",
+  "exports": {
+    ".": "./src/engine/index.ts",
+    "./extension": "./src/extension.tsx"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@solidus-cad/sdk": "workspace:*",
+    "fflate": "^0.8.3"
+  },
+  "peerDependencies": {
+    "solid-js": "^1.9.17"
+  },
+  "devDependencies": {
+    "solid-js": "^1.9.17",
+    "@playwright/test": "^1.64.1",
+    "@types/node": "^24.0.0"
+  }
+}

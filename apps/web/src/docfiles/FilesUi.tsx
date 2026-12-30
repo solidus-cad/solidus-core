@@ -4,7 +4,7 @@ import { setMessage } from "../store.ts";
 import { activate, assemblyDoc, ws } from "../workspace.ts";
 import { pickDocumentFile } from "../files.ts";
 import { openReplaceDialog, replaceDialogOpen } from "../assembly/ReplaceDialog.tsx";
-import { docFs, outsideProjectSignal, setSnapshotPicker } from "./fs.ts";
+import { docFs, outsideProjectSignal, rootChanges, setSnapshotPicker } from "./fs.ts";
 import { remapRef, unresolvedRefs } from "./documents.ts";
 import { missingToReview, setMissingToReview, type DocReference } from "./missing.ts";
 
@@ -45,7 +45,9 @@ function SnapshotPicker() {
                 <span>{t("file.pickName")}</span>
                 <input value={p().name} onInput={(e) => setPick({ ...p(), name: e.currentTarget.value })} />
               </label>
-              <p class="field-hint">{t("file.downloadHint")}</p>
+              <Show when={docFs.kind === "snapshot"}>
+                <p class="field-hint">{t("file.downloadHint")}</p>
+              </Show>
             </Show>
             <div class="dialog-actions">
               <button
@@ -134,6 +136,7 @@ function MissingDialog() {
 
 export function FilesUi() {
   createEffect(on(outsideProjectSignal, (n) => n > 0 && setMessage(t("file.outside")), { defer: true }));
+  createEffect(on(rootChanges, (n) => n > 0 && setMessage(t("file.rootChanged")), { defer: true }));
   return (
     <>
       <SnapshotPicker />

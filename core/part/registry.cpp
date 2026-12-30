@@ -117,6 +117,7 @@ void registerPartFeatures(FeatureRegistry& r) {
   r.add("curvePattern", buildCurvePattern, TargetKind::SolidOrMesh);
   r.add("tablePattern", buildTablePattern, TargetKind::SolidOrMesh);
   r.add("importStep", buildImportStep, TargetKind::SolidOrMesh);
+  r.add("deriveBody", buildDeriveBody, TargetKind::SolidOrMesh);
   r.add("importMesh", buildImportMesh, TargetKind::Any);
   // Mesh bodies (part/meshedit.cpp): editing a mesh target, or a boolean whose result is a mesh.
   r.add("meshRepair", buildMeshRepair, TargetKind::Mesh);
@@ -127,6 +128,8 @@ void registerPartFeatures(FeatureRegistry& r) {
   r.add("meshTexture", buildMeshTexture, TargetKind::SolidOrMesh);
   r.add("meshToSolid", buildMeshToSolid, TargetKind::Mesh);
   r.add("sweep", buildSweep, TargetKind::SolidOrMesh);
+  r.add("helixSweep", buildHelixSweep, TargetKind::SolidOrMesh);
+  r.add("spring", buildSpring, TargetKind::SolidOrMesh);
   r.add("loft", buildLoft, TargetKind::SolidOrMesh);
   r.add("hole", buildHole, TargetKind::SolidOrMesh);
   r.add("thread", buildThread);
@@ -143,6 +146,10 @@ void registerPartFeatures(FeatureRegistry& r) {
   r.add("sheetCut", buildSheetCut);
   r.add("sketchedBend", buildSketchedBend);
   r.add("sheetFlat", buildSheetFlat);
+  r.add("sheetHem", buildSheetHem);
+  r.add("sheetJog", buildSheetJog);
+  r.add("sheetLouvre", buildSheetLouvre);
+  r.add("sheetFromSolid", buildSheetFromSolid);
   r.add("pluginRecipe", buildPluginRecipe);
   r.add("combineBodies", buildCombineBodies);
   r.add("deleteBody", buildDeleteBody, TargetKind::Any);

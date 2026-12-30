@@ -107,7 +107,7 @@ export async function openExample(ex: Example): Promise<string | null> {
  * The documents are then detached from these files (a save asks where to write). Returns the head document and the
  * ids of every document the pack opened. Throws on a zip that is not a pack.
  */
-export async function openPackInMemory(base: string, bytes: Uint8Array): Promise<{ id: string | null; ids: string[] }> {
+export async function openPackInMemory(base: string, bytes: Uint8Array): Promise<{ id: string | null; ids: string[]; paths: Record<string, string> }> {
   try {
     const zip = unzipSync(bytes);
     const manifest = JSON.parse(strFromU8(zip["pack.json"]!)) as { format: string; root: string };
@@ -115,12 +115,17 @@ export async function openPackInMemory(base: string, bytes: Uint8Array): Promise
     for (const [p, data] of Object.entries(zip)) if (p !== "pack.json" && isSafeEntry(p)) putMemoryFile(join(base, p), data);
     const id = await openFile(join(base, manifest.root));
     const ids: string[] = [];
-    for (const e of ws.entries)
-      if (docFile(e.id)?.startsWith(base)) {
+    // Path of each document in the pack (comments written on the phone name the document they are about).
+    const paths: Record<string, string> = {};
+    for (const e of ws.entries) {
+      const file = docFile(e.id);
+      if (file?.startsWith(base)) {
         ids.push(e.id);
+        paths[e.id] = file.slice(base.length).replace(/^[/\\]+/, "");
         forgetDocFile(e.id);
       }
-    return { id, ids };
+    }
+    return { id, ids, paths };
   } finally {
     dropMemoryFiles(base);
   }

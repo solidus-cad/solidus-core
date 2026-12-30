@@ -26,13 +26,14 @@ import { activate, activeKind, addPartDocument, asmLeaves, canDropInto, dropInto
 import { leafCount, partStep, stepPartColors, stepStructure, type StepColors, type StepStructure } from "./exchange/stepAssembly.ts";
 import { nextFrame, setImportProgress, watchImportProgress } from "./components/ImportProgress.tsx";
 import { ASSEMBLY_FILTER, importNative, isFileDoc, isNativeFile, nameOf, nativeFilters, openFile, PART_FILTER, saveDoc } from "./docfiles/documents.ts";
-import { docFs } from "./docfiles/fs.ts";
+import { docFile, docFs } from "./docfiles/fs.ts";
 import { buildPack, openPack, preparePackShapes } from "./docfiles/pack.ts";
 import { docKind, docKinds, importedExtensions, importerOf, stepRecognizer } from "./host.ts";
 import { t, tx } from "./i18n.ts";
 import { definitionOf } from "./plugins/benches.ts";
 import { extname, safeFileName } from "./docfiles/path.ts";
-import { editBlocked, readOnly } from "./edition.ts";
+import { docLockReason, editBlocked, readOnly } from "./edition.ts";
+import { ask } from "./components/Dialog.tsx";
 import { askStepImport } from "./components/StepImportDialog.tsx";
 import { askImportFormats } from "./components/ImportFormatsDialog.tsx";
 
@@ -62,18 +63,48 @@ export async function saveBlob(data: Uint8Array, name: string, mime: string, ext
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-/** Saves the active document to its file (asks where the first time); false if the user cancelled. */
+/**
+ * Saves the active document to its file (asks where the first time); false if the user cancelled. A document that
+ * cannot be saved where it is (read-only copy of a published version, released revision…) is not refused: a copy
+ * is offered instead.
+ */
 export function saveActive(): Promise<boolean> {
-  if (editBlocked()) return Promise.resolve(false);
+  if (readOnly()) return (editBlocked(), Promise.resolve(false));
   const kind = activeKind();
   const module = kind !== "part" && kind !== "assembly" ? docKind(kind) : undefined;
+  const locked = docLockReason(ws.activeId);
+  if (locked && isFileDoc(ws.activeId)) return saveCopyInstead(locked);
+  if (locked) return (editBlocked(), Promise.resolve(false));
   return module ? module.save() : saveDoc(ws.activeId);
 }
 
 /** Saves the active document to a new file; open assemblies and drawings then reference it there. */
 export function saveActiveAs(): Promise<boolean> {
-  if (editBlocked()) return Promise.resolve(false);
-  return isFileDoc(ws.activeId) ? saveDoc(ws.activeId, { as: true }) : saveActive();
+  if (readOnly()) return (editBlocked(), Promise.resolve(false));
+  // Saving a copy is always allowed, even for a locked document: the copy is a new, editable file.
+  if (isFileDoc(ws.activeId)) return saveDoc(ws.activeId, { as: true, ...(docLockReason(ws.activeId) ? { dir: copyDir(ws.activeId), name: copyName(ws.activeId) } : {}) });
+  return saveActive();
+}
+
+/** A locked document: "Save a copy" proposed (next to the project folder root, not inside the locked copies). */
+async function saveCopyInstead(reason: string): Promise<boolean> {
+  const id = ws.activeId;
+  const choice = await ask(t("file.lockedTitle"), `${reason} ${t("file.lockedCopy")}`, [
+    { id: "copy", label: t("file.saveCopy"), primary: true },
+    { id: "cancel", label: t("ws.cancel") },
+  ], "cancel");
+  if (choice !== "copy") return false;
+  return saveDoc(id, { as: true, dir: copyDir(id), name: copyName(id) });
+}
+
+const copyName = (id: string) => t("file.copyName").replace("{name}", nameOf(id));
+
+/** Folder offered for the copy of a locked document: outside the hidden `.cadycam/` folder of a project. */
+function copyDir(id: string): string | undefined {
+  const f = docFile(id);
+  if (!f) return undefined;
+  const i = f.search(/(^|\/)\.cadycam\//);
+  return i >= 0 ? f.slice(0, i) : f.replace(/\/[^/]*$/, "");
 }
 
 const STEP_FILTER = { name: "STEP", exts: ["step", "stp"] };

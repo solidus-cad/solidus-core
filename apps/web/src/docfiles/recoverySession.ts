@@ -2,7 +2,7 @@ import { produce } from "solid-js/store";
 import { AUTOSAVE_KEY, loadAutosave, setMessage, state } from "../store.ts";
 import { activate, addPartDocument, canonical, closeDocument, docContent, isDirty, markSaved, markUnsaved, setWs, ws } from "../workspace.ts";
 import { t } from "../i18n.ts";
-import { directRefs, encodeDoc, extOf, isFileDoc, nameOf, restoreBytes, unresolvedRefs } from "./documents.ts";
+import { directRefs, encodeDoc, extOf, isFileKind, nameOf, restoreBytes, unresolvedRefs } from "./documents.ts";
 import { docFile } from "./fs.ts";
 import { dirname, relative } from "./path.ts";
 import type { DocReference } from "./missing.ts";
@@ -34,7 +34,7 @@ const host: RecoveryHost = {
   list() {
     const skip = previewIds();
     return ws.entries
-      .filter((e) => isFileDoc(e.id) && !skip.has(e.id))
+      .filter((e) => isFileKind(e.kind) && !skip.has(e.id))
       .map(
         (e, order): RecoveryEntry => ({
           id: e.id,

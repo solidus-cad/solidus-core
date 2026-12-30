@@ -1,4 +1,4 @@
-import { createSignal, For, Index, onCleanup, Show } from "solid-js";
+import { createMemo, createSignal, For, Index, onCleanup, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { MATERIALS, type Inertia } from "@solidus-cad/sdk";
 import type { Viewer } from "@solidus-cad/viewer";
@@ -16,6 +16,7 @@ import { comingSoonGroupLabel, comingSoonTools, toolGroups, type ToolButton } fr
 import { openSoonBubble } from "../soon/SoonBubble.tsx";
 import { cycleInertiaUnit, cycleMassUnit, fmtMass, fmtVol, inertiaDigits, inertiaUnit, inertiaValue, isInch, massDigits, massUnit, massValue, toUnit, unitLabel } from "../units.ts";
 import { UnitButton } from "./UnitButton.tsx";
+import { RibbonEditable, type RibbonGroupSpec, type RibbonItemSpec } from "./RibbonEditable.tsx";
 
 const svg = (body: string) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round">${body}</svg>`;
@@ -36,31 +37,31 @@ const TOOLS: { tool: MeasureTool; label: TKey; icon: string }[] = [
 const LIAISON_ICON = svg('<rect x="2.5" y="4" width="7" height="5" rx="2.5"/><rect x="14.5" y="15" width="7" height="5" rx="2.5"/><path d="M8 9l8 6"/><circle cx="12" cy="12" r="2"/>');
 
 /** Button of a tool contributed by a module (plugins/tools.ts): license checked by the core, lock without it. */
-function ToolButtonView(props: { tool: ToolButton }) {
-  const available = () => !props.tool.docKinds || props.tool.docKinds.includes(activeKind());
-  const locked = () => !!props.tool.needs && !hasFeature(props.tool.needs);
+function toolItem(tool: ToolButton): RibbonItemSpec {
+  const available = () => !tool.docKinds || tool.docKinds.includes(activeKind());
+  const locked = () => !!tool.needs && !hasFeature(tool.needs);
   // Video preview (HoverPreview, key "tool.<id>"): it replaces the tooltip, its label carries the title.
-  const preview = previewUrl(`tool.${props.tool.id}`);
+  const preview = previewUrl(`tool.${tool.id}`);
   // Granted for a limited time (account features during the first days without an account): small "i" with its tooltip.
-  const note = () => (props.tool.needs ? featureNote(props.tool.needs) : undefined);
+  const note = () => (tool.needs ? featureNote(tool.needs) : undefined);
   const title = () => {
-    const base = props.tool.title?.() ?? (locked() ? t("tools.premium") : undefined);
+    const base = tool.title?.() ?? (locked() ? t("tools.premium") : undefined);
     const n = note();
     return n ? (base ? `${base}\n\n${n}` : n) : base;
   };
-  return (
-    <button
-      class="ribbon-btn"
-      classList={{ pressed: !!props.tool.pressed?.(), locked: locked() }}
-      disabled={!available()}
-      title={preview ? undefined : title()}
-      data-preview={preview}
-      data-preview-label={preview ? (title() ?? props.tool.label()) : undefined}
-      onClick={() => (props.tool.needs ? requireFeature(props.tool.needs, props.tool.run) : props.tool.run())}
-    >
-      <span class="icon" innerHTML={props.tool.icon} />
-      <span>
-        {props.tool.label()}
+  return {
+    // Stable id of a module tool in the user layout.
+    id: `tool.${tool.id}`,
+    label: tool.label,
+    icon: tool.icon,
+    run: () => (tool.needs ? requireFeature(tool.needs, tool.run) : tool.run()),
+    title,
+    preview,
+    pressed: () => !!tool.pressed?.(),
+    disabled: () => !available(),
+    classes: () => ({ locked: locked() }),
+    labelSuffix: () => (
+      <>
         <Show when={locked()}> 🔒</Show>
         <Show when={note()}>
           {(n) => (
@@ -69,27 +70,33 @@ function ToolButtonView(props: { tool: ToolButton }) {
             </span>
           )}
         </Show>
-      </span>
-      <Show when={props.tool.tag}>
+      </>
+    ),
+    tag: () => (
+      <Show when={tool.tag}>
         {(tag) => (
           <small class="soon-tag" style={{ "font-size": "8px", "font-weight": "600", "text-transform": "uppercase", "letter-spacing": "0" }}>
             {tag()()}
           </small>
         )}
       </Show>
-    </button>
-  );
+    ),
+  };
 }
 
 /** Utility absent from this build: greyed out, "Coming soon"; a click opens its bubble ("I'm interested"). */
-function SoonButton(props: { id: string; icon: string; label: string }) {
-  return (
-    <button class="ribbon-btn soon" data-soon aria-haspopup="dialog" title={t("plg.soon")} onClick={(e) => openSoonBubble(props.id, props.label, e.currentTarget)}>
-      <span class="icon" innerHTML={props.icon} />
-      <span>{props.label}</span>
-      <small class="soon-tag">{t("plg.soon")}</small>
-    </button>
-  );
+function soonItem(s: { id: string; icon: string; label: TKey }): RibbonItemSpec {
+  return {
+    id: `soon.${s.id}`,
+    label: () => t(s.label),
+    icon: s.icon,
+    run: () => {},
+    runAt: (el) => openSoonBubble(s.id, t(s.label), el),
+    title: () => t("plg.soon"),
+    classes: () => ({ soon: true }),
+    attrs: { "data-soon": "", "aria-haspopup": "dialog" },
+    tag: () => <small class="soon-tag">{t("plg.soon")}</small>,
+  };
 }
 
 type ToolGroup = ReturnType<typeof toolGroups>[number];
@@ -104,7 +111,7 @@ const groupLabel = (g: ToolGroup) =>
  * Module groups of the Tools ribbon, as blocks: a group of several buttons is a block of its own; consecutive groups of a
  * single button (3D printing, film, rendering…) share one stacked block (up to 3 buttons, one per row), labels joined.
  */
-function toolBlocks(): { groups: ToolGroup[]; size: number }[] {
+export function toolBlocks(): { groups: ToolGroup[]; size: number }[] {
   const out: { groups: ToolGroup[]; size: number; single: boolean }[] = [];
   for (const g of toolGroups()) {
     const n = groupSize(g);
@@ -118,83 +125,90 @@ function toolBlocks(): { groups: ToolGroup[]; size: number }[] {
   return out;
 }
 
-/** Banner of the Tools workbench (measurements, liaison graph, module tools). */
+/** Stable id of a block of module groups in the user layout: that of its first group (`mod:<group>`). */
+export const blockId = (blk: { groups: { group: string }[] }) => `mod:${blk.groups[0]!.group}`;
+
+const MEASURE_SPECS: RibbonGroupSpec[] = [
+  {
+    id: "measure",
+    label: () => t("meas.g.tools"),
+    stacked: true,
+    buttonsClass: "wide",
+    items: TOOLS.map((b) => ({
+      id: `measure.${b.tool}`,
+      label: () => t(b.label),
+      icon: b.icon,
+      run: () => setTool(b.tool),
+      pressed: () => measure.tool === b.tool,
+      title: () => t(b.label),
+      preview: previewUrl(`measure.${b.tool}`),
+    })),
+  },
+  {
+    id: "pmi",
+    label: () => t("pmi.group"),
+    stacked: true,
+    buttonsClass: "wide",
+    items: [
+      { id: "measure.pmi", label: () => t("pmi.dim"), icon: PMI_ICON, run: () => setTool("pmi"), pressed: () => measure.tool === "pmi", title: () => t("pmi.dimTip") },
+      { id: "measure.pmiShow", label: () => t("pmi.show"), icon: PMI_SHOW_ICON, run: togglePmiShown, pressed: pmiShown, title: () => t("pmi.showTip") },
+    ],
+  },
+];
+
+const LIAISON_ITEM: RibbonItemSpec = {
+  id: "measure.liaisons",
+  label: () => t("lia.graph"),
+  icon: LIAISON_ICON,
+  run: () => setTool("liaisons"),
+  pressed: () => measure.tool === "liaisons",
+  disabled: () => activeKind() !== "assembly",
+  title: () => (activeKind() !== "assembly" ? t("lia.noAsm") : undefined),
+};
+
+const VIEW_SPEC: RibbonGroupSpec = {
+  id: "view",
+  label: () => t("meas.g.view"),
+  items: [
+    {
+      id: "measure.clear",
+      label: () => t("meas.clear"),
+      icon: svg('<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>'),
+      run: clearPoints,
+      disabled: () => !hasMeasure(),
+      title: () => t("meas.clear"),
+    },
+  ],
+};
+
+/** Groups of the Tools ribbon: measurements, PMI, blocks of module tools (stable ids), view. */
+export function measureSpecs(): RibbonGroupSpec[] {
+  const seen = new Set<string>();
+  const blocks = toolBlocks().map((blk): RibbonGroupSpec => {
+    // Stacked like the other workbenches as soon as the block has two buttons; a lone tool stays large.
+    const stacked = blk.size > 1 || blk.groups.some((g) => g.stacked);
+    let id = blockId(blk);
+    if (seen.has(id)) id = `${id}-${seen.size}`;
+    seen.add(id);
+    return {
+      id,
+      label: () => blk.groups.map(groupLabel).join(" · "),
+      stacked,
+      buttonsClass: stacked ? "wide" : undefined,
+      items: blk.groups.flatMap((g) => [
+        ...(g.group === "assembly" ? [LIAISON_ITEM] : []),
+        ...g.tools.map(toolItem),
+        ...comingSoonTools(g.group).map(soonItem),
+      ]),
+    };
+  });
+  return [...MEASURE_SPECS, ...blocks, VIEW_SPEC];
+}
+
+/** Banner of the Tools workbench (measurements, liaison graph, module tools): user layout "measure". */
 export function MeasureRibbon() {
-  return (
-    <div class="ribbon-body">
-      <div class="ribbon-group">
-        <div class="ribbon-buttons stacked wide">
-          <For each={TOOLS}>
-            {(b) => (
-              <button
-                class="ribbon-btn"
-                classList={{ pressed: measure.tool === b.tool }}
-                data-preview={previewUrl(`measure.${b.tool}`)}
-                data-preview-label={t(b.label)}
-                onClick={() => setTool(b.tool)}
-              >
-                <span class="icon" innerHTML={b.icon} />
-                <span>{t(b.label)}</span>
-              </button>
-            )}
-          </For>
-        </div>
-        <div class="ribbon-group-label">{t("meas.g.tools")}</div>
-      </div>
-      <div class="ribbon-group">
-        <div class="ribbon-buttons stacked wide">
-          <button class="ribbon-btn" classList={{ pressed: measure.tool === "pmi" }} title={t("pmi.dimTip")} onClick={() => setTool("pmi")}>
-            <span class="icon" innerHTML={PMI_ICON} />
-            <span>{t("pmi.dim")}</span>
-          </button>
-          <button class="ribbon-btn" classList={{ pressed: pmiShown() }} aria-pressed={pmiShown()} title={t("pmi.showTip")} onClick={togglePmiShown}>
-            <span class="icon" innerHTML={PMI_SHOW_ICON} />
-            <span>{t("pmi.show")}</span>
-          </button>
-        </div>
-        <div class="ribbon-group-label">{t("pmi.group")}</div>
-      </div>
-      <For each={toolBlocks()}>
-        {(blk) => (
-          <div class="ribbon-group">
-            {/* Stacked like the other workbenches as soon as the block has two buttons; a lone tool stays large. */}
-            <div class="ribbon-buttons" classList={{ stacked: blk.size > 1 || blk.groups.some((g) => g.stacked), wide: blk.size > 1 || blk.groups.some((g) => g.stacked) }}>
-              <For each={blk.groups}>
-                {(g) => (
-                  <>
-                    <Show when={g.group === "assembly"}>
-                      <button
-                        class="ribbon-btn"
-                        classList={{ pressed: measure.tool === "liaisons" }}
-                        disabled={activeKind() !== "assembly"}
-                        title={activeKind() !== "assembly" ? t("lia.noAsm") : undefined}
-                        onClick={() => setTool("liaisons")}
-                      >
-                        <span class="icon" innerHTML={LIAISON_ICON} />
-                        <span>{t("lia.graph")}</span>
-                      </button>
-                    </Show>
-                    <For each={g.tools}>{(tool) => <ToolButtonView tool={tool} />}</For>
-                    <For each={comingSoonTools(g.group)}>{(s) => <SoonButton id={s.id} icon={s.icon} label={t(s.label)} />}</For>
-                  </>
-                )}
-              </For>
-            </div>
-            <div class="ribbon-group-label">{blk.groups.map(groupLabel).join(" · ")}</div>
-          </div>
-        )}
-      </For>
-      <div class="ribbon-group">
-        <div class="ribbon-buttons">
-          <button class="ribbon-btn" disabled={!hasMeasure()} title={t("meas.clear")} onClick={clearPoints}>
-            <span class="icon" innerHTML={svg('<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>')} />
-            <span>{t("meas.clear")}</span>
-          </button>
-        </div>
-        <div class="ribbon-group-label">{t("meas.g.view")}</div>
-      </div>
-    </div>
-  );
+  const specs = createMemo(measureSpecs);
+  return <RibbonEditable bench="measure" groups={specs()} />;
 }
 
 // Values rounded to zero without sign (no "-0.00").

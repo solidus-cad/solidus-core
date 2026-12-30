@@ -23,6 +23,7 @@
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepPrimAPI_MakeRevol.hxx>
+#include <BRepTools.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
@@ -30,6 +31,7 @@
 #include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Iterator.hxx>
@@ -204,8 +206,9 @@ struct BendGeo {
 };
 
 BendGeo zoneGeo(const SheetState& s, const V& q, const V& u, double len, const V& w, const V& n, double angle, bool up,
-                const Rigid& parent) {
-  const double T = s.thickness, R = s.radius, K = s.k;
+                const Rigid& parent, double radius = -1) {
+  // `radius` < 0: bend radius of the sheet (a hem has its own radius).
+  const double T = s.thickness, R = radius >= 0 ? radius : s.radius, K = s.k;
   const double sgn = u.Crossed(w).Dot(n) > 0 ? 1 : -1;
   const V center = up ? q + n * R : q - n * (T + R);
   const double alpha = (up ? 1 : -1) * sgn * angle;
@@ -323,14 +326,20 @@ void cutSheet(SheetState& s, const TopoDS_Shape& tool) {
     s.flat = boolean(Op::Cut, s.flat, *flatTool);
     z.flat = boolean(Op::Cut, z.flat, *flatTool);
   }
+  for (SheetState::Form& f : s.forms) {
+    const TopoDS_Shape back = moved(tool, f.fold.Inverted());
+    if (volume(boolean(Op::Common, f.solid, back)) > 1e-9) f.solid = boolean(Op::Cut, f.solid, back);
+  }
 }
 
-/// Folded body rebuilt from the plates and the bent zones.
+/// Folded body rebuilt from the plates, the bent zones and the stamped forms.
 TopoDS_Shape foldedBody(const SheetState& s) {
   std::vector<TopoDS_Shape> parts;
   for (const auto& p : s.plates) parts.push_back(moved(p.flat, p.fold));
   for (const auto& z : s.zones) parts.push_back(z.folded);
-  return fuseAll(parts);
+  TopoDS_Shape body = fuseAll(parts);
+  for (const auto& f : s.forms) body = boolean(Op::Fuse, boolean(Op::Cut, body, moved(f.window, f.fold)), moved(f.solid, f.fold));
+  return body;
 }
 
 /// Extent of a shape along the axes (u, w, n) of a frame of origin `o`.
@@ -384,12 +393,13 @@ struct BendResult {
 /**
  * Bend from an edge of a plate. "up": the bend turns toward `n` (the face carrying the edge is inside the bend).
  * `ext`: extension of the plate (not of the bend) before the start and after the end of the edge (corner closure).
+ * `taper`: narrowing of the plate at its start and at its end, per unit of length (mitred hems).
  */
 BendResult bendFrom(SheetState& s, const Rigid& parent, const EdgeFrame& e, double angle, bool up, double length,
-                    std::pair<double, double> ext = {0, 0}) {
-  const double T = s.thickness, R = s.radius, K = s.k;
+                    std::pair<double, double> ext = {0, 0}, double radius = -1, std::pair<double, double> taper = {0, 0}) {
+  const double T = s.thickness, R = radius >= 0 ? radius : s.radius, K = s.k;
   const double BA = angle * (R + K * T);
-  const BendGeo bg = zoneGeo(s, e.q, e.u, e.len, e.w, e.n, angle, up, parent);
+  const BendGeo bg = zoneGeo(s, e.q, e.u, e.len, e.w, e.n, angle, up, parent, radius);
   BendResult r;
   r.foldedBend = bendSector(e.q, e.u, e.len, e.n, T, bg.center, bg.alpha);
   const Rigid toFlat = parent.Inverted();
@@ -398,7 +408,9 @@ BendResult bendFrom(SheetState& s, const Rigid& parent, const EdgeFrame& e, doub
   r.fold = compose(rotation(bg.center, e.u, bg.alpha), compose(translation(e.w * -BA), parent));
   if (length > 1e-6) {
     if (e.len + ext.first + ext.second <= 1e-6) throw FeatureError("Fermeture de coin : bord trop court");
-    const TopoDS_Shape plate = slab(e.q + e.w * BA - e.u * ext.first, e.u * (e.len + ext.first + ext.second), e.w * length, thick);
+    const V p0 = e.q + e.w * BA - e.u * ext.first, p1 = e.q + e.w * BA + e.u * (e.len + ext.second);
+    const TopoDS_Shape plate = prism(
+        polygonFace({p0, p1, p1 + e.w * length - e.u * (taper.second * length), p0 + e.w * length + e.u * (taper.first * length)}), thick);
     r.flatPlate = moved(plate, toFlat);
     r.foldedPlate = moved(*r.flatPlate, r.fold);
   }
@@ -447,6 +459,36 @@ Body sheetBody(const BuildContext& ctx, const TopoDS_Shape& shape, SheetState s,
   out.sheet = std::make_shared<const SheetState>(std::move(s));
   out.tool = std::move(tool);
   return out;
+}
+
+/// Straight edge of the top or bottom of a flat part of the sheet: plate (fold), face normal `n` (outward of the face
+/// carrying the edge), direction `u`, outward direction `w` (out of the material), end points `a`, `b`.
+struct PlateEdge {
+  Rigid fold;
+  V a, b, u, w, n;
+  double len;
+};
+
+PlateEdge plateEdge(const SheetState& s, const Body& prev, const TopoDS_Shape& edge, double tol, const char* what) {
+  const double T = s.thickness;
+  const BRepAdaptor_Curve ad(TopoDS::Edge(edge));
+  if (ad.GetType() != GeomAbs_Line) throw FeatureError(std::string(what) + " : choisissez une arête droite");
+  const V a = ad.Value(ad.FirstParameter()).XYZ();
+  const V b = ad.Value(ad.LastParameter()).XYZ();
+  const V u = unit(b - a);
+  const V m = (a + b) * 0.5;
+  for (const auto& p : s.plates) {
+    const V mid = apply(p.fold, s.mid);
+    const V nrm = applyDir(p.fold, s.n);
+    const double h = (m - mid).Dot(nrm);
+    if (std::abs(std::abs(h) - T / 2) > tol || std::abs(u.Dot(nrm)) > 1e-6) continue;
+    if (distanceTo(m, moved(p.flat, p.fold)) > tol) continue;
+    const V n = nrm * (h > 0 ? 1 : -1);
+    V w = unit(u.Crossed(n));
+    if (insideBody(prev.shape, m - n * (T / 2) + w * (T / 2), T / 4, u, w, n)) w = -w;
+    return {p.fold, a, b, u, w, n, (b - a).Modulus()};
+  }
+  throw FeatureError(std::string(what) + " : choisissez une arête du dessus ou du dessous d'une partie plane de la tôle");
 }
 
 }  // namespace
@@ -608,6 +650,13 @@ FeatureOutput buildEdgeFlange(const BuildContext& ctx) {
   std::string corner = ctx.str("corner");
   if (corner.empty()) corner = "open";
   if (corner != "open" && std::abs(deg - 90) > 1e-6) throw FeatureError("Fermeture de coin : seulement pour des bords à 90°");
+  // Corner relief between two designated edges meeting at an open corner: "tear" (the flanges stop at the setback of
+  // the other one, the corner square under the bends is removed), "rect" (square of setback + size), "round" (edge
+  // strips up to the bends and disc of radius `size` centred on the corner of the bend lines). The flanges are shortened accordingly.
+  std::string cornerRelief = ctx.str("cornerRelief");
+  if (cornerRelief.empty() || corner != "open") cornerRelief = "none";
+  const double reliefSize = ctx.str("cornerReliefSize").empty() ? T : ctx.num("cornerReliefSize");
+  if (reliefSize < 0) throw FeatureError("La taille du dégagement d'angle ne peut pas être négative");
   const double tol = std::max(refTolerance(prev), T * 0.02);
   const std::vector<TopoDS_Shape> edges = resolveRefs(ctx, *prev, TopAbs_EDGE);
   SheetState s = *ctx.sheet();
@@ -645,6 +694,42 @@ FeatureOutput buildEdgeFlange(const BuildContext& ctx) {
             ext[j][ej] = corner == "overlap" ? R - setback : R + T / 2 - setback;
           }
   }
+  std::vector<std::array<double, 2>> shorten(edges.size(), {0, 0});
+  if (cornerRelief != "none") {
+    std::vector<TopoDS_Shape> reliefCuts;
+    const double eps = std::max(T * 0.01, 1e-3);
+    for (size_t i = 0; i < edges.size(); i++)
+      for (size_t j = i + 1; j < edges.size(); j++)
+        for (int ei = 0; ei < 2; ei++)
+          for (int ej = 0; ej < 2; ej++) {
+            if ((ends[i][ei] - ends[j][ej]).Modulus() >= tol) continue;
+            if ((ei == 0 ? offStart : offEnd) > 1e-6 || (ej == 0 ? offStart : offEnd) > 1e-6) continue;
+            const PlateEdge pi = plateEdge(s, *prev, edges[i], tol, "Bord tombé");
+            const PlateEdge pj = plateEdge(s, *prev, edges[j], tol, "Bord tombé");
+            if (pi.n.Dot(pj.n) < 1 - 1e-6) continue;
+            const V c = ends[i][ei], n = pi.n;
+            const V da = ei == 0 ? pi.u : -pi.u, db = ej == 0 ? pj.u : -pj.u;
+            const double cut = setback + (cornerRelief == "tear" ? 0 : reliefSize);
+            shorten[i][ei] = shorten[j][ej] = cut;
+            const V thick = n * -(T + 2 * eps);
+            if (cornerRelief == "round" && setback > 1e-6) {
+              // Edge strips up to the start of the bends: nothing left standing out beside the disc.
+              reliefCuts.push_back(slab(c + n * eps, da * cut, db * setback, thick));
+              reliefCuts.push_back(slab(c + n * eps, da * setback, db * cut, thick));
+            } else {
+              const double square = cornerRelief == "rect" ? cut : setback;
+              if (square > 1e-6) reliefCuts.push_back(slab(c + n * eps, da * square, db * square, thick));
+            }
+            if (cornerRelief == "round" && reliefSize > 1e-6)
+              reliefCuts.push_back(cylinder(c + (da + db) * setback + n * eps, -n, reliefSize, T + 2 * eps));
+          }
+    for (const TopoDS_Shape& c : reliefCuts) {
+      cutSheet(s, c);
+      Body cut;
+      cut.shape = c;
+      body = booleanNamed(ctx, {&body, &cut}, true, "cornerRelief");
+    }
+  }
   for (size_t k = 0; k < edges.size(); k++) {
     const BRepAdaptor_Curve ad(TopoDS::Edge(edges[k]));
     const V a = ad.Value(ad.FirstParameter()).XYZ();
@@ -669,10 +754,10 @@ FeatureOutput buildEdgeFlange(const BuildContext& ctx) {
     V w = unit(u.Crossed(n));
     // `w` must point out of the material: the point just beyond the edge, at mid-thickness, is outside the body.
     if (insideBody(prev->shape, m - n * (T / 2) + w * (T / 2), T / 4, u, w, n)) w = -w;
-    const double span = len - offStart - offEnd;
+    const double span = len - offStart - offEnd - shorten[k][0] - shorten[k][1];
     if (span <= 1e-6) throw FeatureError("Les retraits sont plus longs que l'arête");
     const double eps = std::max(T * 0.01, 1e-3);
-    const V start = a + u * offStart;
+    const V start = a + u * (offStart + shorten[k][0]);
     std::vector<TopoDS_Shape> cuts;
     // Shortening of the plate under the flange (material inside / outside).
     if (setback > 0) cuts.push_back(slab(start - w * setback + n * eps, u * span, w * (setback + eps), n * -(T + 2 * eps)));
@@ -987,6 +1072,112 @@ FeatureOutput buildSheetCut(const BuildContext& ctx) {
   return out;
 }
 
+namespace {
+
+/// Result of a bend on a line: line point (folded, on the face), directions, and the new fold of the moving side.
+struct LineBend {
+  V a0, u, w, n;  // folded frame, before the bend: point of the line on the face, line, moving side, face normal
+  Rigid plateFold, movingFold;
+  double BA;
+};
+
+/**
+ * Bend on the line (A, B) of the plate parallel to the plane of normal `ns`, under the line (the face on the side of
+ * `ns`). Moving side: `side` if given (direction in the plane), else u × n (flipped if `flip`). `radius` < 0: sheet
+ * radius. `what`: name of the feature for the messages.
+ */
+LineBend bendOnLine(SheetState& s, const V& A, const V& B, const V& ns, double angle, bool up, bool flip, std::optional<V> side,
+                    double tol, const char* what) {
+  const double T = s.thickness, R = s.radius, K = s.k;
+  const double deg = angle * 180 / kPi;
+  // Plate parallel to the sketch plane, under the line.
+  int index = -1;
+  V n = ns, face;
+  for (size_t i = 0; i < s.plates.size(); i++) {
+    const auto& p = s.plates[i];
+    const V nrm = applyDir(p.fold, s.n);
+    const double c = nrm.Dot(ns);
+    if (std::abs(std::abs(c) - 1) > 1e-6) continue;
+    const V mid = apply(p.fold, s.mid);
+    const V nn = nrm * (c > 0 ? 1 : -1);
+    const V fc = mid + nn * (T / 2);
+    const V m = (A + B) * 0.5;
+    const V proj = m - nn * (m - fc).Dot(nn);
+    if (distanceTo(proj, moved(p.flat, p.fold)) > tol) continue;
+    index = int(i);
+    n = nn;
+    face = fc;
+    break;
+  }
+  if (index < 0)
+    throw FeatureError(std::string(what) + " : tracez la ligne sur un plan parallèle à une partie plane de la tôle, au-dessus d'elle");
+  auto onFace = [&](const V& P) { return P - n * (P - face).Dot(n); };
+  const V a0 = onFace(A);
+  const V u = unit(onFace(B) - a0);
+  V w = unit(u.Crossed(n)) * (flip ? -1 : 1);  // towards the moving side
+  if (side && w.Dot(*side) < 0) w = -w;
+  const double BA = angle * (R + K * T);
+
+  const SheetState::Plate plate = s.plates[size_t(index)];
+  const TopoDS_Shape plateF = moved(plate.flat, plate.fold);
+  const auto ext = extentIn(plateF, a0, u, w, n);
+  if (!ext) throw FeatureError("Plaque vide");
+  double L = 0;
+  for (int i = 1; i <= 3; i++) L = std::max({L, std::abs(ext->first.Coord(i)), std::abs(ext->second.Coord(i))});
+  L = L * 2 + 10;
+  const double eps = std::max(T * 0.01, 1e-3);
+  auto region = [&](double w0, double w1) {
+    return boolean(Op::Common, plateF, slab(a0 - u * L + w * w0 + n * eps, u * (2 * L), w * (w1 - w0), n * -(T + 2 * eps)));
+  };
+  const TopoDS_Shape fixedF = region(-L, -BA / 2);
+  const TopoDS_Shape zoneF = region(-BA / 2, BA / 2);
+  const TopoDS_Shape movingF = region(BA / 2, L);
+  if (volume(zoneF) < 1e-9 || volume(movingF) < 1e-9 || volume(fixedF) < 1e-9)
+    throw FeatureError(std::string(what) + " : la ligne doit traverser la partie plane, loin de ses bords");
+  // Bend length: extent of the bent zone along the line.
+  const auto zext = *extentIn(zoneF, a0, u, w, n);
+  const V q = a0 + u * zext.first.X() + w * (-BA / 2);
+  const double len = zext.second.X() - zext.first.X();
+  const BendGeo bg = zoneGeo(s, q, u, len, w, n, angle, up, plate.fold);
+  const TopoDS_Shape foldedZone = bendSector(q, u, len, n, T, bg.center, bg.alpha);
+
+  const Rigid toFlat = plate.fold.Inverted();
+  const Rigid newFold = compose(rotation(bg.center, u, bg.alpha), compose(translation(w * -BA), plate.fold));
+  const Rigid motion = compose(newFold, toFlat);
+  // What is attached to the moving side (in the flat pattern) follows the bend.
+  const V aFlat = apply(toFlat, a0);
+  const V wFlat = applyDir(toFlat, w);
+  auto mobile = [&](const TopoDS_Shape& shape) { return (centroid(shape) - aFlat).Dot(wFlat) > 0; };
+  for (size_t i = 0; i < s.plates.size(); i++)
+    if (int(i) != index && mobile(s.plates[i].flat)) s.plates[i].fold = compose(motion, s.plates[i].fold);
+  for (auto& z : s.zones) {
+    if (!mobile(z.flat)) continue;
+    z.folded = moved(z.folded, motion);
+    z.geo = movedGeo(z.geo, motion);
+  }
+  for (auto& f : s.forms) {
+    // Extent of the form across the bend line, in the flat pattern.
+    const auto fe = extentIn(f.window, aFlat, applyDir(toFlat, u), wFlat, applyDir(toFlat, n));
+    if (!fe || fe->second.Y() <= -BA / 2 + 1e-6) continue;
+    if (fe->first.Y() >= BA / 2 - 1e-6) {
+      f.fold = compose(motion, f.fold);
+      continue;
+    }
+    // Astride the line: only a problem if the form is on the bent plate itself.
+    if (volume(boolean(Op::Common, f.window, moved(zoneF, toFlat))) > 1e-9)
+      throw FeatureError(std::string(what) + " : la ligne traverse une persienne");
+    if (mobile(f.window)) f.fold = compose(motion, f.fold);
+  }
+  s.plates.erase(s.plates.begin() + index);
+  s.plates.insert(s.plates.begin() + index, {{moved(fixedF, toFlat), plate.fold}, {moved(movingF, toFlat), newFold}});
+  s.zones.push_back({moved(zoneF, toFlat), foldedZone, bg.geo});
+  const V nFlat = applyDir(toFlat, n);
+  s.bends.push_back({apply(toFlat, a0 + u * zext.first.X()), apply(toFlat, a0 + u * zext.second.X()), deg, nFlat.Dot(s.n) > 0 ? up : !up});
+  return {a0, u, w, n, plate.fold, newFold, BA};
+}
+
+}  // namespace
+
 /**
  * Sketched bend: a sketch line drawn on a flat part of the sheet (parallel plane) becomes the axis of a bend
  * (line at the middle of the bent zone). The moving side rotates around the bend, with everything attached to it.
@@ -1006,80 +1197,46 @@ FeatureOutput buildSketchedBend(const BuildContext& ctx) {
   if (sk.segments.empty()) throw FeatureError("Pli sur ligne : l'esquisse doit contenir une ligne");
   const V A = sk.toWorld(sk.segments.front().a).XYZ();
   const V B = sk.toWorld(sk.segments.front().b).XYZ();
-  const V ns = sk.frame.Direction().XYZ();
-  const double T = sheet->thickness, R = sheet->radius, K = sheet->k;
-  const double tol = std::max(refTolerance(prev), T * 0.02);
-
-  // Plate parallel to the sketch plane, under the line.
-  int index = -1;
-  V n = ns, face;
-  for (size_t i = 0; i < sheet->plates.size(); i++) {
-    const auto& p = sheet->plates[i];
-    const V nrm = applyDir(p.fold, sheet->n);
-    const double c = nrm.Dot(ns);
-    if (std::abs(std::abs(c) - 1) > 1e-6) continue;
-    const V mid = apply(p.fold, sheet->mid);
-    const V nn = nrm * (c > 0 ? 1 : -1);
-    const V fc = mid + nn * (T / 2);
-    const V m = (A + B) * 0.5;
-    const V proj = m - nn * (m - fc).Dot(nn);
-    if (distanceTo(proj, moved(p.flat, p.fold)) > tol) continue;
-    index = int(i);
-    n = nn;
-    face = fc;
-    break;
-  }
-  if (index < 0)
-    throw FeatureError("Pli sur ligne : tracez la ligne sur un plan parallèle à une partie plane de la tôle, au-dessus d'elle");
-  auto onFace = [&](const V& P) { return P - n * (P - face).Dot(n); };
-  const V a0 = onFace(A);
-  const V u = unit(onFace(B) - a0);
-  const V w = unit(u.Crossed(n)) * (flip ? -1 : 1);  // towards the moving side
-  const double BA = angle * (R + K * T);
-
+  const double tol = std::max(refTolerance(prev), sheet->thickness * 0.02);
   SheetState s = *sheet;
-  const SheetState::Plate plate = s.plates[size_t(index)];
-  const TopoDS_Shape plateF = moved(plate.flat, plate.fold);
-  const auto ext = extentIn(plateF, a0, u, w, n);
-  if (!ext) throw FeatureError("Plaque vide");
-  double L = 0;
-  for (int i = 1; i <= 3; i++) L = std::max({L, std::abs(ext->first.Coord(i)), std::abs(ext->second.Coord(i))});
-  L = L * 2 + 10;
-  const double eps = std::max(T * 0.01, 1e-3);
-  auto region = [&](double w0, double w1) {
-    return boolean(Op::Common, plateF, slab(a0 - u * L + w * w0 + n * eps, u * (2 * L), w * (w1 - w0), n * -(T + 2 * eps)));
-  };
-  const TopoDS_Shape fixedF = region(-L, -BA / 2);
-  const TopoDS_Shape zoneF = region(-BA / 2, BA / 2);
-  const TopoDS_Shape movingF = region(BA / 2, L);
-  if (volume(zoneF) < 1e-9 || volume(movingF) < 1e-9 || volume(fixedF) < 1e-9)
-    throw FeatureError("Pli sur ligne : la ligne doit traverser la partie plane, loin de ses bords");
-  // Bend length: extent of the bent zone along the line.
-  const auto zext = *extentIn(zoneF, a0, u, w, n);
-  const V q = a0 + u * zext.first.X() + w * (-BA / 2);
-  const double len = zext.second.X() - zext.first.X();
-  const BendGeo bg = zoneGeo(*sheet, q, u, len, w, n, angle, up, plate.fold);
-  const TopoDS_Shape foldedZone = bendSector(q, u, len, n, T, bg.center, bg.alpha);
+  bendOnLine(s, A, B, sk.frame.Direction().XYZ(), angle, up, flip, std::nullopt, tol, "Pli sur ligne");
+  const TopoDS_Shape body = foldedBody(s);
+  return sheetBody(ctx, body, std::move(s));
+}
 
-  const Rigid toFlat = plate.fold.Inverted();
-  const Rigid newFold = compose(rotation(bg.center, u, bg.alpha), compose(translation(w * -BA), plate.fold));
-  const Rigid motion = compose(newFold, toFlat);
-  // What is attached to the moving side (in the flat pattern) follows the bend.
-  const V aFlat = apply(toFlat, a0);
-  const V wFlat = applyDir(toFlat, w);
-  auto mobile = [&](const TopoDS_Shape& shape) { return (centroid(shape) - aFlat).Dot(wFlat) > 0; };
-  for (size_t i = 0; i < s.plates.size(); i++)
-    if (int(i) != index && mobile(s.plates[i].flat)) s.plates[i].fold = compose(motion, s.plates[i].fold);
-  for (auto& z : s.zones) {
-    if (!mobile(z.flat)) continue;
-    z.folded = moved(z.folded, motion);
-    z.geo = movedGeo(z.geo, motion);
-  }
-  s.plates.erase(s.plates.begin() + index);
-  s.plates.insert(s.plates.begin() + index, {{moved(fixedF, toFlat), plate.fold}, {moved(movingF, toFlat), newFold}});
-  s.zones.push_back({moved(zoneF, toFlat), foldedZone, bg.geo});
-  const V nFlat = applyDir(toFlat, n);
-  s.bends.push_back({apply(toFlat, a0 + u * zext.first.X()), apply(toFlat, a0 + u * zext.second.X()), deg, nFlat.Dot(s.n) > 0 ? up : !up});
+/**
+ * Jog: two opposite bends from a sketch line on a flat part of the sheet. The first bend is on the line (middle of
+ * its bent zone), the second one follows after a straight part computed so that the moving side ends parallel to the
+ * fixed side, its face `offset` away (distance between the faces of the same side: (2R + T)(1 − cos θ) + m sin θ).
+ */
+FeatureOutput buildSheetJog(const BuildContext& ctx) {
+  const Body* prev = ctx.prev();
+  const SheetState* sheet = ctx.sheet();
+  if (!sheet || !prev) throw FeatureError("Créez d'abord une tôle de base");
+  if (sheet->flattened) throw FeatureError("La tôle est mise à plat : placez le décrochement avant la mise à plat");
+  const double deg = ctx.str("angle").empty() ? 90 : ctx.num("angle");
+  if (deg <= 0 || deg > 90) throw FeatureError("Décrochement : l'angle doit être compris entre 0 et 90°");
+  const double angle = deg * kPi / 180;
+  const double offset = ctx.positive("offset");
+  const bool up = ctx.str("direction") != "opposite";
+  const bool flip = ctx.str("flip") == "yes";
+  const SketchProfile& sk = ctx.sketch("sketch");
+  if (sk.segments.empty()) throw FeatureError("Décrochement : l'esquisse doit contenir une ligne");
+  const V A = sk.toWorld(sk.segments.front().a).XYZ();
+  const V B = sk.toWorld(sk.segments.front().b).XYZ();
+  const double T = sheet->thickness, R = sheet->radius;
+  const double m = (offset - (2 * R + T) * (1 - std::cos(angle))) / std::sin(angle);
+  if (m <= T * 0.05) throw FeatureError("Décrochement : la hauteur est trop faible pour ce rayon et cette épaisseur");
+  const double tol = std::max(refTolerance(prev), T * 0.02);
+  SheetState s = *sheet;
+  const LineBend first = bendOnLine(s, A, B, sk.frame.Direction().XYZ(), angle, up, flip, std::nullopt, tol, "Décrochement");
+  // Second line: on the moving plate, BA + m beyond the first line in the flat pattern; same face, opposite direction.
+  const Rigid toFlat = first.plateFold.Inverted();
+  const V aFlat = apply(toFlat, first.a0), uFlat = applyDir(toFlat, first.u), wFlat = applyDir(toFlat, first.w);
+  const V nFlat = applyDir(toFlat, first.n);
+  const V p = aFlat + uFlat * ((B - A).Dot(first.u) / 2) + wFlat * (first.BA + m);  // middle of the line
+  const V A2 = apply(first.movingFold, p), B2 = apply(first.movingFold, p + uFlat);
+  bendOnLine(s, A2, B2, applyDir(first.movingFold, nFlat), angle, !up, false, applyDir(first.movingFold, wFlat), tol, "Décrochement");
   const TopoDS_Shape body = foldedBody(s);
   return sheetBody(ctx, body, std::move(s));
 }
@@ -1091,6 +1248,439 @@ FeatureOutput buildSheetFlat(const BuildContext& ctx) {
   SheetState s = *sheet;
   s.flattened = true;
   return sheetBody(ctx, sheet->flat, std::move(s));
+}
+
+/**
+ * Hem: the edge of the sheet is folded back on itself (180°). "closed": the return lies against the sheet (inner
+ * radius 0); "open": inner gap `gap` (inner radius gap / 2); "teardrop": inner radius `hemRadius`, bent by 210° so
+ * that the return comes back towards the sheet, its end `gap` away from it (straight length computed).
+ * Position "outside": the hem is added beyond the edge; "inside": the outer face of the curl is in line with the edge.
+ * The hem is a bend of the sheet state: exact in the flat pattern (bend line, angle 180° or 210°).
+ * Two designated edges meeting at a corner: the returns are mitred on the bisector, `miterGap` apart, and the bends
+ * stop where they would run into each other.
+ */
+FeatureOutput buildSheetHem(const BuildContext& ctx) {
+  const Body* prev = ctx.prev();
+  if (!ctx.sheet() || !prev) throw FeatureError("Créez d'abord une tôle de base");
+  if (ctx.sheet()->flattened) throw FeatureError("La tôle est mise à plat : placez l'ourlet avant la mise à plat");
+  if (!hasRefs(ctx, TopAbs_EDGE)) throw FeatureError("Désignez au moins une arête de la tôle");
+  SheetState s = *ctx.sheet();
+  const double T = s.thickness;
+  std::string type = ctx.str("hemType");
+  if (type.empty()) type = "closed";
+  const double gap = ctx.str("gap").empty() ? 0 : ctx.num("gap");
+  if (gap < 0) throw FeatureError("Le jeu ne peut pas être négatif");
+  double radius = 0, angle = kPi, length = 0;
+  if (type == "closed") {
+    length = ctx.positive("length");
+  } else if (type == "open") {
+    if (gap <= 1e-6) throw FeatureError("Ourlet ouvert : le jeu doit être positif");
+    radius = gap / 2;
+    length = ctx.positive("length");
+  } else if (type == "teardrop") {
+    radius = ctx.positive("hemRadius");
+    const double beta = kPi / 6;
+    angle = kPi + beta;
+    // Inner face of the return: from height R (1 + cos β) above the face, going down at β; its end stops `gap` above.
+    length = (radius * (1 + std::cos(beta)) - gap) / std::sin(beta);
+    if (length <= T * 0.1) throw FeatureError("Ourlet en goutte : le jeu est trop grand pour ce rayon");
+  } else {
+    throw FeatureError("Type d'ourlet inconnu");
+  }
+  const bool up = ctx.str("direction") != "opposite";
+  const bool inside = ctx.str("position") == "inside";
+  const double setback = inside ? radius + T : 0;
+  const double tol = std::max(refTolerance(prev), T * 0.02);
+  const std::vector<TopoDS_Shape> edges = resolveRefs(ctx, *prev, TopAbs_EDGE);
+  Body body = *prev;
+  body.tool = nullptr;
+  body.sheet = nullptr;
+  std::vector<Body> parts;
+  std::vector<TopoDS_Shape> folded;
+  TopTools_IndexedMapOfShape prevEdges;
+  TopExp::MapShapes(prev->shape, TopAbs_EDGE, prevEdges);
+  const std::vector<std::string> prevEdgeNames = prev->names.edgeNames(prev->shape);
+  const double miterGap = ctx.str("miterGap").empty() ? 0.5 : ctx.num("miterGap");
+  if (miterGap < 0) throw FeatureError("Le jeu ne peut pas être négatif");
+  std::vector<PlateEdge> frames;
+  for (const TopoDS_Shape& edge : edges) frames.push_back(plateEdge(s, *prev, edge, tol, "Ourlet"));
+  // Corners between two designated edges of the same face: shortening of the bends, taper of the returns.
+  std::vector<std::array<double, 2>> shorten(edges.size(), {0, 0}), taper(edges.size(), {0, 0});
+  for (size_t i = 0; i < edges.size(); i++)
+    for (size_t j = i + 1; j < edges.size(); j++) {
+      if (frames[i].n.Dot(frames[j].n) < 1 - 1e-6) continue;
+      for (int ei = 0; ei < 2; ei++)
+        for (int ej = 0; ej < 2; ej++) {
+          const V ci = ei == 0 ? frames[i].a : frames[i].b, cj = ej == 0 ? frames[j].a : frames[j].b;
+          if ((ci - cj).Modulus() >= tol) continue;
+          const V di = ei == 0 ? frames[i].u : -frames[i].u, dj = ej == 0 ? frames[j].u : -frames[j].u;
+          const double half = std::acos(std::clamp(di.Dot(dj), -1.0, 1.0)) / 2;  // half angle between the edges
+          if (half < 1e-3 || half > kPi / 2 - 1e-3) continue;
+          const double cot = 1 / std::tan(half);
+          const bool convex = frames[i].w.Dot(dj) < 0;
+          // Convex corner: the returns meet over the sheet. Re-entrant corner: the curls meet outside.
+          const double cut = (convex ? setback : radius + T - setback) * cot + miterGap / 2 / std::sin(half);
+          shorten[i][ei] = shorten[j][ej] = cut;
+          if (convex) taper[i][ei] = taper[j][ej] = cot;
+        }
+    }
+  for (size_t k = 0; k < edges.size(); k++) {
+    const PlateEdge& e = frames[k];
+    const double span = e.len - shorten[k][0] - shorten[k][1];
+    // Projection of the return on the sheet: a teardrop return is inclined, the miter follows its projection.
+    const double slope = std::abs(std::cos(angle));
+    const std::pair<double, double> miter{taper[k][0] * slope, taper[k][1] * slope};
+    if (span - length * (miter.first + miter.second) <= 1e-3) throw FeatureError("Ourlet : le retour est trop long pour les coins de cette arête");
+    // The hem curls towards the face of the edge ("same") or towards the other face.
+    const V n = up ? e.n : -e.n;
+    const V q0 = up ? e.a : e.a - e.n * T;
+    if (setback > 0) {
+      const double eps = std::max(T * 0.01, 1e-3);
+      const TopoDS_Shape cut = slab(e.a - e.w * setback + e.n * eps, e.u * e.len, e.w * (setback + eps), e.n * -(T + 2 * eps));
+      cutSheet(s, cut);
+      Body c;
+      c.shape = cut;
+      body = booleanNamed(ctx, {&body, &c}, true, "relief");
+    }
+    const BendResult r = bendFrom(s, e.fold, {q0 - e.w * setback + e.u * shorten[k][0], e.u, span, e.w, n}, angle, true, length, {0, 0}, radius, miter);
+    // The return lies over the sheet: it must not run into another wall.
+    if (r.foldedPlate && volume(boolean(Op::Common, body.shape, *r.foldedPlate)) > 1e-6 * length * span * T + 1e-9)
+      throw FeatureError("Ourlet : le retour traverse la pièce, réduisez sa longueur");
+    addBend(s, r, folded);
+    const int i = prevEdges.FindIndex(edges[k]);
+    const std::string key = i > 0 && size_t(i) <= prevEdgeNames.size() ? prevEdgeNames[size_t(i) - 1] : "e" + std::to_string(k);
+    addPiece(ctx, parts, r.foldedBend, "hemBend(" + key + ")");
+    if (r.foldedPlate) addPiece(ctx, parts, *r.foldedPlate, "hem(" + key + ")");
+  }
+  std::vector<const Body*> ptrs;
+  for (const Body& b : parts) ptrs.push_back(&b);
+  const Body tool = booleanNamed(ctx, ptrs, false, "hem");
+  Body result = booleanNamed(ctx, {&body, &tool}, false, "hem");
+  nameMissing(ctx, result, "sheet");
+  result.sheet = std::make_shared<const SheetState>(std::move(s));
+  result.tool = std::make_shared<const Tool>(Tool{tool.shape, tool.names, false});
+  return result;
+}
+
+/**
+ * Louvre: stamped form posed on each line of the sketch (on a flat part of the sheet, parallel plane). The line gives
+ * the centre and the direction of the slit; the hood (length along the line, width across, height at the slit) is
+ * raised from the hinge line, closed at both ends. In the flat pattern: the slit (cut line) and the hinge (form line).
+ */
+FeatureOutput buildSheetLouvre(const BuildContext& ctx) {
+  const Body* prev = ctx.prev();
+  const SheetState* sheet = ctx.sheet();
+  if (!sheet || !prev) throw FeatureError("Créez d'abord une tôle de base");
+  if (sheet->flattened) throw FeatureError("La tôle est mise à plat : placez la persienne avant la mise à plat");
+  const double L = ctx.positive("length"), W = ctx.positive("width"), H = ctx.positive("height");
+  const double T = sheet->thickness;
+  if (H <= T * 1.05) throw FeatureError("Persienne : la hauteur doit dépasser l'épaisseur de la tôle");
+  if (L <= 4 * T) throw FeatureError("Persienne : la longueur doit dépasser quatre fois l'épaisseur");
+  const bool down = ctx.str("direction") == "opposite";
+  const bool flip = ctx.str("flip") == "yes";
+  const SketchProfile& sk = ctx.sketch("sketch");
+  if (sk.segments.empty()) throw FeatureError("Persienne : l'esquisse doit contenir au moins une ligne");
+  const V ns = sk.frame.Direction().XYZ();
+  const double tol = std::max(refTolerance(prev), T * 0.02);
+  const double eps = std::max(T * 0.01, 1e-3);
+  SheetState s = *sheet;
+  Body body = *prev;
+  body.tool = nullptr;
+  body.sheet = nullptr;
+  std::vector<Body> parts;
+  for (size_t k = 0; k < sk.segments.size(); k++) {
+    const V A = sk.toWorld(sk.segments[k].a).XYZ(), B = sk.toWorld(sk.segments[k].b).XYZ();
+    const V mid = (A + B) * 0.5;
+    // Plate under the line, face on the side of the sketch normal.
+    std::optional<size_t> index;
+    V n, face;
+    for (size_t i = 0; i < s.plates.size() && !index; i++) {
+      const auto& p = s.plates[i];
+      const V nrm = applyDir(p.fold, s.n);
+      const double c = nrm.Dot(ns);
+      if (std::abs(std::abs(c) - 1) > 1e-6) continue;
+      const V nn = nrm * (c > 0 ? 1 : -1);
+      const V fc = apply(p.fold, s.mid) + nn * (T / 2);
+      if (distanceTo(mid - nn * (mid - fc).Dot(nn), moved(p.flat, p.fold)) > tol) continue;
+      index = i;
+      n = nn;
+      face = fc;
+    }
+    if (!index) throw FeatureError("Persienne : tracez la ligne sur un plan parallèle à une partie plane de la tôle, au-dessus d'elle");
+    const SheetState::Plate& plate = s.plates[*index];
+    if (down) {
+      n = -n;
+      face = face + n * T;
+    }
+    const V o = mid - n * (mid - face).Dot(n);
+    const V u = unit((B - mid) - n * (B - mid).Dot(n));
+    const V w = unit(u.Crossed(n)) * (flip ? -1 : 1);  // from the slit towards the hinge
+    // Frame (o, u, w, n): sheet in z −T..0, slit along w = 0, hinge along w = W.
+    auto at = [&](double x, double y, double z) { return o + u * x + w * y + n * z; };
+    const TopoDS_Shape window = slab(at(-L / 2, 0, eps), u * L, w * W, n * -(T + 2 * eps));
+    const TopoDS_Shape plateF = moved(plate.flat, plate.fold);
+    if (volume(boolean(Op::Common, plateF, window)) < L * W * T * (1 - 1e-6))
+      throw FeatureError("Persienne : la persienne dépasse de la partie plane de la tôle");
+    // Hood: ramp from the hinge (top face) up to the slit at height H, and two end walls of thickness T.
+    const TopoDS_Shape ramp = prism(polygonFace({at(-L / 2, W, 0), at(-L / 2, 0, H), at(-L / 2, 0, H - T), at(-L / 2, W, -T)}), u * L);
+    auto endWall = [&](double x0) { return prism(polygonFace({at(x0, 0, -T), at(x0, W, -T), at(x0, W, 0), at(x0, 0, H)}), u * T); };
+    Body cut;
+    cut.shape = window;
+    body = booleanNamed(ctx, {&body, &cut}, true, "louvre");
+    const std::string key = sk.segments[k].id;
+    addPiece(ctx, parts, ramp, "louvre(" + key + ")");
+    addPiece(ctx, parts, endWall(-L / 2), "louvreEnd(" + key + ").0");
+    addPiece(ctx, parts, endWall(L / 2 - T), "louvreEnd(" + key + ").1");
+    // Flat pattern: slit (cut) and hinge (form line, angle of the ramp), on the face of the plate.
+    const Rigid toFlat = plate.fold.Inverted();
+    s.forms.push_back({moved(window, toFlat), moved(fuseAll({ramp, endWall(-L / 2), endWall(L / 2 - T)}), toFlat), plate.fold});
+    s.lances.push_back({apply(toFlat, at(-L / 2, 0, 0)), apply(toFlat, at(L / 2, 0, 0))});
+    const V nFlat = applyDir(toFlat, n);
+    s.bends.push_back({apply(toFlat, at(-L / 2, W, 0)), apply(toFlat, at(L / 2, W, 0)), std::atan2(H, W) * 180 / kPi, nFlat.Dot(s.n) > 0});
+  }
+  std::vector<const Body*> ptrs;
+  for (const Body& b : parts) ptrs.push_back(&b);
+  const Body tool = booleanNamed(ctx, ptrs, false, "louvre");
+  Body result = booleanNamed(ctx, {&body, &tool}, false, "louvre");
+  nameMissing(ctx, result, "sheet");
+  result.sheet = std::make_shared<const SheetState>(std::move(s));
+  result.tool = std::make_shared<const Tool>(Tool{tool.shape, tool.names, false});
+  return result;
+}
+
+/**
+ * Sheet metal from a solid of constant thickness (shell): the planar faces are paired into walls (two opposite faces
+ * at the thickness T, the smallest such distance), the base is the wall carrying the designated edges (no edge: the
+ * largest wall, bent along all its neighbours). Each neighbouring wall becomes a bend of radius R from the base, the
+ * outer faces kept in place (setback (R + T) tan(θ / 2)); at the corners between two walls, the first one keeps the
+ * corner and the second one stops at its inner face plus the rip gap. Holes of the walls are carried over. The result
+ * is a sheet body (flat pattern, bends); the walls must all be attached to the base (one level of bends).
+ */
+FeatureOutput buildSheetFromSolid(const BuildContext& ctx) {
+  const Body* prev = ctx.prev();
+  if (ctx.sheet()) throw FeatureError("La pièce est déjà une tôle");
+  if (!prev || prev->shape.IsNull()) throw FeatureError("Tôle depuis un solide : créez d'abord un solide (coque d'épaisseur constante)");
+  const double K = ctx.num("kFactor");
+  if (K < 0 || K > 1) throw FeatureError("Le facteur K doit être compris entre 0 et 1");
+  const double R = ctx.num("radius");
+  if (R < 0) throw FeatureError("Le rayon de pliage ne peut pas être négatif");
+  const double gap = ctx.str("gap").empty() ? 0 : ctx.num("gap");
+  if (gap < 0) throw FeatureError("Le jeu ne peut pas être négatif");
+  const TopoDS_Shape& solid = prev->shape;
+  const double tol = std::max(refTolerance(prev), 1e-4);
+
+  struct PFace {
+    TopoDS_Face face;
+    V n, c;  // outward normal, centroid
+    double area;
+  };
+  std::vector<PFace> faces;
+  TopTools_IndexedMapOfShape faceMap;
+  TopExp::MapShapes(solid, TopAbs_FACE, faceMap);
+  std::vector<int> faceIndex(size_t(faceMap.Extent()) + 1, -1);
+  for (int i = 1; i <= faceMap.Extent(); i++) {
+    const TopoDS_Face f = TopoDS::Face(faceMap(i));
+    const BRepAdaptor_Surface surf(f);
+    if (surf.GetType() != GeomAbs_Plane) continue;
+    V n = surf.Plane().Axis().Direction().XYZ();
+    if (f.Orientation() == TopAbs_REVERSED) n = -n;
+    GProp_GProps g;
+    BRepGProp::SurfaceProperties(f, g);
+    faceIndex[size_t(i)] = int(faces.size());
+    faces.push_back({f, n, g.CentreOfMass().XYZ(), g.Mass()});
+  }
+  // Opposite faces with material between them, facing each other.
+  struct Pair {
+    size_t a, b;
+    double d;
+  };
+  std::vector<Pair> pairs;
+  for (size_t i = 0; i < faces.size(); i++)
+    for (size_t j = i + 1; j < faces.size(); j++) {
+      if (faces[i].n.Dot(faces[j].n) > -1 + 1e-6) continue;
+      const double d = (faces[j].c - faces[i].c).Dot(-faces[i].n);
+      if (d <= tol) continue;
+      BRepExtrema_DistShapeShape dist(faces[i].face, faces[j].face);
+      if (!dist.IsDone() || std::abs(dist.Value() - d) > tol) continue;
+      pairs.push_back({i, j, d});
+    }
+  if (pairs.empty()) throw FeatureError("Tôle depuis un solide : aucune paroi d'épaisseur constante (faites d'abord une coque)");
+  const double T = std::min_element(pairs.begin(), pairs.end(), [](const Pair& x, const Pair& y) { return x.d < y.d; })->d;
+  struct Wall {
+    size_t outer, inner;  // footprint (larger face) and the other one
+    V mid, n;             // point of the mid-plane, normal of the footprint (outward)
+  };
+  std::vector<Wall> walls;
+  std::vector<int> wallOf(faces.size(), -1);
+  for (const Pair& p : pairs) {
+    if (std::abs(p.d - T) > std::max(tol, T * 1e-3) || wallOf[p.a] >= 0 || wallOf[p.b] >= 0) continue;
+    const size_t big = faces[p.a].area >= faces[p.b].area ? p.a : p.b, other = big == p.a ? p.b : p.a;
+    wallOf[p.a] = wallOf[p.b] = int(walls.size());
+    walls.push_back({big, other, faces[big].c - faces[big].n * (T / 2), faces[big].n});
+  }
+  if (walls.size() < 2) throw FeatureError("Tôle depuis un solide : il faut au moins deux parois d'épaisseur constante");
+  // Neighbouring walls: a common edge between their faces.
+  TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+  TopExp::MapShapesAndAncestors(solid, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+  auto wallsOfEdge = [&](const TopoDS_Shape& edge) {
+    std::vector<int> out;
+    const int i = edgeFaces.FindIndex(edge);
+    if (i <= 0) return out;
+    for (const TopoDS_Shape& f : edgeFaces(i)) {
+      const int fi = faceMap.FindIndex(f);
+      const int k = fi > 0 ? faceIndex[size_t(fi)] : -1;
+      const int w = k >= 0 ? wallOf[size_t(k)] : -1;
+      if (w >= 0 && std::find(out.begin(), out.end(), w) == out.end()) out.push_back(w);
+    }
+    return out;
+  };
+  std::vector<std::pair<int, int>> bendPairs;
+  auto addPair = [&](int x, int y) {
+    const std::pair<int, int> key{std::min(x, y), std::max(x, y)};
+    if (std::find(bendPairs.begin(), bendPairs.end(), key) == bendPairs.end()) bendPairs.push_back(key);
+  };
+  int base = -1;
+  auto areaOf = [&](int w) { return faces[walls[size_t(w)].outer].area; };
+  if (hasRefs(ctx, TopAbs_EDGE)) {
+    for (const TopoDS_Shape& e : resolveRefs(ctx, *prev, TopAbs_EDGE)) {
+      const std::vector<int> ws = wallsOfEdge(e);
+      if (ws.size() != 2) throw FeatureError("Tôle depuis un solide : désignez des arêtes entre deux parois");
+      addPair(ws[0], ws[1]);
+    }
+    std::vector<int> count(walls.size(), 0);
+    for (const auto& [x, y] : bendPairs) count[size_t(x)]++, count[size_t(y)]++;
+    for (int w = 0; w < int(walls.size()); w++)
+      if (base < 0 || count[size_t(w)] > count[size_t(base)] || (count[size_t(w)] == count[size_t(base)] && areaOf(w) > areaOf(base))) base = w;
+  } else {
+    for (int w = 0; w < int(walls.size()); w++)
+      if (base < 0 || areaOf(w) > areaOf(base)) base = w;
+    for (int i = 1; i <= edgeFaces.Extent(); i++) {
+      const std::vector<int> ws = wallsOfEdge(edgeFaces.FindKey(i));
+      if (ws.size() == 2 && (ws[0] == base || ws[1] == base)) addPair(ws[0], ws[1]);
+    }
+  }
+  std::vector<int> children;
+  for (const auto& [x, y] : bendPairs) {
+    if (x != base && y != base) throw FeatureError("Tôle depuis un solide : les plis doivent relier la base à ses parois (un seul niveau de plis)");
+    children.push_back(x == base ? y : x);
+  }
+  if (children.empty()) throw FeatureError("Tôle depuis un solide : aucune paroi voisine de la base");
+  for (int w = 0; w < int(walls.size()); w++)
+    if (w != base && std::find(children.begin(), children.end(), w) == children.end())
+      throw FeatureError("Tôle depuis un solide : chaque paroi doit être reliée à la base par un pli désigné");
+
+  const Wall& bw = walls[size_t(base)];
+  const PFace& bf = faces[bw.outer];
+  const V nP = -bw.n;  // towards the walls
+  SheetState s;
+  s.thickness = T;
+  s.radius = R;
+  s.k = K;
+  s.origin = bf.c;
+  s.n = nP;
+  {
+    const BRepAdaptor_Curve ad(TopoDS::Edge(TopExp_Explorer(bf.face, TopAbs_EDGE).Current()));
+    V x = ad.Value(ad.LastParameter()).XYZ() - ad.Value(ad.FirstParameter()).XYZ();
+    x = x - nP * x.Dot(nP);
+    if (x.Modulus() < 1e-9) x = std::abs(nP.X()) < 0.9 ? V(1, 0, 0).Crossed(nP) : V(0, 1, 0).Crossed(nP);
+    s.x = unit(x);
+    s.y = nP.Crossed(s.x);
+  }
+  s.mid = bf.c + nP * (T / 2);
+  TopoDS_Shape baseFlat = prism(bf.face, nP * T);
+  double reach = 0;
+  {
+    Bnd_Box box;
+    BRepBndLib::Add(solid, box, false);
+    reach = std::sqrt(box.SquareExtent()) * 2 + 10;
+  }
+  // Geometry of each bend: outer corner line, directions, angle, setback.
+  struct Junction {
+    int wall;
+    V line, u, w, d, m;  // point of the outer corner line, its direction, towards the wall in the base plane, along the wall, wall outer normal
+    double angle, setback;
+  };
+  std::vector<Junction> js;
+  for (int c : children) {
+    const Wall& cw = walls[size_t(c)];
+    // Outer face of the wall: the one turned away from the base.
+    const PFace& f0 = faces[cw.outer];
+    const PFace& f1 = faces[cw.inner];
+    const PFace& outer = (bf.c - f0.c).Dot(f0.n) < 0 ? f0 : f1;
+    const V m = outer.n;
+    const V u = unit(nP.Crossed(m));
+    V w = unit(u.Crossed(nP));
+    if ((cw.mid - bf.c).Dot(w) < 0) w = -w;
+    const double wm = w.Dot(m);
+    if (std::abs(wm) < 1e-6) throw FeatureError("Tôle depuis un solide : paroi parallèle à la base");
+    const V line = bf.c + w * ((outer.c - bf.c).Dot(m) / wm);
+    V d = unit(m.Crossed(u));
+    if ((cw.mid - line).Dot(d) < 0) d = -d;
+    if (d.Dot(nP) <= 1e-6) throw FeatureError("Tôle depuis un solide : les parois doivent être du côté intérieur de la base");
+    const double angle = std::acos(std::clamp(w.Dot(d), -1.0, 1.0));
+    if (angle <= 1e-3 || angle >= kPi - 1e-3) throw FeatureError("Tôle depuis un solide : angle de pli hors limites");
+    js.push_back({c, line, u, w, d, m, angle, (R + T) * std::tan(angle / 2)});
+  }
+  // Base trimmed under each bend.
+  for (const Junction& j : js) {
+    const V o = j.line - j.w * j.setback - j.u * reach - nP * reach;
+    baseFlat = boolean(Op::Cut, baseFlat, slab(o, j.u * (2 * reach), j.w * reach, nP * (2 * reach)));
+  }
+  s.plates.push_back({baseFlat, Rigid()});
+  s.flat = baseFlat;
+  std::vector<TopoDS_Shape> folded;
+  const double eps = std::max(T * 0.01, 1e-3);
+  for (size_t i = 0; i < js.size(); i++) {
+    const Junction& j = js[i];
+    const V q = j.line + nP * T - j.w * j.setback;
+    // Extent of the trimmed base along the bend line, and of the wall.
+    const TopoDS_Shape strip = boolean(Op::Common, baseFlat, slab(q - j.u * reach - j.w * (T * 0.05) + nP * eps, j.u * (2 * reach), j.w * (T * 0.05), nP * -(T + 2 * eps)));
+    const auto be = extentIn(strip, q, j.u, j.w, nP);
+    const Wall& cw = walls[size_t(j.wall)];
+    const auto we = extentIn(faces[cw.outer].face, q, j.u, j.w, nP);
+    if (!be || !we) throw FeatureError("Tôle depuis un solide : pli impossible entre la base et une paroi");
+    double c0 = we->first.X(), c1 = we->second.X();
+    // Rips: against a wall across the end treated before, stop at its inner face plus the gap.
+    for (size_t k = 0; k < i; k++) {
+      const Junction& o = js[k];
+      if (std::abs(o.m.Dot(j.u)) < 0.9) continue;
+      const double x = (o.line - q).Dot(j.u);
+      if (std::abs(x - c1) < T * 0.5) c1 = x - T - gap;
+      if (std::abs(x - c0) < T * 0.5) c0 = x + T + gap;
+    }
+    const double b0 = std::max(be->first.X(), c0), b1 = std::min(be->second.X(), c1);
+    if (b1 - b0 <= 1e-6) throw FeatureError("Tôle depuis un solide : pli impossible entre la base et une paroi");
+    const V q0 = q + j.u * b0;
+    const double BA = j.angle * (R + K * T);
+    const BendGeo bg = zoneGeo(s, q0, j.u, b1 - b0, j.w, nP, j.angle, true, Rigid());
+    const Rigid fold = compose(rotation(bg.center, j.u, bg.alpha), translation(j.w * -BA));
+    const V S = apply(fold, q0 + j.w * BA), dd = applyDir(fold, j.w);
+    double length = 0;
+    for (size_t f : {cw.outer, cw.inner})
+      for (TopExp_Explorer ex(faces[f].face, TopAbs_VERTEX); ex.More(); ex.Next())
+        length = std::max(length, (BRep_Tool::Pnt(TopoDS::Vertex(ex.Current())).XYZ() - S).Dot(dd));
+    if (length <= 1e-6) throw FeatureError("Tôle depuis un solide : paroi trop courte pour ce rayon de pliage");
+    const BendResult r = bendFrom(s, Rigid(), {q0, j.u, b1 - b0, j.w, nP}, j.angle, true, length, {b0 - c0, c1 - b1});
+    addBend(s, r, folded);
+  }
+  // Holes of the walls (inner outlines of their faces), through the folded plates.
+  for (const Junction& j : js) {
+    const Wall& cw = walls[size_t(j.wall)];
+    const TopoDS_Face& f = faces[cw.outer].face;
+    const TopoDS_Wire outerWire = BRepTools::OuterWire(f);
+    const BRepAdaptor_Surface surf(f);
+    for (TopExp_Explorer ex(f, TopAbs_WIRE); ex.More(); ex.Next()) {
+      if (ex.Current().IsSame(outerWire)) continue;
+      BRepBuilderAPI_MakeFace mk(surf.Plane(), TopoDS::Wire(ex.Current()));
+      if (!mk.IsDone()) continue;
+      ShapeFix_Face fix(mk.Face());
+      fix.Perform();
+      const V nf = faces[cw.outer].n;
+      cutSheet(s, prism(moved(fix.Face(), translation(nf * eps)), nf * -(T + 2 * eps)));
+    }
+  }
+  const TopoDS_Shape body = foldedBody(s);
+  return sheetBody(ctx, body, std::move(s));
 }
 
 SheetState sheetAfterCut(const SheetState& sheet, const TopoDS_Shape& tool) {
@@ -1123,6 +1713,11 @@ FlatPatternData flatPattern(const SheetState& s) {
   FlatPatternData out;
   out.outline = view.visible;
   out.circles = view.circles;
+  // Lances (louvre slits): cut lines without width.
+  for (const auto& [a, b] : s.lances) {
+    const V p = apply(toFrame, a), q = apply(toFrame, b);
+    out.outline.insert(out.outline.end(), {float(p.X()), float(p.Y()), float(q.X()), float(q.Y())});
+  }
   for (const SheetState::Bend& b : s.bends) out.bends.push_back({apply(toFrame, b.a), apply(toFrame, b.b), b.angle, b.up});
   out.bounds = view.bounds;
   out.thickness = s.thickness;

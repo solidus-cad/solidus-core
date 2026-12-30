@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
+import { Dynamic } from "solid-js/web";
 import { COUPLING_MATES, evaluate, mateAccepts, type AssemblyComponent, type Mate, type MateRef, type MateType } from "@solidus-cad/sdk";
 import { planeFeature } from "@solidus-cad/bench-part";
 import { DatumPanel } from "../components/DatumPanel.tsx";
@@ -66,10 +67,21 @@ import {
   showAllComponents,
   asmLeaves,
   resolveParts,
+  occurrenceInterfaces,
+  occurrenceInterface,
+  ifaceAcceptable,
+  pickIfaceForMate,
+  hoverIface,
+  draggedIface,
+  setDraggedIface,
+  ifaceDropAccepts,
+  dropIfaceForMate,
 } from "../workspace.ts";
+import { IFACE_ICONS, ifaceKindLabel, ifaceProblem } from "../interfaces.ts";
 import { startSketch3D } from "../sketch3d/session.ts";
 import { checkpointMenuItems } from "../components/CheckpointDialog.tsx";
 import { componentMenuItems } from "./componentMenu.ts";
+import { EnvelopeRows } from "./EnvelopeUi.tsx";
 import { stepLabel, stepsOf } from "./frameSteps.ts";
 import { PatternPanel } from "./PatternPanel.tsx";
 import { ExplodePanel } from "./ExplodePanel.tsx";
@@ -78,7 +90,7 @@ import { openExternalRefs } from "./ExternalRefsDialog.tsx";
 import { PATTERN_ICONS } from "./patternIcons.ts";
 import { BROKEN_ICON, FIXED_ICON, LOCK_ICON, MATE_ICONS } from "./mateIcons.ts";
 import { asmPattern, deletePattern, editingPattern, editPattern, patternCopies, restoreSkipped, togglePatternSuppressed } from "./patternEdit.ts";
-import { runModuleAction } from "../host.ts";
+import { contributions, runModuleAction } from "../host.ts";
 import { Stepper } from "../components/Stepper.tsx";
 import { LengthInput } from "../components/LengthInput.tsx";
 import { decodeLen, encodeLen, fmtVol, lenEvaluator, lenStep, withUnit } from "../units.ts";
@@ -143,6 +155,8 @@ export function AssemblyTree() {
   const [dragComp, setDragComp] = createSignal<string | null>(null);
   /** Group under the dragged occurrence ("": out of the groups). */
   const [dropTarget, setDropTarget] = createSignal<string | null>(null);
+  /** Occurrence (or "@mate": the constraint panel) under an interface being dragged. */
+  const [ifaceDrop, setIfaceDrop] = createSignal<string | null>(null);
   const a = () => ws.asm!;
   // Pattern copies are listed under their pattern.
   const ungrouped = () => a().components.filter((c) => !c.pattern && (!c.group || !a().groups.some((g) => g.id === c.group)));
@@ -214,7 +228,21 @@ export function AssemblyTree() {
     const base = /^@(XY|XZ|YZ)$/.exec(id)?.[1];
     return base ? t(`sk.plane${base}` as TKey) : (a().planes?.find((p) => p.id === id)?.name ?? "?");
   };
-  const refName = (r: MateRef) => (r.datum ? datumName(r.datum) : occurrenceLabel(r.component));
+  /** Element of a constraint: reference plane, occurrence, or "occurrence:interface" for a published interface. */
+  const refName = (r: MateRef) => {
+    if (r.datum) return datumName(r.datum);
+    void ws.partRev;
+    const iface = r.iface ? occurrenceInterface(r.component, r.iface)?.iface.name : undefined;
+    return iface ? `${occurrenceLabel(r.component)}:${iface}` : occurrenceLabel(r.component);
+  };
+  /** Why a constraint is flagged: an interface that no longer resolves, or an element lost after a replacement. */
+  const unresolvedTitle = (m: Mate) => {
+    const sides = m.unresolved === "ab" ? [m.a, m.b] : m.unresolved === "a" ? [m.a] : m.unresolved === "b" ? [m.b] : [];
+    const r = sides.find((x) => x.iface);
+    if (!r) return t("mate.unresolved");
+    const name = occurrenceInterface(r.component, r.iface!)?.iface.name;
+    return name ? t("iface.mateMissing").replace("{name}", name).replace("{occ}", occurrenceLabel(r.component)) : t("iface.mateDeleted").replace("{occ}", occurrenceLabel(r.component));
+  };
   const mateMatches = (m: Mate) => !filtering() || matches(t(`mate.${m.type}` as TKey)) || matches(refName(m.a)) || matches(refName(m.b));
 
   // --- Collapsible sections and rows ----------------------------------------------------------------------------
@@ -263,7 +291,7 @@ export function AssemblyTree() {
   /** Groups: open by default. */
   const groupOpen = (id: string) => !toggledRows().has(id);
   const hasChildren = (c: AssemblyComponent) =>
-    !!c.assemblyId || matesOf(c.id).length > 0 || !!(c.skeleton && sketches3d(c)) || !!(partDoc(c.partId)?.frameSource && stepsOf(partDoc(c.partId)).length);
+    !!c.assemblyId || matesOf(c.id).length > 0 || !!(c.skeleton && sketches3d(c)) || (!c.assemblyId && !!partDoc(c.partId)?.interfaces?.length) || !!(partDoc(c.partId)?.frameSource && stepsOf(partDoc(c.partId)).length);
 
   // --- Drag and drop of occurrences into groups -----------------------------------------------------------------
   /** Moves the dragged occurrence (with the selection, if it belongs to it) into a group, or out of the groups. */
@@ -300,7 +328,7 @@ export function AssemblyTree() {
       <div
         class="tree-row sub-row mate-row"
         classList={{ suppressed: !!p.m.suppressed, error: ws.failing.includes(p.m.id) || !!p.m.unresolved, active: ws.mateEdit === p.m.id }}
-        title={p.m.unresolved ? t("mate.unresolved") : `${t(`mate.${p.m.type}` as TKey)} · ${refName(p.m.a)} ↔ ${refName(p.m.b)}`}
+        title={p.m.unresolved ? unresolvedTitle(p.m) : `${t(`mate.${p.m.type}` as TKey)} · ${refName(p.m.a)} ↔ ${refName(p.m.b)}`}
         onDblClick={() => (p.m.unresolved ? redesignMate(p.m.id) : editMate(p.m.id))}
         onMouseEnter={() => hoverMate(p.m)}
         onMouseLeave={() => hoverMate(null)}
@@ -334,9 +362,27 @@ export function AssemblyTree() {
         suppressed: !!p.c.hidden || !!p.c.suppressed,
         missing: lost(ws.activeId, p.c),
         dragging: dragComp() === p.c.id,
+        "drop-target": ifaceDrop() === p.c.id,
       }}
       title={lost(ws.activeId, p.c) ? missingTitle(ws.activeId, p.c) : undefined}
       draggable={!p.c.pattern && renaming() !== p.c.id}
+      onDragOver={(e) => {
+        // An interface dragged from another occurrence: a constraint toward this one.
+        if (!ifaceDropAccepts(p.c.id)) return;
+        e.preventDefault();
+        e.dataTransfer!.dropEffect = "link";
+        setIfaceDrop(p.c.id);
+      }}
+      onDragLeave={() => ifaceDrop() === p.c.id && setIfaceDrop(null)}
+      onDrop={(e) => {
+        const d = draggedIface();
+        if (!d || !ifaceDropAccepts(p.c.id)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setIfaceDrop(null);
+        setDraggedIface(null);
+        dropIfaceForMate(d.component, d.iface, p.c.id);
+      }}
       onDragStart={(e) => {
         e.dataTransfer!.effectAllowed = "move";
         e.dataTransfer!.setData("text/plain", p.c.name);
@@ -436,6 +482,7 @@ export function AssemblyTree() {
           {p.c.flexible ? "⇄" : "▣"}
         </span>
       </Show>
+      <For each={contributions("componentBadges")}>{(b) => <Dynamic component={b.component} componentId={p.c.id} />}</For>
       <button
         class="icon-btn eye"
         classList={{ off: !!p.c.hidden }}
@@ -467,6 +514,9 @@ export function AssemblyTree() {
           </For>
         </div>
       )}
+    </Show>
+    <Show when={p.c.skeleton}>
+      <EnvelopeRows c={p.c} />
     </Show>
     <Show when={partDoc(p.c.partId)?.frameSource && stepsOf(partDoc(p.c.partId)).length ? stepsOf(partDoc(p.c.partId)) : undefined}>
       {(list) => (
@@ -521,6 +571,56 @@ export function AssemblyTree() {
                     <span class="light-badge" title={t("asm.light")} style={{ opacity: 0.7 }}>
                       🪶
                     </span>
+                  </Show>
+                </div>
+              );
+            }}
+          </For>
+        </div>
+      )}
+    </Show>
+    <Show when={!p.c.assemblyId && occurrenceInterfaces(p.c.id).some((r) => r.iface.kind !== "body") ? occurrenceInterfaces(p.c.id).filter((r) => r.iface.kind !== "body") : undefined}>
+      {(list) => (
+        <div class="group-children sub-children" data-testid="asm-ifaces">
+          <div class="tree-subtitle">
+            {t("iface.title")} <span class="count">{list().length}</span>
+          </div>
+          <For each={list()}>
+            {(row) => {
+              const pickable = () => !!ws.mateDraft && ifaceAcceptable(p.c.id, row.iface.id);
+              const draggable = () => row.res.ok && row.res.kind !== "param";
+              const value = () => (row.res.ok && row.res.kind === "param" ? row.res.value : undefined);
+              return (
+                <div
+                  class="tree-row sub-row iface-row"
+                  classList={{ error: !row.res.ok, pickable: pickable() }}
+                  data-testid="asm-iface-row"
+                  title={[ifaceKindLabel(row.iface.kind), row.iface.note, ifaceProblem(row.res), ws.mateDraft && !pickable() ? t("mate.incompatible") : ws.mateDraft ? t("iface.pickForMate") : "", draggable() ? t("iface.dragTip") : ""].filter(Boolean).join(" · ")}
+                  draggable={draggable()}
+                  onDragStart={(e) => {
+                    e.stopPropagation();
+                    e.dataTransfer!.effectAllowed = "link";
+                    e.dataTransfer!.setData("text/plain", row.iface.name);
+                    setDraggedIface({ component: p.c.id, iface: row.iface.id });
+                  }}
+                  onDragEnd={() => {
+                    setDraggedIface(null);
+                    setIfaceDrop(null);
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (pickable()) pickIfaceForMate(p.c.id, row.iface.id);
+                  }}
+                  onMouseEnter={() => hoverIface(p.c.id, row.iface.id)}
+                  onMouseLeave={() => hoverIface(null)}
+                >
+                  <span class="asm-icon">{IFACE_ICONS[row.iface.kind]}</span>
+                  <span class="name">{row.iface.name}</span>
+                  <Show when={value() !== undefined}>
+                    <span class="param-value">{String(Math.round(value()! * 1000) / 1000)}</span>
+                  </Show>
+                  <Show when={!row.res.ok && (row.res as { reason: string }).reason !== "pending"}>
+                    <span class="iface-problem">⚠ {ifaceProblem(row.res)}</span>
                   </Show>
                 </div>
               );
@@ -679,7 +779,30 @@ export function AssemblyTree() {
       </Show>
       <Show when={ws.mateDraft}>
         {(d) => (
-          <div class="tree-section insert-panel">
+          <div
+            class="tree-section insert-panel"
+            classList={{ "drop-target": ifaceDrop() === "@mate" }}
+            data-testid="mate-panel"
+            onDragOver={(e) => {
+              // Interface dragged from the tree: element of this constraint.
+              const g = draggedIface();
+              if (!g || !ifaceAcceptable(g.component, g.iface)) return;
+              e.preventDefault();
+              e.dataTransfer!.dropEffect = "link";
+              setIfaceDrop("@mate");
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null) && ifaceDrop() === "@mate") setIfaceDrop(null);
+            }}
+            onDrop={(e) => {
+              const g = draggedIface();
+              if (!g) return;
+              e.preventDefault();
+              setIfaceDrop(null);
+              setDraggedIface(null);
+              dropIfaceForMate(g.component, g.iface, null);
+            }}
+          >
             <div class="tree-section-title static">
               {t("mate.new")} : {t(`mate.${d().type}` as TKey)}
             </div>
@@ -1066,7 +1189,7 @@ export function AssemblyTree() {
               <div
                 class="tree-row mate-row"
                 classList={{ suppressed: !!m.suppressed, error: ws.failing.includes(m.id) || !!m.unresolved, active: ws.mateEdit === m.id }}
-                title={m.unresolved ? t("mate.unresolved") : `${refName(m.a)} ↔ ${refName(m.b)}`}
+                title={m.unresolved ? unresolvedTitle(m) : `${refName(m.a)} ↔ ${refName(m.b)}`}
                 onDblClick={() => (m.unresolved ? redesignMate(m.id) : editMate(m.id))}
                 onMouseEnter={() => hoverMate(m)}
                 onMouseLeave={() => hoverMate(null)}

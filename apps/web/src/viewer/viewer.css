@@ -1,0 +1,539 @@
+/* Viewer mode (viewer/ViewerApp.tsx): phone layout, large touch targets, safe areas, nothing that needs a hover. */
+
+.viewer-app {
+  --vw-bar: 64px;
+  --vw-top: 48px;
+  display: grid;
+  grid-template-rows: calc(var(--vw-top) + env(safe-area-inset-top)) minmax(0, 1fr) calc(var(--vw-bar) + env(safe-area-inset-bottom));
+  grid-template-columns: minmax(0, 1fr);
+  height: 100%;
+  height: 100dvh;
+  position: relative;
+  font-size: 15px;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+
+.vw-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: env(safe-area-inset-top) calc(10px + env(safe-area-inset-right)) 0 calc(12px + env(safe-area-inset-left));
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+
+.vw-brand {
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--accent);
+}
+
+.vw-doc {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  font-size: 15px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.vw-icon-btn {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+}
+
+.vw-icon-btn svg {
+  width: 24px;
+  height: 24px;
+}
+
+.vw-stage {
+  position: relative;
+  display: grid;
+  min-height: 0;
+  min-width: 0;
+}
+
+.vw-stage > * {
+  grid-area: 1 / 1;
+}
+
+.vw-center,
+.vw-center > .viewport {
+  min-height: 0;
+  height: 100%;
+}
+
+/* Desktop tools of the view and of the measure: the bottom sheets take their place. */
+.viewer-app .view-tools,
+.viewer-app .measure-panel,
+.viewer-app .section-panel,
+.viewer-app .comment-pins-toggle {
+  display: none !important;
+}
+
+.viewer-app .comment-pin3d {
+  min-width: 30px;
+  height: 30px;
+  font-size: 14px;
+}
+
+.viewer-app .pin-hint {
+  bottom: 16px;
+  font-size: 15px;
+  padding: 10px 14px;
+}
+
+/* Drawing sheet: page tabs read-only (no add, no delete), larger for a finger. */
+.viewer-app .dr-page-add,
+.viewer-app .dr-page-close {
+  display: none;
+}
+
+.viewer-app .dr-page {
+  min-height: 40px;
+  padding: 0 14px;
+}
+
+.viewer-app .drawing-sheet {
+  touch-action: none;
+}
+
+.vw-landing {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 16px;
+  padding: 24px;
+  text-align: center;
+  background: var(--bg);
+  z-index: 2;
+}
+
+.vw-landing-logo {
+  font-size: 34px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.vw-landing p {
+  max-width: 32em;
+  color: var(--muted);
+}
+
+.vw-bar {
+  display: flex;
+  justify-content: space-around;
+  align-items: stretch;
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+  z-index: 20;
+}
+
+.vw-tab {
+  flex: 1;
+  min-width: 56px;
+  max-width: 120px;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 2px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 6px 2px;
+}
+
+.vw-tab svg {
+  width: 26px;
+  height: 26px;
+}
+
+.vw-tab.active {
+  color: var(--accent);
+}
+
+.vw-sheet {
+  position: absolute;
+  left: env(safe-area-inset-left);
+  right: env(safe-area-inset-right);
+  bottom: calc(var(--vw-bar) + env(safe-area-inset-bottom));
+  max-height: 55%;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  background: var(--panel);
+  border-radius: 16px 16px 0 0;
+  box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.18);
+  z-index: 15;
+}
+
+.vw-sheet-head {
+  display: flex;
+  align-items: center;
+  padding: 4px 6px 0 16px;
+}
+
+.vw-sheet-title {
+  flex: 1;
+  font-weight: 600;
+  font-size: 16px;
+}
+
+.vw-sheet-body {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px 16px 16px;
+  user-select: text;
+}
+
+.vw-toast {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--vw-bar) + env(safe-area-inset-bottom) + 12px);
+  transform: translateX(-50%);
+  max-width: calc(100% - 32px);
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(20, 24, 31, 0.88);
+  color: #fff;
+  font-size: 14px;
+  z-index: 30;
+  pointer-events: none;
+}
+
+.vw-sheet-open .vw-toast {
+  bottom: calc(55% + 12px);
+}
+
+.vw-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 6px 0 10px;
+}
+
+.viewer-app .btn {
+  min-height: 44px;
+  padding: 0 16px;
+  font-size: 15px;
+  border-radius: 10px;
+}
+
+.viewer-app .btn.pressed {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.vw-big {
+  flex: 1;
+}
+
+.vw-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.vw-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 52px;
+  border-bottom: 1px solid var(--border);
+}
+
+.vw-row.off .vw-row-name {
+  opacity: 0.45;
+}
+
+.vw-row.active .vw-row-name {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.vw-row-name {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 15px;
+  text-align: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vw-row-name:disabled {
+  color: var(--text);
+}
+
+.vw-row-icon {
+  color: var(--muted);
+  width: 18px;
+  text-align: center;
+}
+
+.vw-chip {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.vw-eye {
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+}
+
+.vw-eye svg {
+  width: 24px;
+  height: 24px;
+}
+
+.vw-row.off .vw-eye {
+  color: var(--muted);
+}
+
+.vw-hint {
+  color: var(--muted);
+  padding: 10px 0;
+}
+
+.vw-compose {
+  display: grid;
+  gap: 8px;
+  margin: 6px 0 12px;
+}
+
+.vw-compose textarea,
+.vw-compose input,
+.vw-signin input {
+  width: 100%;
+  box-sizing: border-box;
+  font-size: 16px; /* no zoom of the page on focus (iOS) */
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.vw-cmt {
+  border-bottom: 1px solid var(--border);
+  padding: 4px 0;
+}
+
+.vw-cmt-body {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  min-height: 48px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: start;
+  font-size: 15px;
+  padding: 6px 0;
+}
+
+.vw-cmt-body:disabled {
+  color: var(--text);
+}
+
+.vw-cmt-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.vw-cmt-author {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.vw-cmt-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.vw-pin-no {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  border-radius: 11px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.vw-badge {
+  display: inline-block;
+  font-size: 12px;
+  color: #2f9e5a;
+  margin-bottom: 4px;
+}
+
+.vw-badge.failed {
+  color: #d9443b;
+}
+
+.vw-segmented {
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  margin: 6px 0 10px;
+}
+
+.vw-segmented button {
+  flex: 1;
+  min-height: 42px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 15px;
+}
+
+.vw-segmented button.active {
+  background: var(--accent);
+  color: #fff;
+}
+
+.vw-result {
+  display: grid;
+  gap: 4px;
+  font-size: 16px;
+  padding: 8px 0;
+  white-space: pre-wrap;
+}
+
+.vw-result strong {
+  font-size: 24px;
+}
+
+.vw-deltas {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* Motion (modules/motion) and Projects (modules/project) tabs. */
+.vw-motion-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vw-motion-controls input[type="range"] {
+  flex: 1;
+  height: 44px;
+}
+
+.vw-play {
+  width: 52px;
+  height: 52px;
+  border-radius: 26px;
+  border: 0;
+  background: var(--accent);
+  color: #fff;
+  font-size: 20px;
+}
+
+.vw-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  min-width: 7em;
+  text-align: end;
+  font-size: 13px;
+}
+
+.vw-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin: 14px 0 4px;
+}
+
+.vw-signin {
+  display: grid;
+  gap: 8px;
+}
+
+@media (hover: hover) and (min-width: 900px) {
+  /* Desktop browser with ?viewer=1 (tests): the sheet stays a column on the left. */
+  .vw-sheet {
+    right: auto;
+    width: 420px;
+    max-height: calc(100% - var(--vw-bar) - 16px);
+    border-radius: 0 16px 0 0;
+  }
+  .vw-sheet-open .vw-toast {
+    bottom: calc(var(--vw-bar) + 12px);
+  }
+}
+
+.viewer-app .tb-edit {
+  display: none;
+}
+
+.vw-row-sub {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* « Add to Home Screen » banner (InstallBanner.tsx): over the top of the view, under the top bar. */
+.vw-install {
+  position: absolute;
+  top: calc(var(--vw-top) + env(safe-area-inset-top) + 8px);
+  left: calc(8px + env(safe-area-inset-left));
+  right: calc(8px + env(safe-area-inset-right));
+  z-index: 25;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 6px 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
+}
+.vw-install-logo { flex: none; border-radius: 9px; }
+.vw-install-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; font-size: 14px; line-height: 1.35; }
+.vw-install-steps { margin: 0; padding-left: 18px; }
+.vw-install-steps li { margin: 2px 0; }
+.vw-install-steps em { font-style: normal; font-weight: 600; }
+.vw-install-ico { width: 18px; height: 18px; vertical-align: -4px; color: #0a84ff; }
+.vw-install-btn { align-self: flex-start; margin-top: 4px; }
+.vw-install-close { flex: none; }

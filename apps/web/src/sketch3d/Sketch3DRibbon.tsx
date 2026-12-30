@@ -22,6 +22,7 @@ import {
 } from "./session.ts";
 import { AXIS_COLOR } from "./Sketch3DEditor.tsx";
 import { previewUrl } from "../components/HoverPreview.tsx";
+import { RibbonEditable, type RibbonGroupSpec } from "../components/RibbonEditable.tsx";
 import { shortcutTitle } from "../keymap/keymap.ts";
 import { registerActions, type ShortcutAction } from "../keymap/registry.ts";
 
@@ -115,96 +116,92 @@ function onPlaneChange(value: string): void {
   if (p) setWorkPlane({ mode: "custom", plane: p.plane, label: p.label });
 }
 
+const PICK_PLANE_ICON = svg('<path d="M3 16 9 8h12l-6 8z"/><path d="m12 3 2 4-4 0z" fill="currentColor"/>');
+const LOOK_AT_ICON = svg('<path d="M3 16 9 8h12l-6 8z"/><path d="M12 12V2M9 5l3-3 3 3"/>');
+const FINISH_ICON = svg('<path d="m5 12 5 5 9-10"/>');
+const CANCEL_ICON = svg('<path d="M6 6l12 12M18 6 6 18"/>');
+
+/** Work plane selector, before the buttons of the Plane group (own control of the group: never hidden). */
+function PlaneSelect() {
+  return (
+    <label class="s3-plane-select">
+      <span>{t("s3d.workPlane")}</span>
+      <select value={planeValue()} onChange={(e) => onPlaneChange(e.currentTarget.value)} aria-label={t("s3d.workPlane")}>
+        <option value="auto">{t("s3d.auto")}</option>
+        <option value="XY">XY</option>
+        <option value="XZ">XZ</option>
+        <option value="YZ">YZ</option>
+        <For each={sketchPlanes()}>{(p, i) => <option value={`sk${i()}`}>{p.label}</option>}</For>
+        <Show when={planeValue() === "custom"}>
+          <option value="custom">{s3.work.mode === "custom" ? s3.work.label : ""}</option>
+        </Show>
+        <option value="pick">{t("s3d.pickPlane")}</option>
+      </select>
+    </label>
+  );
+}
+
+/**
+ * Groups of the 3D sketch ribbon for the shared editable ribbon (user layout "sketch3d"). Stable ids = shortcut
+ * actions; no data-action on the buttons, as before: their colour marks stay keyed by icon (ribbonMarks.ts).
+ */
+export const S3D_SPECS: RibbonGroupSpec[] = [
+  {
+    id: "draw",
+    label: () => t("s3d.g.draw"),
+    stacked: true,
+    items: TOOLS.map((b) => ({
+      id: b.action,
+      label: () => t(b.label),
+      icon: b.icon,
+      run: () => setTool(b.tool),
+      pressed: () => s3.tool === b.tool,
+      title: () => shortcutTitle(t(b.label), b.action),
+      preview: previewUrl(b.action),
+    })),
+  },
+  {
+    id: "plane",
+    label: () => t("s3d.g.plane"),
+    buttonsClass: "s3-plane-group",
+    lead: PlaneSelect,
+    items: [
+      {
+        id: "sketch3d.plane",
+        label: () => t("s3d.pickPlane"),
+        icon: PICK_PLANE_ICON,
+        run: () => setTool("plane"),
+        pressed: () => s3.tool === "plane",
+        title: () => t("s3d.pickPlaneHint"),
+      },
+      { id: "sketch3d.lookAt", label: () => t("s3d.normalView"), icon: LOOK_AT_ICON, run: lookAtPlane, title: () => shortcutTitle(t("s3d.normalView"), "sketch3d.lookAt") },
+    ],
+  },
+  {
+    id: "constraints",
+    label: () => t("s3d.g.constraints"),
+    stacked: true,
+    items: CONSTRAINTS.map((b) => ({
+      id: b.action,
+      label: () => t(b.label),
+      icon: b.icon,
+      run: () => constrain(b.cmd),
+      disabled: () => !canConstrain(b.cmd),
+      title: () => shortcutTitle(t(b.label), b.action),
+      preview: previewUrl(b.action),
+    })),
+  },
+  {
+    id: "exit",
+    label: () => t("s3d.title"),
+    items: [
+      { id: "sketch3d.finish", label: () => t("s3d.finish"), icon: FINISH_ICON, run: finishSketch3D, title: () => shortcutTitle(t("s3d.finish"), "sketch3d.confirm") },
+      { id: "sketch3d.cancelSketch", label: () => t("s3d.cancel"), icon: CANCEL_ICON, run: cancelSketch3D, title: () => shortcutTitle(t("s3d.cancel"), "sketch3d.cancel") },
+    ],
+  },
+];
+
 /** 3D sketch ribbon (replaces the assembly ribbon during editing). */
 export function Sketch3DRibbon() {
-  return (
-    <div class="ribbon-body">
-      <div class="ribbon-group">
-        <div class="ribbon-buttons stacked">
-          <For each={TOOLS}>
-            {(b) => (
-              <button
-                class="ribbon-btn"
-                classList={{ pressed: s3.tool === b.tool }}
-                title={previewUrl(b.action) ? undefined : shortcutTitle(t(b.label), b.action)}
-                data-preview={previewUrl(b.action)}
-                data-preview-label={shortcutTitle(t(b.label), b.action)}
-                onClick={() => setTool(b.tool)}
-              >
-                <span class="icon" innerHTML={b.icon} />
-                <span>{t(b.label)}</span>
-              </button>
-            )}
-          </For>
-        </div>
-        <div class="ribbon-group-label">{t("s3d.g.draw")}</div>
-      </div>
-      <div class="ribbon-group">
-        <div class="ribbon-buttons s3-plane-group">
-          <label class="s3-plane-select">
-            <span>{t("s3d.workPlane")}</span>
-            <select value={planeValue()} onChange={(e) => onPlaneChange(e.currentTarget.value)} aria-label={t("s3d.workPlane")}>
-              <option value="auto">{t("s3d.auto")}</option>
-              <option value="XY">XY</option>
-              <option value="XZ">XZ</option>
-              <option value="YZ">YZ</option>
-              <For each={sketchPlanes()}>{(p, i) => <option value={`sk${i()}`}>{p.label}</option>}</For>
-              <Show when={planeValue() === "custom"}>
-                <option value="custom">{s3.work.mode === "custom" ? s3.work.label : ""}</option>
-              </Show>
-              <option value="pick">{t("s3d.pickPlane")}</option>
-            </select>
-          </label>
-          <button
-            class="ribbon-btn"
-            classList={{ pressed: s3.tool === "plane" }}
-            title={t("s3d.pickPlaneHint")}
-            onClick={() => setTool("plane")}
-          >
-            <span class="icon" innerHTML={svg('<path d="M3 16 9 8h12l-6 8z"/><path d="m12 3 2 4-4 0z" fill="currentColor"/>')} />
-            <span>{t("s3d.pickPlane")}</span>
-          </button>
-          <button class="ribbon-btn" title={shortcutTitle(t("s3d.normalView"), "sketch3d.lookAt")} onClick={lookAtPlane}>
-            <span class="icon" innerHTML={svg('<path d="M3 16 9 8h12l-6 8z"/><path d="M12 12V2M9 5l3-3 3 3"/>')} />
-            <span>{t("s3d.normalView")}</span>
-          </button>
-        </div>
-        <div class="ribbon-group-label">{t("s3d.g.plane")}</div>
-      </div>
-      <div class="ribbon-group">
-        <div class="ribbon-buttons stacked">
-          <For each={CONSTRAINTS}>
-            {(b) => (
-              <button
-                class="ribbon-btn"
-                disabled={!canConstrain(b.cmd)}
-                title={previewUrl(b.action) ? undefined : shortcutTitle(t(b.label), b.action)}
-                data-preview={previewUrl(b.action)}
-                data-preview-label={shortcutTitle(t(b.label), b.action)}
-                onClick={() => constrain(b.cmd)}
-              >
-                <span class="icon" innerHTML={b.icon} />
-                <span>{t(b.label)}</span>
-              </button>
-            )}
-          </For>
-
-        </div>
-        <div class="ribbon-group-label">{t("s3d.g.constraints")}</div>
-      </div>
-      <div class="ribbon-group">
-        <div class="ribbon-buttons">
-          <button class="ribbon-btn" title={shortcutTitle(t("s3d.finish"), "sketch3d.confirm")} onClick={finishSketch3D}>
-            <span class="icon" innerHTML={svg('<path d="m5 12 5 5 9-10"/>')} />
-            <span>{t("s3d.finish")}</span>
-          </button>
-          <button class="ribbon-btn" title={shortcutTitle(t("s3d.cancel"), "sketch3d.cancel")} onClick={cancelSketch3D}>
-            <span class="icon" innerHTML={svg('<path d="M6 6l12 12M18 6 6 18"/>')} />
-            <span>{t("s3d.cancel")}</span>
-          </button>
-        </div>
-        <div class="ribbon-group-label">{t("s3d.title")}</div>
-      </div>
-    </div>
-  );
+  return <RibbonEditable bench="sketch3d" groups={S3D_SPECS} />;
 }

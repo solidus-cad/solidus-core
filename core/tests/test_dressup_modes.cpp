@@ -127,3 +127,29 @@ TEST_CASE("chamfer: two distances, distance and angle", "[dressup]") {
   CHECK(errorOf(e.recompute(document({box(), chamfer({{"distance", 2.0}, {"angle", 95.0}, {"mode", "distanceAngle"}, {"flip", "no"}})})), "ch") ==
         "L'angle du chanfrein doit être compris entre 0 et 90°");
 }
+
+TEST_CASE("chamfer over the whole depth of the neighbouring face: done (face kept as a sliver), or an explicit message", "[dressup]") {
+  Engine e;
+  // Front top edge of the 100 × 60 × 40 block, 40 on the front face (its whole height) and 10 on the top: the front face
+  // disappears; the removed prism is ½ × 40 × 10 × 100.
+  Json full = feature("ch", "chamfer", {{"distance", 10.0}, {"distance2", 40.0}, {"mode", "twoDistances"}, {"flip", "no"}});
+  full["refs"] = frontTopEdge();
+  Json fullFlip = full;
+  fullFlip["params"]["flip"] = "yes";
+  for (const Json& f : {full, fullFlip}) {
+    const RecomputeOutput r = e.recompute(document({box(), f}));
+    const std::string err = errorOf(r, "ch");
+    if (err.empty()) {
+      CHECK_THAT(kBlock - r.mass->volume, WithinRel(0.5 * 40 * 10 * 100, 1e-3));
+    } else {
+      CHECK(err.rfind("Le chanfrein a échoué : la distance", 0) == 0);
+    }
+  }
+  // Equal distances of 40 on the front top edge: the whole front face; one of the two outcomes as well.
+  Json equal = feature("ch", "chamfer", {{"distance", 40.0}});
+  equal["refs"] = frontTopEdge();
+  const RecomputeOutput r = e.recompute(document({box(), equal}));
+  const std::string err = errorOf(r, "ch");
+  if (err.empty()) CHECK_THAT(kBlock - r.mass->volume, WithinRel(0.5 * 40 * 40 * 100, 1e-3));
+  else CHECK(err.rfind("Le chanfrein a échoué : la distance", 0) == 0);
+}

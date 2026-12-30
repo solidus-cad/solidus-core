@@ -13,6 +13,7 @@
 #include <gp_XYZ.hxx>
 
 #include <array>
+#include <utility>
 #include <vector>
 
 namespace cad {
@@ -52,6 +53,15 @@ struct SheetState {
     ZoneGeo geo;
   };
   std::vector<Zone> zones;
+  /// Lances (slits of the louvres): cut lines without width in the flat pattern (world frame of the flat pattern).
+  std::vector<std::pair<gp_XYZ, gp_XYZ>> lances;
+  /// Stamped forms (louvres), in the flat frame with the fold of their plate: when the body is rebuilt, `window` is
+  /// removed from the plate and `solid` added.
+  struct Form {
+    TopoDS_Shape window, solid;
+    gp_Trsf fold;
+  };
+  std::vector<Form> forms;
   /// Body flattened (sheetFlat): the following features apply to the flat pattern.
   bool flattened = false;
 };

@@ -1,13 +1,15 @@
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { Dynamic } from "solid-js/web";
 import { t } from "../i18n.ts";
 import { activate, closeDocument, draggedDoc, isDirty, newAssembly, newPart, previewOf, ws } from "../workspace.ts";
 import { moduleEnabled } from "../plugins/modules.ts";
-import { docKind, docKinds } from "../host.ts";
+import { contributions, docKind, docKinds } from "../host.ts";
 import { openContextMenu } from "./ContextMenu.tsx";
 import { requireFeature } from "../license.ts";
 import { openCheckpointCreate, openCheckpointList } from "./CheckpointDialog.tsx";
 import { HOME_ICON, hideHome, homeActive, showHome } from "../home/home.ts";
 import { templateFromDoc } from "../docfiles/templates.ts";
+import { sendToPhone } from "../share/phone.ts";
 
 const KIND_ICON: Record<string, string> = { part: "◇", assembly: "⧉" };
 const KIND_LABEL = { part: "ws.part", assembly: "ws.assembly" } as const;
@@ -112,12 +114,14 @@ export function DocTabs() {
                         { label: t("ckpt.versionsMenu"), run: () => openCheckpointList(e.id) },
                       ]),
                   { label: t("tpl.add"), run: () => void templateFromDoc(e.id) },
+                  ...(e.kind === "part" || e.kind === "assembly" || e.kind === "drawing" ? [{ label: t("cmd.phone"), run: () => void sendToPhone(e.id) }] : []),
                   { label: t("ws.close"), run: () => void closeDocument(e.id) },
                 ])
               }
             >
               <span class="doc-kind">{kindIcon(e.kind)}</span>
               <span class="doc-tab-name">{e.name}</span>
+              <For each={contributions("docTabBadges")}>{(b) => <Dynamic component={b.component} docId={e.id} />}</For>
               <Show when={isDirty(e.id)}>
                 <span class="dirty" title={t("ws.modified")}>
                   •

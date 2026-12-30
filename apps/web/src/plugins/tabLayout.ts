@@ -5,6 +5,8 @@ import type { I18nText } from "@solidus-cad/sdk";
  * ribbon body), with the icon in front of each name.
  *
  * Each step only uses what the steps to its left produce:
+ *  -1. Project       Project (versioned project module): the projects, their architecture and their discussion,
+ *                    first, before what they are made of; shown only to who has a project.
  *   0. Design        Part, Sheet metal, Surfaces, Mesh (+ contextual Sketch): they make parts.
  *   1. Assembly      Assembly (+ 3D sketch, Frame): puts the parts together.
  *   2. Simulation    Structures, FEM, Flow, Motion: check a part or an assembly.
@@ -40,6 +42,7 @@ export const MODULE_ICONS: Record<string, string> = {
   measure: svg('<path d="M3 15L15 3l6 6L9 21z"/><path d="M7 11l2 2M10 8l2 2M13 5l2 2"/>'),
   plm: svg('<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9M10 13h4"/>'),
   motion: svg('<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="12" r="2.5"/><path d="M8.5 12h7M13 9l3 3-3 3"/>'),
+  project: svg('<path d="M3 7.5V18a1.5 1.5 0 0 0 1.5 1.5h15A1.5 1.5 0 0 0 21 18V9a1.5 1.5 0 0 0-1.5-1.5h-8L9.5 5H4.5A1.5 1.5 0 0 0 3 6.5z"/><circle cx="9" cy="11.5" r="1.2"/><circle cx="9" cy="16.5" r="1.2"/><circle cx="15" cy="12.5" r="1.2"/><path d="M9 12.7v2.6M15 13.7c0 1.6-1.2 2.3-4.6 2.7"/>'),
   plugin: svg('<path d="M9 3h6v4h-6zM5 7h14v5H5zM8 12v5a4 4 0 0 0 8 0v-5M12 21v-2"/>'),
 };
 
@@ -51,6 +54,9 @@ export interface TabPlace {
 
 /** Place of the known tabs: by tab id; announced tabs ("soon:x") take the place of the real tab. */
 const PLACES: Record<string, TabPlace> = {
+  // Single tab of its step, at the far left (step -1: never grouped, its own name in the header row).
+  project: { group: -1, order: 0, icon: "project" },
+
   "bench:part": { group: 0, order: 0, icon: "part" },
   sketch: { group: 0, order: 1, icon: "sketch" },
   "bench:sheetmetal": { group: 0, order: 2, icon: "sheetmetal" },

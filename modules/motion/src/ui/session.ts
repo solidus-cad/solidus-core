@@ -91,14 +91,30 @@ export function startMotion(): void {
       commitAsm((a) => void (a.motion = [...(a.motion ?? []), created]));
       s = created;
     }
-    setWs({ motion: { studyId: s.id }, gizmo: "none", mateDraft: null });
-    onLeaveAssembly(finishMotion);
-    setMs({ time: 0, playing: false, track: null, key: null, mate: null });
-    setDisplayPose((a) => {
-      const f = frames[frameAt(study() ?? s!, ms.time)];
-      return f ? posed(a, f.pose) : a;
-    });
+    show(s);
   });
+}
+
+/** Displays a study (playback state reset, the assembly posed by its frames). */
+function show(s: MotionStudy): void {
+  setWs({ motion: { studyId: s.id }, gizmo: "none", mateDraft: null });
+  onLeaveAssembly(finishMotion);
+  setMs({ time: 0, playing: false, track: null, key: null, mate: null });
+  setDisplayPose((a) => {
+    const f = frames[frameAt(study() ?? s, ms.time)];
+    return f ? posed(a, f.pose) : a;
+  });
+}
+
+/**
+ * Viewer mode (phone, read-only document): replays a study of the assembly without the workbench, without creating
+ * one and without a license check (watching is free; nothing is modified).
+ */
+export function viewStudy(id: string): void {
+  const s = ws.asm?.motion?.find((x) => x.id === id);
+  if (!s || ws.sketch3d || ws.frame) return;
+  if (ws.motion) return selectStudy(id);
+  show(s);
 }
 
 /** Closes the workbench: the assembly returns to its modeling position. */

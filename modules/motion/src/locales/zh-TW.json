@@ -91,5 +91,9 @@
  "mot.g.explode": "爆炸",
  "mot.explodeView": "爆炸圖",
  "mot.explodePlay": "重播爆炸",
- "mot.explodeAssemble": "重新組裝"
+ "mot.explodeAssemble": "重新組裝",
+ "mot.vwTab": "Motion",
+ "mot.vwComputing": "正在計算影格… {n}/{total}",
+ "mot.vwNone": "此組件沒有運動研究。",
+ "mot.vwReadOnly": "唯讀:研究請在 cadycam 中編輯。"
 }

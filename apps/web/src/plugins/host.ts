@@ -85,9 +85,14 @@ export function createHostApi(manifest: PluginManifest, report: (e: unknown) => 
       async register(tab) {
         for (const g of tab.groups) for (const c of g.commands) if (!commandIds.has(c)) throw new PluginError(id, `onglet ${tab.id} : commande inconnue ${c}`);
         const tabId = `plugin:${fullId(tab.id)}`;
-        const groups = tab.groups.map((g) => ({ label: g.label, stacked: g.stacked, commands: g.commands.map((c) => ({ id: fullId(c) })) }));
+        const groups = tab.groups.map((g) => ({
+          id: typeof g.id === "string" && g.id ? g.id : undefined,
+          label: g.label,
+          stacked: g.stacked,
+          commands: g.commands.map((c) => ({ id: fullId(c) })),
+        }));
         const remove = tabRegistry.add(
-          pluginTab({ id: tabId, label: () => tx(tab.label), order: nextOrder++, docKinds: tab.docKinds?.length ? tab.docKinds : ["part"], body: () => createComponent(DeclarativeRibbon, { groups }) }),
+          pluginTab({ id: tabId, label: () => tx(tab.label), order: nextOrder++, docKinds: tab.docKinds?.length ? tab.docKinds : ["part"], body: () => createComponent(DeclarativeRibbon, { groups, bench: tabId }) }),
         );
         disposers.push(() => {
           if (pluginTabId() === tabId) setPluginTabId(null);

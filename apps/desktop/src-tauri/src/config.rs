@@ -1,5 +1,6 @@
-//! Settings read from `cad.config.toml` (root of the installation folder, see the template at the root of the repository).
-//! Any missing key takes its default value: a file from an older version remains valid.
+//! Settings read from `cad.config.toml` (root of the installation folder, see the template at the root of the repository;
+//! settings folder of the application on Linux and in the Microsoft Store edition, whose installation folder is
+//! read-only). Any missing key takes its default value: a file from an older version remains valid.
 
 use std::path::PathBuf;
 
@@ -63,10 +64,14 @@ pub struct Updates {
     pub check_on_startup: bool,
 }
 
-/// Package manager that installed the application and updates it (Flatpak, Snap, or a distribution package that ships
-/// `/usr/share/solidus/package-manager`, e.g. AUR): the built-in updater then stays off.
+/// Package manager that installed the application and updates it (Microsoft Store, Flatpak, Snap, or a distribution
+/// package that ships `/usr/share/solidus/package-manager`, e.g. AUR): the built-in updater then stays off.
 #[cfg_attr(not(feature = "official"), allow(dead_code))]
 pub fn package_manager() -> Option<String> {
+    // Microsoft Store (MSIX package or `store` build, see store.rs).
+    if crate::store::active() {
+        return Some("msstore".into());
+    }
     if std::env::var_os("FLATPAK_ID").is_some() {
         return Some("flatpak".into());
     }
@@ -151,36 +156,110 @@ pub struct Loaded {
     pub error: Option<String>,
 }
 
-/// Candidate files, from highest to lowest priority.
-fn candidates(app: &AppHandle) -> Vec<PathBuf> {
-    let mut list = Vec::new();
-    if let Some(p) = std::env::var_os("CAD_CONFIG") {
-        list.push(PathBuf::from(p));
-    }
-    let mut dirs = Vec::new();
-    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from)) {
-        dirs.push(dir);
-    }
-    // Linux: the installation folder (/usr/bin, /usr/lib/Solidus) is owned by root; settings live in ~/.config.
-    if cfg!(target_os = "linux") {
-        if let Ok(dir) = app.path().app_config_dir() {
-            dirs.push(dir);
+/// Folders that may hold the settings, and the folder where the user's file is created (Store edition only).
+struct Places {
+    /// `CAD_CONFIG`: file given explicitly.
+    env: Option<PathBuf>,
+    exe_dir: Option<PathBuf>,
+    config_dir: Option<PathBuf>,
+    resource_dir: Option<PathBuf>,
+    /// `tauri dev`: root of the repository.
+    dev_root: Option<PathBuf>,
+    linux: bool,
+    store: bool,
+}
+
+impl Places {
+    fn of(app: &AppHandle) -> Self {
+        Self {
+            env: std::env::var_os("CAD_CONFIG").map(PathBuf::from),
+            exe_dir: std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from)),
+            config_dir: app.path().app_config_dir().ok(),
+            resource_dir: app.path().resource_dir().ok(),
+            dev_root: cfg!(debug_assertions).then(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..")),
+            linux: cfg!(target_os = "linux"),
+            store: crate::store::active(),
         }
     }
-    if let Ok(dir) = app.path().resource_dir() {
-        dirs.push(dir);
+
+    /// Candidate files, from highest to lowest priority.
+    fn candidates(&self) -> Vec<PathBuf> {
+        let mut list: Vec<PathBuf> = self.env.iter().cloned().collect();
+        let mut dirs = Vec::new();
+        // Store edition: the settings folder comes first (the package folder is read-only and holds only the template).
+        if !self.store {
+            dirs.extend(self.exe_dir.clone());
+        }
+        // Linux: the installation folder (/usr/bin, /usr/lib/Solidus) is owned by root; settings live in ~/.config.
+        // Store: C:\Program Files\WindowsApps\… is read-only; settings live in %APPDATA%\<identifier>.
+        if self.linux || self.store {
+            dirs.extend(self.config_dir.clone());
+        }
+        dirs.extend(self.resource_dir.clone());
+        dirs.extend(self.dev_root.clone());
+        list.extend(dirs.iter().map(|d| d.join(FILE_NAME)));
+        // The template, wherever it is (the Store package has it in its resource folder).
+        if self.store {
+            dirs.extend(self.exe_dir.clone());
+        }
+        list.extend(dirs.iter().map(|d| d.join(DEFAULT_FILE_NAME)));
+        dedup(list)
     }
-    // `tauri dev`: the file at the root of the repository.
-    if cfg!(debug_assertions) {
-        dirs.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.."));
+
+    /// Store edition: the user's `cad.config.toml` in the settings folder, created once from the template (as the
+    /// NSIS installer does in the installation folder, windows/hooks.nsh). `None` elsewhere.
+    fn user_file(&self) -> Option<(PathBuf, Option<PathBuf>)> {
+        if !self.store || self.env.is_some() {
+            return None;
+        }
+        let file = self.config_dir.as_ref()?.join(FILE_NAME);
+        let template = [&self.resource_dir, &self.exe_dir].into_iter().flatten().map(|d| d.join(DEFAULT_FILE_NAME)).find(|p| p.is_file());
+        Some((file, template))
     }
-    list.extend(dirs.iter().map(|d| d.join(FILE_NAME)));
-    list.extend(dirs.iter().map(|d| d.join(DEFAULT_FILE_NAME)));
-    list
+}
+
+fn dedup(list: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::with_capacity(list.len());
+    for p in list {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// Creates `file` from `template` if it does not exist yet (never overwrites the user's settings).
+fn create_from_template(file: &std::path::Path, template: Option<&std::path::Path>) -> std::io::Result<bool> {
+    if file.exists() {
+        return Ok(false);
+    }
+    let Some(template) = template else { return Ok(false) };
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::copy(template, file)?;
+    Ok(true)
 }
 
 pub fn load(app: &AppHandle) -> Loaded {
-    let Some(path) = candidates(app).into_iter().find(|p| p.is_file()) else {
+    let places = Places::of(app);
+    if let Some((file, template)) = places.user_file() {
+        if let Err(e) = create_from_template(&file, template.as_deref()) {
+            eprintln!("[config] {}: {e}", file.display());
+        }
+    }
+    #[allow(unused_mut)]
+    let mut loaded = read_first(&places.candidates());
+    // Store edition: updates come from the Store, whatever the file says.
+    #[cfg(feature = "official")]
+    if places.store {
+        loaded.config.updates.enabled = false;
+    }
+    loaded
+}
+
+fn read_first(candidates: &[PathBuf]) -> Loaded {
+    let Some(path) = candidates.iter().find(|p| p.is_file()) else {
         return Loaded { config: Config::default(), error: None };
     };
     let parsed = std::fs::read_to_string(&path)
@@ -195,5 +274,77 @@ pub fn load(app: &AppHandle) -> Loaded {
                 path.display()
             )),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn places(store: bool, linux: bool) -> Places {
+        Places {
+            env: None,
+            exe_dir: Some(PathBuf::from("/inst")),
+            config_dir: Some(PathBuf::from("/cfg")),
+            resource_dir: Some(PathBuf::from("/inst")),
+            dev_root: None,
+            linux,
+            store,
+        }
+    }
+
+    fn strs(list: Vec<PathBuf>) -> Vec<String> {
+        list.into_iter().map(|p| p.to_string_lossy().replace('\\', "/")).collect()
+    }
+
+    #[test]
+    fn nsis_reads_the_installation_folder_first() {
+        assert_eq!(strs(places(false, false).candidates()), ["/inst/cad.config.toml", "/inst/cad.config.default.toml"]);
+        assert!(places(false, false).user_file().is_none());
+    }
+
+    #[test]
+    fn linux_reads_the_installation_folder_then_the_settings_folder() {
+        assert_eq!(
+            strs(places(false, true).candidates()),
+            ["/inst/cad.config.toml", "/cfg/cad.config.toml", "/inst/cad.config.default.toml", "/cfg/cad.config.default.toml"]
+        );
+    }
+
+    #[test]
+    fn store_reads_the_settings_folder_first_and_creates_the_file_there() {
+        let p = places(true, false);
+        assert_eq!(strs(p.candidates()), ["/cfg/cad.config.toml", "/inst/cad.config.toml", "/cfg/cad.config.default.toml", "/inst/cad.config.default.toml"]);
+        let (file, _) = p.user_file().unwrap();
+        assert_eq!(file, PathBuf::from("/cfg").join(FILE_NAME));
+    }
+
+    #[test]
+    fn explicit_file_comes_first_and_is_never_created() {
+        let mut p = places(true, false);
+        p.env = Some(PathBuf::from("/x/my.toml"));
+        assert_eq!(strs(p.candidates())[0], "/x/my.toml");
+        assert!(p.user_file().is_none());
+    }
+
+    #[test]
+    fn user_file_created_once_from_the_template() {
+        let dir = std::env::temp_dir().join(format!("cad-config-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let template = dir.join("inst").join(DEFAULT_FILE_NAME);
+        std::fs::create_dir_all(template.parent().unwrap()).unwrap();
+        std::fs::write(&template, "[ui]\nlanguage = \"en\"\n").unwrap();
+        let file = dir.join("cfg").join(FILE_NAME);
+        assert!(create_from_template(&file, Some(&template)).unwrap());
+        std::fs::write(&file, "[ui]\nlanguage = \"fr\"\n").unwrap();
+        // Second start: the user's settings are kept.
+        assert!(!create_from_template(&file, Some(&template)).unwrap());
+        assert!(std::fs::read_to_string(&file).unwrap().contains("fr"));
+        // No template: nothing created, defaults apply.
+        assert!(!create_from_template(&dir.join("other").join(FILE_NAME), None).unwrap());
+        let loaded = read_first(&[file.clone()]);
+        assert_eq!(loaded.config.ui.language, "fr");
+        assert!(loaded.error.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

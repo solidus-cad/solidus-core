@@ -31,7 +31,7 @@ const moduleGroups = (bench: string) =>
   contributions("benchRibbonGroups")
     .filter((g) => g.bench === bench)
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
-    .map((g) => g.group);
+    .map((g) => ({ ...g.group, id: g.group.id ?? `m:${g.id}` }));
 
 /** Built-in part workbenches, at the head of the ribbon; those of plugins come after the built-in workbenches. */
 const BUILTIN_BENCHES = ["part", "sheetmetal"];
@@ -53,7 +53,7 @@ function benchTab(b: Bench, index: number): RibbonTab {
       // From an assembly or a drawing: the part linked to the displayed document.
       openLinkedPart();
     },
-    body: () => <DeclarativeRibbon groups={[...b.ribbon, ...moduleGroups(b.id)]} />,
+    body: () => <DeclarativeRibbon bench={`bench:${b.id}`} groups={[...b.ribbon, ...moduleGroups(b.id)]} />,
     owns: () => activeKind() === "part" && !editingSketch() && partBenchId() === b.id,
     needs: () => benchFeature(b.id),
   };

@@ -91,5 +91,9 @@
  "mot.g.explode": "Explosionado",
  "mot.explodeView": "Vista explosionada",
  "mot.explodePlay": "Reproducir el explosionado",
- "mot.explodeAssemble": "Volver a montar"
+ "mot.explodeAssemble": "Volver a montar",
+ "mot.vwTab": "Motion",
+ "mot.vwComputing": "Calculando imágenes… {n}/{total}",
+ "mot.vwNone": "Este ensamblaje no tiene estudio de movimiento.",
+ "mot.vwReadOnly": "Solo lectura: los estudios se editan en cadycam."
 }

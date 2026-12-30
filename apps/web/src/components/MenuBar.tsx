@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
-import { commandById, commands, menuItems, menus, runCommand } from "../commands.ts";
+import { commandById, menuItems, menus, runCommand } from "../commands.ts";
 import { formatShortcuts } from "../keymap/keymap.ts";
 import { t } from "../i18n.ts";
 import { state } from "../store.ts";
@@ -14,6 +14,7 @@ import { contributions } from "../host.ts";
 import { productName } from "../edition.ts";
 import { titleBar } from "../desktop.ts";
 import { useWindowFocus, WindowControls } from "./TitleBar.tsx";
+import { searchEntries, type SearchEntry } from "./searchCommands.ts";
 
 /** Undo/redo of the active workbench (part, sketch, drawing, assembly…): common keymap actions. */
 const HISTORY = [
@@ -60,7 +61,7 @@ export function MenuBar(props: { searchRef: (el: HTMLInputElement) => void }) {
   const results = createMemo(() => {
     const q = normalize(query().trim());
     if (!q) return [];
-    return commands().filter((c) => normalize(c.label()).includes(q)).slice(0, 10);
+    return searchEntries().filter((c) => normalize(c.label()).includes(q)).slice(0, 10);
   });
 
   /** Search abandoned without choosing a command (non-empty query). */
@@ -74,6 +75,15 @@ export function MenuBar(props: { searchRef: (el: HTMLInputElement) => void }) {
     setOpen(null);
     setQuery("");
     runCommand(id);
+  };
+
+  /** Search result: a command goes through runCommand (event, enabled), the rest runs as its button does. */
+  const choose = (e: SearchEntry) => {
+    if (commandById.get(e.id)) return run(e.id);
+    if (query().trim()) emit({ type: "search", query: query().trim().slice(0, 60), results: results().length, chosen: e.id });
+    setOpen(null);
+    setQuery("");
+    e.run();
   };
 
   return (
@@ -106,6 +116,7 @@ export function MenuBar(props: { searchRef: (el: HTMLInputElement) => void }) {
           {(menu, i) => (
             <div class="menu">
               <button
+                data-menu={menu.label}
                 classList={{ active: open() === i() }}
                 onClick={() => setOpen(open() === i() ? null : i())}
                 onPointerEnter={() => open() !== null && setOpen(i())}
@@ -215,7 +226,7 @@ export function MenuBar(props: { searchRef: (el: HTMLInputElement) => void }) {
             const list = results();
             if (e.key === "ArrowDown") setHighlight((h) => Math.min(h + 1, list.length - 1));
             else if (e.key === "ArrowUp") setHighlight((h) => Math.max(h - 1, 0));
-            else if (e.key === "Enter" && list[highlight()]) run(list[highlight()]!.id);
+            else if (e.key === "Enter" && list[highlight()]) choose(list[highlight()]!);
             else if (e.key === "Escape") {
               abandonSearch();
               e.currentTarget.blur();
@@ -227,9 +238,9 @@ export function MenuBar(props: { searchRef: (el: HTMLInputElement) => void }) {
             <For each={results()}>
               {(c, i) => (
                 <li>
-                  <button classList={{ hl: i() === highlight() }} onClick={() => run(c.id)}>
+                  <button classList={{ hl: i() === highlight() }} onClick={() => choose(c)}>
                     <span>{c.label()}</span>
-                    <kbd>{formatShortcuts(c.id)}</kbd>
+                    <kbd>{(c.shortcut && formatShortcuts(c.shortcut)) || c.mark || ""}</kbd>
                   </button>
                 </li>
               )}

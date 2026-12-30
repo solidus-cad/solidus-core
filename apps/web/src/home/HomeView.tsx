@@ -133,6 +133,8 @@ export function HomeView() {
               <Tile icon={ICONS.open} label={t("cmd.open")} sub={t("home.openSub")} run={() => (homeEvent("open"), void openDocument())} />
               <Tile icon={ICONS.import} label={t("cmd.import")} sub={t("home.importSub")} run={() => (homeEvent("import"), void importDocument())} />
             </div>
+            {/* Sections of the modules (community projects…): high on the page, right under the tiles. */}
+            <For each={contributions("homeSections").slice().sort((a, b) => (a.order ?? 100) - (b.order ?? 100))}>{(c) => <Dynamic component={c.component} />}</For>
             <TemplateList />
             <Show when={recentFiles().length}>
               <div class="home-section-head">

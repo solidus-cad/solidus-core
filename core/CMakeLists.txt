@@ -72,6 +72,7 @@ add_library(cadcore STATIC
   part/surface.cpp
   part/surfedit.cpp
   part/thread.cpp
+  part/helix.cpp
   part/wrap.cpp
   part/sweep.cpp)
 target_include_directories(cadcore PUBLIC "${CMAKE_CURRENT_LIST_DIR}" "${CAD_THIRD_PARTY}/nlohmann_json/include")
@@ -108,7 +109,9 @@ if(CAD_BUILD_TESTS)
   target_include_directories(catch2 PUBLIC "${CAD_THIRD_PARTY}/catch2")
   add_executable(cadcore_tests tests/test_engine.cpp tests/test_naming.cpp tests/test_bodies.cpp tests/test_surface.cpp tests/test_solidify.cpp tests/test_spline.cpp tests/test_loft.cpp tests/test_fill.cpp tests/test_surfedit.cpp tests/test_analysis.cpp tests/test_draft.cpp tests/test_pull.cpp tests/test_rib.cpp tests/test_dressup_modes.cpp tests/test_table_pattern.cpp tests/test_pattern.cpp tests/test_mesh.cpp tests/test_meshedit.cpp tests/test_meshsolid.cpp tests/test_meshtexture.cpp tests/test_reverse.cpp tests/test_recognize.cpp tests/test_sections.cpp tests/test_exchange.cpp tests/test_pmi.cpp tests/fixtures.cpp)
   # Part modeling, lot B (threads, wrap, direct editing).
-  target_sources(cadcore_tests PRIVATE tests/test_thread.cpp tests/test_wrap.cpp tests/test_directedit.cpp)
+  target_sources(cadcore_tests PRIVATE tests/test_thread.cpp tests/test_helix.cpp tests/test_wrap.cpp tests/test_directedit.cpp)
+  # Advanced sheet metal (hems, jogs, louvres, corner reliefs, sheet from a solid).
+  target_sources(cadcore_tests PRIVATE tests/test_sheetmetal.cpp)
   target_link_libraries(cadcore_tests PRIVATE cadcore catch2)
   if(EMSCRIPTEN)
     # Node executable: `node cadcore_tests.js`.

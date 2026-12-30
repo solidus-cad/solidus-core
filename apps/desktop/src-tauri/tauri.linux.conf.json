@@ -7,6 +7,8 @@
     ],
     "linux": {
       "deb": {
+        "conflicts": ["solidus", "solidus-community", "cadycam-2026.3"],
+        "replaces": ["solidus", "cadycam-2026.3"],
         "desktopTemplate": "linux/solidus.desktop",
         "files": {
           "/usr/share/doc/solidus/LICENSE": "../../../LICENSE",

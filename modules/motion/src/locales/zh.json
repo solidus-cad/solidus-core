@@ -91,5 +91,9 @@
  "mot.g.explode": "爆炸",
  "mot.explodeView": "爆炸图",
  "mot.explodePlay": "重放爆炸",
- "mot.explodeAssemble": "重新装配"
+ "mot.explodeAssemble": "重新装配",
+ "mot.vwTab": "Motion",
+ "mot.vwComputing": "正在计算帧… {n}/{total}",
+ "mot.vwNone": "此装配体没有运动算例。",
+ "mot.vwReadOnly": "只读:算例在 cadycam 中编辑。"
 }

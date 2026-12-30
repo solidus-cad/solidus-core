@@ -1,7 +1,7 @@
-import { For } from "solid-js";
 import { t, type TKey } from "../i18n.ts";
 import { confirmEdit } from "../store.ts";
 import { previewUrl } from "../components/HoverPreview.tsx";
+import { RibbonEditable, type RibbonGroupSpec } from "../components/RibbonEditable.tsx";
 import { shortcutTitle } from "../keymap/keymap.ts";
 import { registerActions, type ShortcutAction } from "../keymap/registry.ts";
 import {
@@ -59,8 +59,9 @@ const cons = (c: ConstraintCommand, label: TKey, text: string): Btn => ({
  * `stacked`: small buttons spread over 3 rows to shorten the ribbon.
  * Group without a label: attached to the next group (same visual block).
  */
-export const SKETCH_GROUPS: { label?: TKey; buttons: Btn[]; stacked?: boolean }[] = [
+export const SKETCH_GROUPS: { id: string; label?: TKey; buttons: Btn[]; stacked?: boolean }[] = [
   {
+    id: "draw",
     label: "sk.g.draw",
     stacked: true,
     buttons: [
@@ -78,6 +79,7 @@ export const SKETCH_GROUPS: { label?: TKey; buttons: Btn[]; stacked?: boolean }[
     ],
   },
   {
+    id: "constraints",
     label: "sk.g.constraints",
     stacked: true,
     buttons: [
@@ -95,9 +97,11 @@ export const SKETCH_GROUPS: { label?: TKey; buttons: Btn[]; stacked?: boolean }[
     ],
   },
   {
+    id: "smartDim",
     buttons: [dim(null, "sk.smartDim", svg('<path d="M4 8v8M20 8v8M4 12h16"/><path d="m7 10-3 2 3 2M17 10l3 2-3 2"/>'), "sketch.dim")],
   },
   {
+    id: "dimensions",
     label: "sk.g.dimensions",
     stacked: true,
     buttons: [
@@ -107,6 +111,7 @@ export const SKETCH_GROUPS: { label?: TKey; buttons: Btn[]; stacked?: boolean }[
     ],
   },
   {
+    id: "tools",
     label: "sk.g.tools",
     stacked: true,
     buttons: [
@@ -124,6 +129,7 @@ export const SKETCH_GROUPS: { label?: TKey; buttons: Btn[]; stacked?: boolean }[
     ],
   },
   {
+    id: "exit",
     label: "sk.g.exit",
     buttons: [{ label: "sk.finish", icon: svg('<path d="m5 12 5 5 9-10"/>'), run: confirmEdit, action: "global.confirm" }],
   },
@@ -185,36 +191,24 @@ registerActions([
   },
 ]);
 
+/** Groups of the sketch ribbon for the shared editable ribbon (user layout "sketch"). */
+const SKETCH_SPECS: RibbonGroupSpec[] = SKETCH_GROUPS.map((g) => ({
+  id: g.id,
+  label: g.label ? () => t(g.label!) : undefined,
+  joined: !g.label,
+  stacked: !!g.stacked,
+  items: g.buttons.map((b) => ({
+    id: b.action!,
+    label: () => t(b.label),
+    icon: b.icon,
+    run: b.run,
+    pressed: b.active,
+    title: () => shortcutTitle(t(b.label), b.action),
+    preview: b.action ? previewUrl(b.action) : undefined,
+    action: b.action,
+  })),
+}));
+
 export function SketchRibbon() {
-  return (
-    <div class="ribbon-body">
-      <For each={SKETCH_GROUPS}>
-        {(g) => (
-          <div class="ribbon-group" classList={{ joined: !g.label }}>
-            <div class="ribbon-buttons" classList={{ stacked: !!g.stacked, compact: !g.stacked && g.buttons.length > 6 }}>
-              <For each={g.buttons}>
-                {(b) => (
-                  <button
-                    class="ribbon-btn"
-                    classList={{ pressed: b.active?.() ?? false }}
-                    aria-pressed={b.active ? b.active() : undefined}
-                    // With a video preview, the native tooltip would duplicate it (the shortcut remains in the label).
-                    title={b.action && previewUrl(b.action) ? undefined : shortcutTitle(t(b.label), b.action)}
-                    data-preview={b.action ? previewUrl(b.action) : undefined}
-                    data-preview-label={shortcutTitle(t(b.label), b.action)}
-                    data-action={b.action}
-                    onClick={b.run}
-                  >
-                    <span class="icon" innerHTML={b.icon} />
-                    <span>{t(b.label)}</span>
-                  </button>
-                )}
-              </For>
-            </div>
-            <div class="ribbon-group-label">{g.label ? t(g.label) : "\u00a0"}</div>
-          </div>
-        )}
-      </For>
-    </div>
-  );
+  return <RibbonEditable bench="sketch" groups={SKETCH_SPECS} compactLarge />;
 }

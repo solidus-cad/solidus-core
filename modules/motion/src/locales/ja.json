@@ -91,5 +91,9 @@
  "mot.g.explode": "分解",
  "mot.explodeView": "分解図",
  "mot.explodePlay": "分解を再生",
- "mot.explodeAssemble": "組み立て直す"
+ "mot.explodeAssemble": "組み立て直す",
+ "mot.vwTab": "Motion",
+ "mot.vwComputing": "フレームを計算中… {n}/{total}",
+ "mot.vwNone": "このアセンブリにはモーションスタディがありません。",
+ "mot.vwReadOnly": "読み取り専用:スタディは cadycam で編集します。"
 }

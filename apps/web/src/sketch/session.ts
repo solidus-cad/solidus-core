@@ -5,6 +5,7 @@ import {
   evaluate,
   newId,
   sketchFrame,
+  derivedSketches,
   sketchToWorld,
   SKETCH_AXIS_H,
   SKETCH_AXIS_V,
@@ -1362,9 +1363,11 @@ function pruneNow(): void {
  */
 export function importSkeleton(sourceId: string): void {
   const sk = editingSketch();
+  // Derived sketch, axis or point (interface of another part, "derive" feature): its copy, in the part frame.
+  const derived = state.doc.features.flatMap((f) => derivedSketches(f)).find((x) => x.id === sourceId);
   const src = state.doc.features.find((f) => f.id === sourceId);
-  const solved = state.sketchInfos[sourceId]?.geometry ?? src?.sketch?.geometry;
-  if (!sk || !src?.sketch || !solved) return;
+  const solved = derived?.geometry ?? state.sketchInfos[sourceId]?.geometry ?? src?.sketch?.geometry;
+  if (!sk || (!src?.sketch && !derived) || !solved) return;
   const scope = parameterScope();
   const off = (expr: string) => {
     try {
@@ -1373,7 +1376,7 @@ export function importSkeleton(sourceId: string): void {
       return 0;
     }
   };
-  const from = sketchFrame(src.sketch.plane, off(src.sketch.plane.offset), datumFrame);
+  const from = derived ? derived.frame : sketchFrame(src!.sketch!.plane, off(src!.sketch!.plane.offset), datumFrame);
   const to = sketchFrame(sk.plane, off(sk.plane.offset), datumFrame);
   const pts = pointMap(solved);
   const map = (id: string) => {
@@ -1390,7 +1393,14 @@ export function importSkeleton(sourceId: string): void {
       s.geometry.push({ id: nid, type: "point", ...map(id) });
       return nid;
     };
+    // Isolated points of a derived reference (published point): taken over as points.
+    const used = new Set(solved.flatMap((g) => (g.type === "line" ? [g.p1, g.p2] : g.type === "circle" ? [g.c] : g.type === "arc" ? [g.c, g.start, g.end] : [])));
     for (const g of solved) {
+      if (derived && g.type === "point" && !used.has(g.id) && !already.has(g.id)) {
+        s.geometry.push({ id: newId(), type: "point", ...map(g.id), construction: true, projected: { kind: "sketch", sketch: sourceId, entity: g.id } });
+        count++;
+        continue;
+      }
       if (g.type === "point" || already.has(g.id)) continue;
       const projected = { kind: "sketch" as const, sketch: sourceId, entity: g.id };
       if (g.type === "line") s.geometry.push({ id: newId(), type: "line", p1: pt(g.p1), p2: pt(g.p2), construction: true, projected });

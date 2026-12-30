@@ -287,7 +287,7 @@ function valueOf(expr: string | undefined, fallback: number): number {
 function sheetRadius(id: string): number {
   const fs = state.doc.features;
   const at = fs.findIndex((x) => x.id === id);
-  for (let i = (at < 0 ? fs.length : at) - 1; i >= 0; i--) if (fs[i]!.type === "sheetBase") return valueOf(fs[i]!.params.radius, 2);
+  for (let i = (at < 0 ? fs.length : at) - 1; i >= 0; i--) if (fs[i]!.type === "sheetBase" || fs[i]!.type === "sheetFromSolid") return valueOf(fs[i]!.params.radius, 2);
   return NaN;
 }
 

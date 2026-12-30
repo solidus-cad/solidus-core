@@ -26,6 +26,10 @@ function contextFor(ext: AppExtension): AppExtensionContext {
         return libraryAccess()?.url ?? "";
       },
       accessToken: () => libraryAccess()?.accessToken() ?? null,
+      freshToken: async () => {
+        const a = libraryAccess();
+        return a?.freshToken ? a.freshToken() : (a?.accessToken() ?? null);
+      },
     },
     license: licenseProvider,
     settings: { read: readUserFile, write: writeUserFile },

@@ -91,5 +91,9 @@
  "mot.g.explode": "Rozstrzelenie",
  "mot.explodeView": "Widok rozstrzelony",
  "mot.explodePlay": "Odtwórz rozstrzelenie",
- "mot.explodeAssemble": "Złóż ponownie"
+ "mot.explodeAssemble": "Złóż ponownie",
+ "mot.vwTab": "Motion",
+ "mot.vwComputing": "Obliczanie klatek… {n}/{total}",
+ "mot.vwNone": "Ten zespół nie ma analizy ruchu.",
+ "mot.vwReadOnly": "Tylko do odczytu: analizy edytuje się w cadycam."
 }

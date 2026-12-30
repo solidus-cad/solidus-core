@@ -36,9 +36,9 @@ export interface BatchItem {
 const I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(unwrap(v))) as T;
 
-/** Sheet metal part: an active sheet base, before the rollback bar. */
+/** Sheet metal part: an active sheet base (or a solid turned into a sheet), before the rollback bar. */
 export function isSheetMetal(doc: PartDocument): boolean {
-  return doc.features.some((f, i) => i < doc.rollback && f.type === "sheetBase" && !f.suppressed);
+  return doc.features.some((f, i) => i < doc.rollback && (f.type === "sheetBase" || f.type === "sheetFromSolid") && !f.suppressed);
 }
 
 export const canExportDrawings = (): boolean => hasModuleAction("drawing.pdfOf");

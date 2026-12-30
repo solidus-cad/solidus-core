@@ -14,6 +14,8 @@ interface ParamBase {
   key: string;
   label: I18nText;
   default: string;
+  /** Value in force when the feature does not carry the parameter (document older than the parameter); `default` otherwise. */
+  absent?: string;
   /** Show the parameter only if another parameter has one of these values. */
   when?: ParamCondition;
 }
@@ -31,9 +33,14 @@ export function conditionMet(c: ParamCondition, value: (key: string) => string):
   return (c.is.includes(value(c.key)) && (!c.and || conditionMet(c.and, value))) || (!!c.or && conditionMet(c.or, value));
 }
 
+/** Value of a parameter that the feature does not carry. */
+export function absentValue(spec: { default: string; absent?: string } | undefined): string | undefined {
+  return spec?.absent ?? spec?.default;
+}
+
 /** Is a parameter shown for these feature parameters (missing values: defaults of `specs`)? */
-export function paramShown(spec: { when?: ParamCondition }, params: Record<string, string | undefined>, specs: readonly { key: string; default: string }[]): boolean {
-  return !spec.when || conditionMet(spec.when, (k) => params[k] ?? specs.find((s) => s.key === k)?.default ?? "");
+export function paramShown(spec: { when?: ParamCondition }, params: Record<string, string | undefined>, specs: readonly { key: string; default: string; absent?: string }[]): boolean {
+  return !spec.when || conditionMet(spec.when, (k) => params[k] ?? absentValue(specs.find((s) => s.key === k)) ?? "");
 }
 
 /** Readable form of a condition ("type=a|b & mode=c"). */
@@ -167,11 +174,24 @@ export interface Command {
   run(ctx: BenchContext): void;
 }
 
+/** Command group of a workbench ribbon. */
+export interface RibbonGroupDef {
+  /**
+   * Stable id of the group, key of the user ribbon layout (groups moved, renamed, tools placed in it). Optional: when
+   * absent, derived from the English label (changing that label then loses the user layout of the group).
+   */
+  id?: string;
+  label: I18nText;
+  commands: Command[];
+  /** `stacked`: small buttons spread over 3 rows to shorten the ribbon. */
+  stacked?: boolean;
+}
+
 /** A workbench is a plugin: it declares its features and its commands. */
 export interface Bench {
   id: string;
   label: I18nText;
   features: FeatureDefinition[];
   /** Command groups shown in the ribbon. */
-  ribbon: { label: I18nText; commands: Command[]; /** `stacked`: small buttons spread over 3 rows to shorten the ribbon. */ stacked?: boolean }[];
+  ribbon: RibbonGroupDef[];
 }

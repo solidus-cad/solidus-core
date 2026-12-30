@@ -50,7 +50,7 @@ fn executable_name() -> &'static str {
 }
 
 /// Folders where a dropped `cadmpeg` binary is picked up, in order: the one of the application, then its settings
-/// folder (Linux: the installation folder is owned by root).
+/// folder (Linux: the installation folder is owned by root; Store edition: read-only package folder).
 fn drop_dirs(app: &AppHandle) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from)) {
@@ -65,7 +65,8 @@ fn drop_dirs(app: &AppHandle) -> Vec<PathBuf> {
 /// The folder the import dialog tells the user to drop the binary in (created if missing).
 fn drop_dir(app: &AppHandle) -> Option<PathBuf> {
     let dirs = drop_dirs(app);
-    let dir = if cfg!(target_os = "linux") { dirs.last() } else { dirs.first() }?.clone();
+    // Linux and the Microsoft Store edition: the installation folder is read-only.
+    let dir = if cfg!(target_os = "linux") || crate::store::active() { dirs.last() } else { dirs.first() }?.clone();
     let _ = std::fs::create_dir_all(&dir);
     Some(dir)
 }

@@ -91,5 +91,9 @@
  "mot.g.explode": "Разнесение",
  "mot.explodeView": "Разнесённый вид",
  "mot.explodePlay": "Воспроизвести разнесение",
- "mot.explodeAssemble": "Собрать обратно"
+ "mot.explodeAssemble": "Собрать обратно",
+ "mot.vwTab": "Motion",
+ "mot.vwComputing": "Расчёт кадров… {n}/{total}",
+ "mot.vwNone": "У этой сборки нет исследования движения.",
+ "mot.vwReadOnly": "Только чтение: исследования редактируются в cadycam."
 }

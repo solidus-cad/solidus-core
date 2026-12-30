@@ -91,5 +91,9 @@
  "mot.g.explode": "مفكك",
  "mot.explodeView": "عرض مفكك",
  "mot.explodePlay": "إعادة تشغيل التفكيك",
- "mot.explodeAssemble": "إعادة التجميع"
+ "mot.explodeAssemble": "إعادة التجميع",
+ "mot.vwTab": "Motion",
+ "mot.vwComputing": "جارٍ حساب الإطارات… {n}/{total}",
+ "mot.vwNone": "لا توجد دراسة حركة لهذا التجميع.",
+ "mot.vwReadOnly": "للقراءة فقط: تُحرَّر الدراسات في cadycam."
 }

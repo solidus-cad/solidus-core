@@ -9,6 +9,8 @@ import {
   planeFrame,
   sketchToWorld,
   curveEnds,
+  derivedPlanes,
+  parseDerivedId,
   type Feature,
   type PartDocument,
   type Sketch3DData,
@@ -109,6 +111,16 @@ export function skeletonEntities(doc: PartDocument, solved: Record<string, Sketc
       const n = df.normal;
       out.push({ sketch: f.id, entity: "plane", label: f.name, kind: "plane", p: [o.x, o.y, o.z], d: [n.x, n.y, n.z] });
     }
+    // Planes derived from another part (Derive feature): constraint targets and interfaces the part may publish again.
+    if (f.type === "derive" && !f.suppressed && doc.features.indexOf(f) < doc.rollback) {
+      for (const [id, r] of derivedPlanes(f)) {
+        if (!r.frame) continue;
+        const o = r.frame.origin;
+        const n = r.frame.normal;
+        const it = f.derive?.snapshot?.items.find((x) => x.id === parseDerivedId(id)?.iface);
+        out.push({ sketch: id, entity: "plane", label: `${f.name} — ${it?.name ?? id}`, kind: "plane", p: [o.x, o.y, o.z], d: [n.x, n.y, n.z] });
+      }
+    }
     if (f.type !== "sketch" || f.suppressed || !solved[f.id]) continue;
     const frame = frameOf(doc, f.id);
     if (!frame) continue;
@@ -133,6 +145,28 @@ export function skeletonEntities(doc: PartDocument, solved: Record<string, Sketc
         p: [wa.x, wa.y, wa.z],
         d: [(wb.x - wa.x) / l, (wb.y - wa.y) / l, (wb.z - wa.z) / l],
       });
+    }
+  }
+  return out;
+}
+
+/**
+ * Points of the sketches of a part (points of the solved 2D sketches, points of the 3D sketches) in the part frame,
+ * with their sketch and their id; `only` keeps some sketches. Published as « point » interfaces.
+ */
+export function sketchPoints(doc: PartDocument, solved: Record<string, SketchSolveInfo>, only?: (f: Feature) => boolean): { sketch: string; entity: string; p: [number, number, number] }[] {
+  const out: { sketch: string; entity: string; p: [number, number, number] }[] = [];
+  for (const f of doc.features) {
+    if (f.suppressed || (only && !only(f))) continue;
+    const s3 = sketch3DOf(doc, f);
+    if (s3) for (const g of s3.geometry) if (g.type === "point") out.push({ sketch: f.id, entity: g.id, p: [g.x, g.y, g.z] });
+    const info = f.type === "sketch" ? solved[f.id] : undefined;
+    const frame = info ? frameOf(doc, f.id) : null;
+    if (!info || !frame) continue;
+    for (const g of info.geometry) {
+      if (g.type !== "point") continue;
+      const w = sketchToWorld(frame, g.x, g.y);
+      out.push({ sketch: f.id, entity: g.id, p: [w.x, w.y, w.z] });
     }
   }
   return out;

@@ -17,6 +17,9 @@
 //        (or of the body named) by the planes normal to `axis` at the heights `levels` from `origin`, points in the frame
 //        (origin + h·axis, xDir, axis × xDir), see analysis/sections.hpp. Errors beyond the budget start with
 //        "planarSections: too".
+//  { kind: "bodyBrep", body, matrix? }                       → { data: base64 binary BRep of the body (moved by the column-major
+//        4×4 `matrix`), names: [topological name per face, TopExp::MapShapes order], sig: geometric fingerprint (faces:
+//        area and center, rounded) }: body of a part derived by another one (derive feature, body mode).
 #include "analysis/meshregions.hpp"
 #include "analysis/recognize.hpp"
 #include "analysis/sections.hpp"
@@ -27,13 +30,20 @@
 #include "part/meshbody.hpp"
 
 #include <BRepBuilderAPI_Transform.hxx>
+#include <BRepGProp.hxx>
+#include <BinTools.hxx>
+#include <GProp_GProps.hxx>
+#include <TopExp.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
 #include <BRep_Builder.hxx>
 #include <TopoDS_Compound.hxx>
 
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <numbers>
+#include <sstream>
 #include <stdexcept>
 
 namespace cad {
@@ -66,6 +76,59 @@ Json stepPmi(const Engine& engine, std::string_view docId, const Json& req) {
   }
   if (!shape) throw std::runtime_error("Aucune géométrie à exporter");
   return exportStepPmi(*shape, req.contains("dims") ? req.at("dims") : Json::array());
+}
+
+std::string toBase64(const std::string& in) {
+  static const char* chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  out.reserve((in.size() + 2) / 3 * 4);
+  size_t i = 0;
+  for (; i + 2 < in.size(); i += 3) {
+    const uint32_t v = (uint8_t(in[i]) << 16) | (uint8_t(in[i + 1]) << 8) | uint8_t(in[i + 2]);
+    out += chars[(v >> 18) & 63];
+    out += chars[(v >> 12) & 63];
+    out += chars[(v >> 6) & 63];
+    out += chars[v & 63];
+  }
+  if (i < in.size()) {
+    const uint32_t v = (uint8_t(in[i]) << 16) | (i + 1 < in.size() ? uint8_t(in[i + 1]) << 8 : 0);
+    out += chars[(v >> 18) & 63];
+    out += chars[(v >> 12) & 63];
+    out += i + 1 < in.size() ? chars[(v >> 6) & 63] : '=';
+    out += '=';
+  }
+  return out;
+}
+
+/// Body of a part as derived by another one: binary BRep (no triangulation), face names, geometric fingerprint.
+Json bodyBrep(const TopoDS_Shape& source, const TopoNames& names, const Json& req) {
+  const std::vector<std::string> faceNames = names.faceNames(source);
+  TopoDS_Shape shape = source;
+  if (req.contains("matrix") && req.at("matrix").is_array() && req.at("matrix").size() == 16) {
+    const Json& m = req.at("matrix");
+    gp_Trsf t;
+    t.SetValues(m[0].get<double>(), m[4].get<double>(), m[8].get<double>(), m[12].get<double>(), m[1].get<double>(), m[5].get<double>(),
+                m[9].get<double>(), m[13].get<double>(), m[2].get<double>(), m[6].get<double>(), m[10].get<double>(), m[14].get<double>());
+    // Copy of the geometry: same topology, faces in the same order (names by index).
+    shape = BRepBuilderAPI_Transform(source, t, true, false).Shape();
+  }
+  std::ostringstream bin;
+  BinTools::Write(shape, bin, Standard_False, Standard_False, BinTools_FormatVersion_CURRENT);
+  // Fingerprint: area and center of each face (rounded to 1e-4), which a recompute of the same geometry reproduces even
+  // when the bytes of the BRep differ (tolerances, order of the curves).
+  TopTools_IndexedMapOfShape faces;
+  TopExp::MapShapes(shape, TopAbs_FACE, faces);
+  std::string sig = std::to_string(faces.Extent());
+  char buf[96];
+  for (int i = 1; i <= faces.Extent(); i++) {
+    GProp_GProps g;
+    BRepGProp::SurfaceProperties(faces(i), g);
+    const gp_Pnt c = g.CentreOfMass();
+    auto r = [](double v) { const double x = std::round(v * 1e4) / 1e4; return x == 0 ? 0.0 : x; };
+    std::snprintf(buf, sizeof buf, ";%.4f,%.4f,%.4f,%.4f", r(g.Mass()), r(c.X()), r(c.Y()), r(c.Z()));
+    sig += buf;
+  }
+  return {{"data", toBase64(bin.str())}, {"names", faceNames}, {"sig", sig}};
 }
 
 }  // namespace
@@ -213,6 +276,16 @@ Json Engine::query(std::string_view docId, const Json& req) const {
         if (!b.solid() || !b.step || b.fromMesh)
           throw std::runtime_error("La reconnaissance de fonctions s'applique à un solide importé d'un fichier STEP (pas à un maillage ni à un solide converti)");
         return recognizeFeatures(b.body->shape);
+      }
+    throw std::runtime_error("Corps introuvable");
+  }
+
+  if (kind == "bodyBrep") {
+    const std::string wanted = req.value("body", "");
+    for (const BodyEntry& b : bodies)
+      if (b.id == wanted) {
+        if (b.body->kind == BodyKind::Mesh) throw std::runtime_error("Un corps maillé ne se dérive pas : convertissez-le d'abord en solide");
+        return bodyBrep(b.body->shape, b.body->names, req);
       }
     throw std::runtime_error("Corps introuvable");
   }

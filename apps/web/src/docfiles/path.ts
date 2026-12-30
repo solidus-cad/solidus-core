@@ -85,3 +85,18 @@ export function safeFileName(name: string): string {
   const s = name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/, "").trim();
   return s || "document";
 }
+
+/**
+ * `rel` resolved inside the folder `base`, or null when it would leave it: absolute path, drive or share, `~`, `..`,
+ * a URL, a NUL, or the project data (`.cadycam/`, `.git/`). For the paths given by the AI tools (MCP clients): they
+ * never reach a file outside the project folder or the document's folder.
+ */
+export function insideFolder(base: string, rel: string): string | null {
+  const r = String(rel ?? "").trim().replace(/\\/g, "/");
+  if (!r || r.includes("\0") || r.includes(":") || r.startsWith("~") || isAbsolute(r)) return null;
+  const segs = r.split("/").filter((s) => s && s !== ".");
+  if (!segs.length || segs.includes("..")) return null;
+  const first = segs[0]!.toLowerCase();
+  if (first === ".cadycam" || first === ".git") return null;
+  return join(base, segs.join("/"));
+}

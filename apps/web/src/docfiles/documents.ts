@@ -24,7 +24,7 @@ import {
 import { addUnloaded, isUnloadedIn, removeUnloaded, unloadedRefs } from "./unloaded.ts";
 import { readCheckpoints, writeCheckpoints } from "../checkpoints.ts";
 import { t } from "../i18n.ts";
-import { docAtPath, docFile, docFs, setDocFile, type FileFilter } from "./fs.ts";
+import { docAtPath, docFile, docFs, FileAccessError, outsideProjectSignal, setDocFile, type FileFilter } from "./fs.ts";
 import { basename, dirname, extname, join, relative, safeFileName } from "./path.ts";
 import { missingRefs, setMissing, type DocReference } from "./missing.ts";
 import { announceWrite, onFileWritten } from "./sync.ts";
@@ -95,9 +95,12 @@ const BUILTIN: Record<string, FileFilter> = { part: PART_FILTER, assembly: ASSEM
 const filterOf = (kind: Kind): FileFilter => BUILTIN[kind] ?? moduleOf(kind)!.filter;
 export const extOf = (kind: Kind) => `.${filterOf(kind).exts[0]}`;
 
+/** Is this document kind saved to its own file? */
+export const isFileKind = (k: string | undefined): k is Kind => !!k && !!(BUILTIN[k as Kind] || moduleOf(k as Kind));
+
 export const kindOf = (id: string): Kind | undefined => {
   const k = ws.entries.find((e) => e.id === id)?.kind;
-  return k && (BUILTIN[k] || moduleOf(k)) ? k : undefined;
+  return isFileKind(k) ? k : undefined;
 };
 
 /** Does the document save to its own file, with its references (saveDoc)? */
@@ -265,6 +268,8 @@ function waitsFor(reading: Reading, from: string, to: string, seen = new Set<str
 
 /** `ancestors`: files of the branch being opened, the one that references `path` last. */
 async function load(path: string, ancestors: Set<string>, reading: Reading): Promise<string | null> {
+  // Unfolded folder (`Name.vpart.d`, git): the document's file is `Name.vpart`, read from the folder while it is absent.
+  path = path.replace(/(\.(?:vpart|vasm|vdrw|vcam))\.d\/?$/i, "$1");
   const open = docAtPath(path);
   if (open && ws.entries.some((e) => e.id === open)) return open;
   if (ancestors.has(path)) return null; // circular reference
@@ -413,17 +418,24 @@ export async function loadAllReferences(owner: string): Promise<void> {
 // --- Enregistrement ------------------------------------------------------------------------------------------
 
 /**
- * Saves a document to its file; without a file (or `as`), asks where. An assembly or a module document saves
+ * Saves a document to its file; without a file (or `as`), asks where (unless `path` is given). An assembly or a module document saves
  * its modified parts and sub-assemblies first, and writes alongside it those that do not have a file yet.
  * False if the user cancels or if the write fails.
  */
-export async function saveDoc(id: string, opts: { as?: boolean } = {}): Promise<boolean> {
+export async function saveDoc(id: string, opts: { as?: boolean; dir?: string; name?: string; path?: string } = {}): Promise<boolean> {
   const kind = kindOf(id);
   if (!kind) return false;
   let path = docFile(id);
-  if (!path || opts.as) {
-    const chosen = await docFs.pickSave(safeFileName(nameOf(id)) + extOf(kind), filterOf(kind), path ? dirname(path) : undefined);
-    if (!chosen) return false;
+  // A path given by the caller (AI tools): written there, nothing asked.
+  if ((!path || opts.as) && opts.path) path = extname(opts.path) === extOf(kind) ? opts.path : opts.path + extOf(kind);
+  else if (!path || opts.as) {
+    const outside = outsideProjectSignal();
+    const chosen = await docFs.pickSave(safeFileName(opts.name ?? nameOf(id)) + extOf(kind), filterOf(kind), opts.dir ?? (path ? dirname(path) : undefined));
+    if (!chosen) {
+      // Never silent: cancelled, or no folder usable (web: the folder was not chosen or not authorised).
+      if (outsideProjectSignal() === outside) setMessage(t("file.notSaved").replace("{name}", nameOf(id)));
+      return false;
+    }
     path = extname(chosen) === extOf(kind) ? chosen : chosen + extOf(kind);
     const other = docAtPath(path);
     if (other && other !== id && ws.entries.some((e) => e.id === other)) {
@@ -441,9 +453,19 @@ export async function saveDoc(id: string, opts: { as?: boolean } = {}): Promise<
     if (kind === "assembly") void refreshMeshCaches(id).catch(() => undefined);
     return true;
   } catch (e) {
-    setMessage(`${t("file.writeError")} ${(e as Error).message ?? ""}`.trim());
+    setMessage(saveErrorText(e));
     return false;
   }
+}
+
+/** Reason of a failed save, in words the user can act on. */
+export function saveErrorText(e: unknown): string {
+  if (e instanceof FileAccessError) return t(e.code === "no-folder" ? "file.noFolder" : "file.noPermission");
+  const name = (e as DOMException)?.name;
+  if (name === "NotAllowedError" || name === "SecurityError") return t("file.noPermission");
+  if (name === "QuotaExceededError") return t("file.quota");
+  if (name === "NoModificationAllowedError" || name === "InvalidStateError") return t("file.busy");
+  return `${t("file.writeError")} ${(e as Error)?.message ?? ""}`.trim();
 }
 
 /** Free path next to a document for a part without a file: "Name.vpart", otherwise "Name (2).vpart"… */
@@ -503,7 +525,7 @@ onFileWritten((path) => {
  * unsaved changes (the user is warned instead). Parts and assemblies are reloaded in place, and an assembly's new
  * references are opened; the other documents (module documents: drawings…) are to be reopened.
  */
-async function reloadFile(path: string): Promise<void> {
+export async function reloadFile(path: string): Promise<void> {
   const id = docAtPath(path);
   if (!id || !ws.entries.some((e) => e.id === id)) return;
   const kind = kindOf(id);

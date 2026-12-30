@@ -1,3 +1,4 @@
+/// <reference path="../virtual-modules.d.ts" />
 import { unwrap } from "solid-js/store";
 import type { MeshPayload, PartDocument, RecomputeResult } from "@solidus-cad/sdk";
 import { pluginOwner } from "../plugins/features.ts";
@@ -87,7 +88,7 @@ function pluginVersions(doc: PartDocument): string {
 export function meshKey(doc: PartDocument): string {
   const root = unwrap(doc);
   const json = JSON.stringify(root, function (this: unknown, k: string, v: unknown) {
-    if (k === "analysis" || k === "pmi") return undefined;
+    if (k === "analysis" || k === "pmi" || k === "interfaces") return undefined;
     if (k === "id" && this === root) return undefined;
     return v;
   });
@@ -129,6 +130,20 @@ export function encodeMeshCache(doc: PartDocument, r: RecomputeResult, minDeflec
     offset += src.byteLength;
   }
   return out;
+}
+
+/** Key `mesh.bin` was computed with (header only, the arrays are not read); undefined if it is not a mesh.bin. */
+export function meshCacheKey(data: Uint8Array | undefined): string | undefined {
+  if (!data || data.length < 8) return undefined;
+  try {
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    if (view.getUint32(0, true) !== MAGIC) return undefined;
+    const length = view.getUint32(4, true);
+    const header = JSON.parse(new TextDecoder().decode(data.subarray(8, 8 + length))) as Partial<Header>;
+    return header.revision === MESH_CACHE_REVISION && typeof header.key === "string" ? header.key : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Reads `mesh.bin`; undefined if absent, damaged, or written by another revision of the meshing. */

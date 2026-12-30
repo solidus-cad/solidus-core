@@ -1,5 +1,5 @@
-import { assemblyDatumPlanes, IDENTITY, planeFrame, type AssemblyComponent, type AssemblyDocument, type Mate, type MateRef } from "@solidus-cad/sdk";
-import { expectedCopies, liaisonGraph, solveMates, syncPatternCopies, type LiaisonGraph, type PatternContext, type SolveResult } from "@solidus-cad/assembly";
+import { assemblyDatumPlanes, IDENTITY, planeFrame, skeletonDisplayOf, type AssemblyComponent, type AssemblyDocument, type Mate, type MateRef, type SkeletonDisplay } from "@solidus-cad/sdk";
+import { configurationState, expectedCopies, type ConfigurationState, liaisonGraph, solveMates, syncPatternCopies, type LiaisonGraph, type PatternContext, type SolveResult } from "@solidus-cad/assembly";
 
 /**
  * Solving an assembly with sub-assemblies:
@@ -67,27 +67,45 @@ export interface Leaf {
   name: string;
   hidden: boolean;
   skeleton: boolean;
+  /** Display of the bodies of a skeleton (see `skeletonDisplayOf`), absent: ordinary part. */
+  skeletonDisplay?: SkeletonDisplay;
   /** Occurrence color (that of the outermost colored occurrence on the path); absent: the part's. */
   color?: string;
+  /** Occurrence opacity (that of the outermost occurrence on the path that sets one); absent: the part's. */
+  opacity?: number;
 }
 
 /**
  * Parts of an occurrence, sub-assemblies expanded: each level applies the flexible positions
  * stored in the occurrence that contains it.
  */
-export function leavesOf(c: AssemblyComponent, getAsm: (id: string) => AssemblyDocument | undefined, world: Mat = c.matrix, prefix = "", depth = 0): Leaf[] {
+export function leavesOf(
+  c: AssemblyComponent,
+  getAsm: (id: string) => AssemblyDocument | undefined,
+  world: Mat = c.matrix,
+  prefix = "",
+  depth = 0,
+  within?: ConfigurationState | null,
+): Leaf[] {
   const key = prefix ? `${prefix}/${c.id}` : c.id;
-  // Suppressed by the active configuration: out of the display, the bill of materials and the drawings.
-  if (c.suppressed) return [];
-  if (!c.assemblyId) return [{ key, partId: c.partId, matrix: world, name: c.name, hidden: !!c.hidden, skeleton: !!c.skeleton, ...(c.color ? { color: c.color } : {}) }];
+  // Suppressed by the active configuration (or by the configuration of the sub-assembly that this occurrence of its
+  // parent uses): out of the display, the bill of materials and the drawings.
+  const own = c.pattern?.seed ?? c.id;
+  if (c.suppressed && !within) return [];
+  if (within?.suppressed.has(own)) return [];
+  const hiddenHere = within ? within.hidden.has(own) : !!c.hidden;
+  if (!c.assemblyId) return [{ key, partId: c.partId, matrix: world, name: c.name, hidden: hiddenHere, skeleton: !!c.skeleton, ...(c.skeleton ? { skeletonDisplay: skeletonDisplayOf(c) } : {}), ...(c.color ? { color: c.color } : {}), ...(c.opacity != null ? { opacity: c.opacity } : {}) }];
   const sub = getAsm(c.assemblyId);
   if (!sub || depth > 16) return [];
+  // Configuration of the sub-assembly named by this occurrence (nested configurations): its suppressed / hidden lists.
+  const state = configurationState(sub, within ? within.components[own] : c.configuration);
   return sub.components.flatMap((child) =>
-    leavesOf(child, getAsm, mul(world, localOf(c, child)), key, depth + 1).map((l) => ({
+    leavesOf(child, getAsm, mul(world, localOf(c, child)), key, depth + 1, state).map((l) => ({
       ...l,
       name: `${c.name} / ${l.name}`,
-      hidden: l.hidden || !!c.hidden,
+      hidden: l.hidden || hiddenHere,
       ...(c.color ? { color: c.color } : {}),
+      ...(c.opacity != null ? { opacity: c.opacity } : {}),
     })),
   );
 }

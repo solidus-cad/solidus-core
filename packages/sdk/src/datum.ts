@@ -2,6 +2,7 @@ import type { Expr, Feature } from "./document.ts";
 import { evaluate, type Scope } from "./expr.ts";
 import { planeFrame, type Vec3 } from "./sketch.ts";
 import type { V3 } from "./sketch3d.ts";
+import { derivedPlanes } from "./derive.ts";
 
 /**
  * Datum planes (construction planes) of a part or an assembly.
@@ -328,6 +329,8 @@ export function partDatumPlanes(features: readonly Feature[], scope: Scope): Map
     datum: (id) => out.get(id)?.frame,
   };
   for (const f of features) {
+    // Planes of a derive feature (interfaces of another part): their copy, in the frame of the part.
+    if (f.type === "derive") for (const [id, r] of derivedPlanes(f)) out.set(id, r);
     if (f.type !== "plane" || f.suppressed) continue;
     out.set(f.id, evalDatum(f.datum, ctx));
   }

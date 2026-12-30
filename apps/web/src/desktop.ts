@@ -12,7 +12,7 @@ export interface RuntimeConfig {
   desktop?: { version: string; /** Computer name (shown to other machines that share the licence). */ hostname?: string };
   library?: { url?: string; id?: string; retries?: number; /** Authentication service (GoTrue). */ authUrl?: string };
   ui?: { language?: "auto" | "fr" | "en" | "zh" | "ja" | "pt" | "de" | "es" | "it" | "pl" | "ru" | "ar" | "ko" | "tr" | "zh-TW" | "cs" };
-  /** managedBy: package manager that updates the application (flatpak, snap, aur…), built-in updater off. */
+  /** managedBy: package manager that updates the application (msstore = Microsoft Store, flatpak, snap, aur…), built-in updater off. */
   updates?: { enabled?: boolean; checkOnStartup?: boolean; managedBy?: string | null };
 }
 

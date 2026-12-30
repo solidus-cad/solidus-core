@@ -34,6 +34,12 @@ export interface MatePickOptions {
   anyEdge?: boolean;
 }
 
+/**
+ * Filter of the pickable elements: occurrence and constraint kind, then (third argument) the topological name of the
+ * element under the pointer (null: element without a name); without the third argument, a first sort by occurrence.
+ */
+export type MateAccept = (key: string, kind: MateRefKind, topo?: MateTopo | null) => boolean;
+
 export interface MatePickTarget {
   key: string;
   payload: MeshPayload;
@@ -109,7 +115,7 @@ export function mateEntityAt(
   ray: THREE.Ray,
   hit: { key: string; point: THREE.Vector3; triangle: number } | null,
   slack: number,
-  accept: (key: string, kind: MateRefKind) => boolean,
+  accept: MateAccept,
   opts?: MatePickOptions,
 ): MatePick | null {
   const anyEdge = !!opts?.anyEdge;
@@ -139,6 +145,7 @@ export function mateEntityAt(
           if (d <= VERTEX_PX && (!vertex || d < vertex.d) && depthOf(world[i]!) <= maxDepth) {
             const name = nameOf(m, "edge", e);
             const topo: MateTopo | undefined = name ? { element: "vertex", name, end: i === 0 ? "start" : "end" } : undefined;
+            if (!accept(t.key, "point", topo ?? null)) continue;
             vertex = { pick: { key: t.key, element: "vertex", index: -1, geom: { kind: "point", p: arr(pts[i]!), d: [0, 0, 1] }, topo }, d };
           }
         }
@@ -157,7 +164,8 @@ export function mateEntityAt(
       // Any edge (path of a pattern): the geometry only serves the highlight.
       const g = edgeGeom(m, e) ?? (anyEdge ? { kind: "axis" as const, p: arr(pts[0]!), d: arr(pts[1]!.clone().sub(pts[0]!).normalize()) } : null);
       const name = nameOf(m, "edge", e);
-      if (g && (anyEdge || accept(t.key, g.kind))) edge = { pick: { key: t.key, element: "edge", index: e, geom: g, topo: name ? { element: "edge", name } : undefined }, d: near };
+      const edgeTopo: MateTopo | null = name ? { element: "edge", name } : null;
+      if (g && (anyEdge || accept(t.key, g.kind, edgeTopo))) edge = { pick: { key: t.key, element: "edge", index: e, geom: g, topo: name ? { element: "edge", name } : undefined }, d: near };
     }
   }
   if (vertex) return vertex.pick;
@@ -168,5 +176,5 @@ export function mateEntityAt(
   const face = faceOfTriangle(target.payload, hit.triangle);
   const g = faceGeom(target.payload, face);
   const name = nameOf(target.payload, "face", face);
-  return g && accept(hit.key, g.kind) ? { key: hit.key, element: "face", index: face, geom: g, topo: name ? { element: "face", name } : undefined } : null;
+  return g && accept(hit.key, g.kind, name ? { element: "face", name } : null) ? { key: hit.key, element: "face", index: face, geom: g, topo: name ? { element: "face", name } : undefined } : null;
 }
