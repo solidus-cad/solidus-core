@@ -115,7 +115,7 @@ export function WhoSection(p: { onPick: (docId: string) => void }) {
                           <span class="prj-who-msg">« {d.message} »</span>
                         </Show>
                         <span class="prj-hint" title={date(d.since)}>
-                          {tt("who.since").replace("{days}", String(d.sinceDays))}
+                          {tt(d.sinceDays < 1 ? "who.sinceToday" : "who.since").replace("{days}", String(d.sinceDays))}
                         </span>
                         <Show when={d.dormant}>
                           <span class="prj-chip prj-who-asleep">{tt("who.dormant")}</span>

@@ -102,6 +102,9 @@
   font-weight: 600;
 }
 .doc-tab .prj-chip {
+  /* The document name stays readable: the chip shrinks first (ellipsis, full label in its title). */
+  flex: 0 100 auto;
+  min-width: 24px;
   margin-left: 4px;
   max-width: 140px;
   overflow: hidden;

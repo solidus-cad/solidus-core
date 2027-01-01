@@ -49,7 +49,7 @@ export function DiffText(p: { diff: ContentDiff | null; empty?: string }) {
 }
 
 /** Two pictures side by side: before (official version) and after (the copy). */
-export function BeforeAfter(p: { before: string | null; after: string | null }) {
+export function BeforeAfter(p: { before: string | null; after: string | null; afterLabel?: string }) {
   const pic = (src: string | null, label: string, id: string) => (
     <figure class="prj-pic" data-testid={id}>
       <Show when={src} fallback={<div class="prj-pic-none">{tt("edit.noPicture")}</div>}>
@@ -61,7 +61,7 @@ export function BeforeAfter(p: { before: string | null; after: string | null }) 
   return (
     <div class="prj-before-after">
       {pic(p.before, tt("edit.before"), "prj-pic-before")}
-      {pic(p.after, tt("edit.after"), "prj-pic-after")}
+      {pic(p.after, p.afterLabel ?? tt("edit.after"), "prj-pic-after")}
     </div>
   );
 }

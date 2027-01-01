@@ -44,6 +44,8 @@ import {
   unfoldedFileList,
   unfoldedPath,
   validRemoteUrl,
+  newReadme,
+  withReadmeBlock,
   type ConflictItem,
   type DocIssue,
   type FolderReader,
@@ -141,8 +143,20 @@ onDocWritten((path) => {
     .catch((e) => console.warn("derived cache:", path, e));
 });
 
-/** `.gitattributes` and `.gitignore` of the project root (lines the user added are kept). */
+/**
+ * README.md of the project root: written once if there is none (name, « Open in cadycam » badge once the repository
+ * has a remote); afterwards only the block between its cadycam markers is refreshed, the rest is the user's.
+ */
+async function writeReadme(remote: string): Promise<void> {
+  const p = fullPath("README.md");
+  const current = (await docFs.exists(p).catch(() => false)) ? strFromU8(await docFs.read(p)) : null;
+  const next = current === null ? newReadme(project()?.name ?? "", remote || null) : withReadmeBlock(current, remote || null);
+  if (next !== current) await docFs.write(p, strToU8(next));
+}
+
+/** `.gitattributes` and `.gitignore` of the project root (lines the user added are kept), and the README. */
 async function writeRepoFiles(): Promise<void> {
+  await writeReadme(view().remote).catch((e) => console.warn("README:", e));
   for (const [name, wanted] of [
     [".gitattributes", GITATTRIBUTES],
     [".gitignore", GITIGNORE],
@@ -482,7 +496,7 @@ export async function commit(message: string): Promise<boolean> {
 
 export async function setRemote(url: string): Promise<boolean> {
   if (!validRemoteUrl(url)) return (setMessage(tt("git.err.url")), false);
-  const ok = await run(async () => (await repo().setRemote(url), true));
+  const ok = await run(async () => (await repo().setRemote(url), await writeReadme(url), true));
   await loadGit();
   return !!ok;
 }

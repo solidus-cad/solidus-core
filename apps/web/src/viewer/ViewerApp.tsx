@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type Component } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { contributions } from "../host.ts";
+import { canSignIn, contributions, libraryAccess, requestSignIn } from "../host.ts";
 import { t } from "../i18n.ts";
 import { getViewer, setMessage, state } from "../store.ts";
 import { setDocLockSource } from "../edition.ts";
@@ -140,8 +140,13 @@ export function ViewerApp() {
           <div class="vw-landing">
             <div class="vw-landing-logo">cadycam</div>
             <p>{t("vw.landing")}</p>
+            <Show when={canSignIn() && !libraryAccess()?.accessToken()}>
+              <button class="btn primary vw-big" onClick={() => requestSignIn()}>
+                {t("vw.signIn")}
+              </button>
+            </Show>
             <Show when={shownTabs().some((x) => x.id === "projects")}>
-              <button class="btn primary vw-big" onClick={() => setOpenTab("projects")}>
+              <button class="btn vw-big" classList={{ primary: !canSignIn() || !!libraryAccess()?.accessToken() }} onClick={() => setOpenTab("projects")}>
                 {t("vw.myProjects")}
               </button>
             </Show>

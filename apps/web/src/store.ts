@@ -170,7 +170,8 @@ export const startedFromAutosave = recovered !== null;
 export const wasRecovered = recovered !== null || recoveryPending;
 
 export const [state, setState] = createStore<AppState>({
-  doc: recovered ?? createPartDocument("Pièce1"),
+  // Name in the interface language ("Part1" in English), as File › New part (workspace.ts newPart).
+  doc: recovered ?? createPartDocument(`${t("ws.part")}1`),
   editing: null,
   activeFeatureId: null,
   statuses: {},
@@ -907,7 +908,8 @@ export function newDocument(): void {
   cancelEdit();
   past.length = future.length = 0;
   syncHistoryFlags();
-  replaceDoc(createPartDocument(state.doc.name === "Pièce1" ? "Pièce2" : "Pièce1"));
+  const first = `${t("ws.part")}1`;
+  replaceDoc(createPartDocument(state.doc.name === first ? `${t("ws.part")}2` : first));
   getViewer()?.setView("iso", false);
 }
 

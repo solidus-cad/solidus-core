@@ -1714,7 +1714,9 @@ export async function acceptRequest(docId: string, branch: string, force = false
   const r = refsOf(docId);
   const doc = project() ? documentOf(project()!, docId) : undefined;
   if (!r || !doc) return false;
-  const v = await mergeVersion(r, branch, versionOf, currentUser(), nowIso(), tt("cr.mergeMessage").replace("{branch}", branch));
+  const by = r.branches[branch]?.createdBy ?? /^fork\/([^/]+)\//.exec(branch)?.[1];
+  const copy = by ? tt("plain.copyOf").replace("{user}", by) : branch;
+  const v = await mergeVersion(r, branch, versionOf, currentUser(), nowIso(), tt("cr.mergeMessage").replace("{branch}", copy));
   if (!v) return (setMessage(tt("err.no-version")), false);
   if (!(await run({ type: "accept", docId, name: branch, version: v, ...(force ? { force: true } : {}) }, docId))) return false;
   setVersions((all) => ({ ...all, [v.id]: v }));

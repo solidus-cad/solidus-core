@@ -119,7 +119,7 @@ export function ReservationBanner() {
         <div class="prj-banner" role="status" data-testid="prj-banner">
           <Avatar name={i().reservation.by} title={i().reservation.by} />
           <span>
-            {tt("banner.text").replace("{user}", i().reservation.by).replace("{days}", String(i().sinceDays))}
+            {tt(i().sinceDays < 1 ? "banner.textToday" : "banner.text").replace("{user}", i().reservation.by).replace("{days}", String(i().sinceDays))}
             <Show when={i().reservation.message}> — « {i().reservation.message} »</Show>
           </span>
           <button class="btn" onClick={() => dismissBanner(i().reservation.docId)}>

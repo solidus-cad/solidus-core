@@ -10,6 +10,7 @@ import { restorePlugins } from "./plugins/settings.ts";
 import { endSplash, startSplash } from "./splash.ts";
 import { openExampleFromUrl } from "./docfiles/examples.ts";
 import { openModelFromUrl } from "./docfiles/community.ts";
+import { openProjectFromUrl } from "./docfiles/project-link.ts";
 import { installLaunchFiles } from "./docfiles/launch.ts";
 import { openShare, openShareFromUrl } from "./share/receive.ts";
 import { installRecovery } from "./docfiles/recoverySession.ts";
@@ -49,6 +50,8 @@ endSplash();
 void openExampleFromUrl();
 // Deep link ?model=<id>: community model (website, « Open online »).
 void openModelFromUrl();
+// Deep link ?project=<id> / ?repo=<address> (« Open in cadycam » badge of a README, permalink of a version).
+if (!viewerMode()) openProjectFromUrl();
 // Link /s/<id>#k=<key>: package sent to a phone, opened read-only without an account (share/receive.ts).
 void openShareFromUrl();
 // Mobile application (Capacitor): App Links and cadycam-viewer:// links received while it runs or at its launch.

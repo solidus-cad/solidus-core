@@ -1,6 +1,6 @@
 import { defineExtension } from "@solidus-cad/sdk";
 import { insertMenuCommand } from "@app/commands.ts";
-import { contribute, onDocMoved, registerOverlay, registerProjectRoot, registerStartup } from "@app/host.ts";
+import { contribute, onDocMoved, registerModuleAction, registerOverlay, registerProjectRoot, registerStartup } from "@app/host.ts";
 import { tabRegistry } from "@app/plugins/tabs.ts";
 import { keywordList, tourRegistry } from "@app/plugins/tours.ts";
 import { viewerMode } from "@app/viewer/mode.ts";
@@ -19,6 +19,7 @@ import { ProjectTour, startProjectTour } from "./ui/ProjectTour.tsx";
 import { backend, createProject, followMovedFile, followOccurrence, freezeOccurrence, installLock, invitations, occurrenceOf, officialGrantState, openProject, project, reconnect, replaceByFork, updateOccurrence, watchInvitations } from "./ui/store.ts";
 import { tt } from "./ui/texts.ts";
 import { WikiDialog } from "./ui/WikiDialog.tsx";
+import { ProjectLinkDialog, resumeProjectLink, showProjectLink } from "./ui/ProjectLinkDialog.tsx";
 import { WhoOverlay, WhoToggle } from "./ui/WhoView.tsx";
 import { installWhoTint } from "./ui/who-store.ts";
 import { openWiki } from "./ui/wiki.ts";
@@ -126,6 +127,11 @@ export default defineExtension({
     contribute("dialogs", { id: "project.tour", component: ProjectTour });
     // Wiki of a part or an assembly: banner of the document, tree menu, Project panel, graph, [[part]] links.
     contribute("dialogs", { id: "project.wiki", component: WikiDialog });
+    // « Open in cadycam » links (README badge, permalink): ?project= / ?repo= on the web, cadycam://project/… on the
+    // desktop; the application hands them over with this action, the dialog asks before opening.
+    contribute("dialogs", { id: "project.link", component: ProjectLinkDialog });
+    registerModuleAction("project.openLink", (l) => void showProjectLink(l as string));
+    if (!viewerMode()) resumeProjectLink();
     insertMenuCommand("menu.help", "help.tour", { id: "help.tourProject", label: () => tt("tour.menu"), menuLabel: () => tt("tour.menuShort"), run: startProjectTour });
     // Offered by the help screw (Pip) when a question names it.
     tourRegistry.add({ id: "project", title: () => tt("tour.menu"), short: () => tt("tour.menuShort"), keywords: () => keywordList(tt("tour.keywords")), available: () => !viewerMode(), run: startProjectTour });

@@ -4,6 +4,7 @@ import { isDesktop } from "../desktop.ts";
 import { openFile } from "./documents.ts";
 import { openModel } from "./community.ts";
 import { basename } from "./path.ts";
+import { openProjectLink } from "./project-link.ts";
 
 /**
  * Desktop: documents opened from the file manager (double-click, "Open with cadycam"). The application passes them on
@@ -21,6 +22,8 @@ async function openAll(paths: string[]): Promise<void> {
       await openModel(model[1]!);
       continue;
     }
+    // Project link (README badge, permalink), checked by files.rs `project_link`.
+    if (openProjectLink(path)) continue;
     try {
       if (!(await openFile(path))) setMessage(`${t("status.openError")} : ${basename(path)}`);
     } catch {

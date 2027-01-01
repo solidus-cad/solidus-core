@@ -27,3 +27,8 @@
   Cache-Control: no-cache
 /viewer.webmanifest
   Cache-Control: no-cache
+
+# « Open in cadycam » badge, shown by README pages and forums of other domains.
+/badges/*
+  Cross-Origin-Resource-Policy: cross-origin
+  Cache-Control: public, max-age=86400

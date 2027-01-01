@@ -21,4 +21,5 @@ export * from "./merge.ts";
 export * from "./forge.ts";
 export * from "./forge-github.ts";
 export * from "./forge-gitea.ts";
+export * from "./links.ts";
 export * from "./who.ts";

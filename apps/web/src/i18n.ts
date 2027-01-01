@@ -2056,6 +2056,7 @@ const dict = {
   "vw.fit": { fr: "Tout voir", en: "Fit all" },
   "vw.landing": { fr: "Ouvrez un lien reçu (QR code) ou connectez-vous pour voir vos projets en ligne.", en: "Open a link you received (QR code) or sign in to see your online projects." },
   "vw.myProjects": { fr: "Mes projets", en: "My projects" },
+  "vw.signIn": { fr: "Se connecter", en: "Sign in" },
   "vw.close": { fr: "Fermer", en: "Close" },
   "vw.tabs": { fr: "Onglets du visualiseur", en: "Viewer tabs" },
   "vw.isolate": { fr: "Isoler", en: "Isolate" },

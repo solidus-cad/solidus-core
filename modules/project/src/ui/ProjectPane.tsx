@@ -81,6 +81,7 @@ import { RequestsView } from "./RequestsView.tsx";
 import { focusNode, takeDoc, tasks, team } from "./team-store.ts";
 import { proposeWithPull, pullRequestsOn } from "./forge-store.ts";
 import { tt, type ProjectKey } from "./texts.ts";
+import { copyPermalink, currentLink, ShareLinks } from "./ShareLinks.tsx";
 import { PrivateNote, PrivateOfferNote } from "./PrivateOffer.tsx";
 import { defaultPublic, privateBlocked } from "./private-allowance.ts";
 import { isOfficial } from "./official-grant.ts";
@@ -99,8 +100,9 @@ export function stateText(docId: string): string {
   if (!st.info) return tt("state.free");
   const r = st.info.reservation;
   if (st.state === "dormant") return tt("state.dormant").replace("{user}", r.by).replace("{days}", String(st.info.idleDays));
-  if (r.by === currentUser()) return tt("state.mine").replace("{days}", String(st.info.sinceDays));
-  return tt("state.reserved").replace("{user}", r.by).replace("{days}", String(st.info.sinceDays));
+  const today = st.info.sinceDays < 1;
+  if (r.by === currentUser()) return tt(today ? "state.mineToday" : "state.mine").replace("{days}", String(st.info.sinceDays));
+  return tt(today ? "state.reservedToday" : "state.reserved").replace("{user}", r.by).replace("{days}", String(st.info.sinceDays));
 }
 
 export function VersionLine(p: { v: Version }) {
@@ -707,6 +709,11 @@ export function ActiveDoc() {
                         <button class="link-btn" title={tt("pane.openTitle")} onClick={() => void openVersion(v.id)}>
                           {tt("pane.open")}
                         </button>
+                        <Show when={currentLink()}>
+                          <button class="link-btn" data-testid="prj-copy-permalink" title={tt("link.permalinkTitle")} onClick={() => copyPermalink(doc().id, v.id)}>
+                            {tt("link.permalink.short")}
+                          </button>
+                        </Show>
                       </li>
                     )}
                   </For>
@@ -993,6 +1000,7 @@ export function ProjectPane() {
           </Show>
         </p>
         <OnlineBar />
+        <ShareLinks />
         <BannedBanner />
         <NextStep />
         <ActiveDoc />

@@ -216,6 +216,10 @@ pub fn documents_in(args: impl IntoIterator<Item = String>, cwd: &Path) -> Vec<S
             out.push(link);
             continue;
         }
+        if let Some(link) = project_link(&a) {
+            out.push(link);
+            continue;
+        }
         let a = file_url_path(&a).unwrap_or(a);
         let p = PathBuf::from(a);
         let p = if p.is_absolute() { p } else { cwd.join(p) };
@@ -233,6 +237,21 @@ fn model_link(a: &str) -> Option<String> {
     let rest = a.strip_prefix("cadycam://model/")?.trim_end_matches('/');
     let ok = rest.len() == 36 && rest.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
     ok.then(|| format!("cadycam://model/{}", rest.to_ascii_lowercase()))
+}
+
+/// `cadycam://project/<uuid>[?doc=…&v=…]` or `cadycam://repo?url=<percent-encoded https address>[&doc=…&v=…]`
+/// ("Open in cadycam" badge of a README, permalink of a version): kept as it is when its characters are those of a
+/// query string; the project module parses and checks it again, and asks before opening anything. None otherwise.
+fn project_link(a: &str) -> Option<String> {
+    let query_ok = |q: &str| q.len() <= 2048 && q.chars().all(|c| c.is_ascii_alphanumeric() || "._~%&=+-".contains(c));
+    if let Some(rest) = a.strip_prefix("cadycam://project/") {
+        let (id, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let id = id.trim_end_matches('/');
+        let ok = id.len() == 36 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') && query_ok(query);
+        return ok.then(|| if query.is_empty() { format!("cadycam://project/{}", id.to_ascii_lowercase()) } else { format!("cadycam://project/{}?{query}", id.to_ascii_lowercase()) });
+    }
+    let query = a.strip_prefix("cadycam://repo?").or_else(|| a.strip_prefix("cadycam://repo/?"))?;
+    (query.contains("url=https%3A%2F%2F") && query_ok(query)).then(|| format!("cadycam://repo?{query}"))
 }
 
 /// Path of a `file://` URL (percent-decoded), None for anything else.
@@ -281,6 +300,18 @@ mod tests {
         assert!(!removable(Path::new("/p/cache/x.json")));
         assert_eq!(file_url_path("file:///C:/x/y.vasm").as_deref(), Some("C:/x/y.vasm"));
         assert_eq!(file_url_path("/plain"), None);
+    }
+
+    #[test]
+    fn project_links_are_kept_checked() {
+        let id = "0F8FAD5B-D9CB-469F-A165-70867728950E";
+        assert_eq!(project_link(&format!("cadycam://project/{id}")).as_deref(), Some("cadycam://project/0f8fad5b-d9cb-469f-a165-70867728950e"));
+        assert_eq!(project_link(&format!("cadycam://project/{id}?doc=d1&v=abc")).as_deref(), Some("cadycam://project/0f8fad5b-d9cb-469f-a165-70867728950e?doc=d1&v=abc"));
+        assert_eq!(project_link("cadycam://repo?url=https%3A%2F%2Fgithub.com%2Fa%2Fb&doc=d&v=1").as_deref(), Some("cadycam://repo?url=https%3A%2F%2Fgithub.com%2Fa%2Fb&doc=d&v=1"));
+        assert_eq!(project_link("cadycam://project/../../etc"), None);
+        assert_eq!(project_link(&format!("cadycam://project/{id}?doc=\"x\"")), None);
+        assert_eq!(project_link("cadycam://repo?url=file%3A%2F%2F%2Fetc"), None);
+        assert_eq!(project_link("cadycam://other"), None);
     }
 
     const DIR: &str = if cfg!(windows) { "C:/p/" } else { "/p/" };

@@ -1,4 +1,4 @@
-import { createEffect, createResource, createSignal, For, onMount, Show } from "solid-js";
+import { createEffect, createResource, createSignal, For, on, onMount, Show } from "solid-js";
 import { commentsOf, mergeThread, prBranch, requestNode, shortId, type ChangeRequest, type ForgeComment } from "../engine/index.ts";
 import { BeforeAfter, ChangeList, Voters } from "./EditFlow.tsx";
 import { acceptWithPull, canCleanUp, cleanUpRejected, commentRequest, forgeSettings, loadForge, pullComments, pullOf, rejectWithPull } from "./forge-store.ts";
@@ -10,6 +10,9 @@ import { tt, type ProjectKey } from "./texts.ts";
 
 const date = (iso: string) => iso.slice(0, 16).replace("T", " ");
 
+/** Threads the user opened: the list of requests is rebuilt after a comment or a vote, the thread stays open. */
+const openThreads = new Set<string>();
+
 /** Thread of a change request: comments here and, when shared, those of its pull request (review comments with their file). */
 function RequestThread(p: { r: ChangeRequest }) {
   const [text, setText] = createSignal("");
@@ -20,8 +23,15 @@ function RequestThread(p: { r: ChangeRequest }) {
     if (n && forgeSettings().comments) void pullComments(n).then(setRemote);
   };
   const items = () => mergeThread(commentsOf(team(), requestNode(p.r.docId, p.r.branch)), remote());
+  const key = `${p.r.docId}\u0000${p.r.branch}`;
+  const wasOpen = openThreads.has(key);
+  const toggled = (open: boolean) => {
+    if (open) openThreads.add(key);
+    else openThreads.delete(key);
+    if (open) load();
+  };
   return (
-    <details class="prj-cr-thread" data-testid="prj-cr-thread" onToggle={(e) => e.currentTarget.open && load()}>
+    <details class="prj-cr-thread" data-testid="prj-cr-thread" open={wasOpen} onToggle={(e) => toggled(e.currentTarget.open)}>
       <summary>
         {tt("cr.thread")} ({items().length})
       </summary>
@@ -96,6 +106,9 @@ function RequestRow(p: { r: ChangeRequest }) {
   };
   const [reason, setReason] = createSignal("");
   const [rejecting, setRejecting] = createSignal(false);
+  // The vote that reaches the threshold makes Accept the next step: bring its row into the panel (it is below the thread).
+  let decideRow: HTMLDivElement | undefined;
+  createEffect(on(() => !!ready() && canDecide(), (now, before) => { if (now && before === false) decideRow?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }));
   return (
     <li class="prj-cr" data-state={p.r.state} data-testid="prj-cr">
       <div>
@@ -125,7 +138,7 @@ function RequestRow(p: { r: ChangeRequest }) {
       <Show when={p.r.message}>
         <p class="prj-cr-message">« {p.r.message} »</p>
       </Show>
-      <Show when={preview()}>{(pv) => <BeforeAfter before={pv().before} after={pv().after} />}</Show>
+      <Show when={preview()}>{(pv) => <BeforeAfter before={pv().before} after={pv().after} afterLabel={p.r.author === currentUser() ? undefined : tt("edit.afterOf").replace("{user}", p.r.author)} />}</Show>
       <Show when={p.r.state === "pending" && p.r.head}>
         <ChangeList docId={p.r.docId} head={p.r.head} />
       </Show>
@@ -169,7 +182,7 @@ function RequestRow(p: { r: ChangeRequest }) {
         <Show when={p.r.mainMoved}>
           <p class="prj-hint warn" data-testid="prj-cr-main-moved">{tt("cr.mainMoved")}</p>
         </Show>
-        <div class="prj-row">
+        <div class="prj-row" ref={decideRow}>
           <button class="link-btn" disabled={busy()} onClick={() => void openBranch(p.r.docId, p.r.branch)}>
             {tt("cr.open")}
           </button>
